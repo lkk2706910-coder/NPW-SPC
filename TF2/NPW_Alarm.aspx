@@ -417,7 +417,7 @@
                 </div>
                 <details style="margin-top:6px;">
                     <summary>iAUTO 表單欄位對照設定（機台 / 測項 → AREA、EQPTYPE、EQPID、MONITOR NAME…）</summary>
-                    <div class="hint" style="margin-top:6px;">JSON 格式：<code>defaults</code>（所有工作共用的預設值）、<code>machines["機台"]</code>（AREA、EQPTYPE、EQPID、SUBEQPID、ISBYEQP）、<code>items["測項"]</code>（MONITOR_NAME、NEW_MONITOR_NAME、COMMENT）、<code>machineItems["機台|測項"]</code>（同時指定時優先）。送出前視窗內仍可逐格修改。</div>
+                    <div class="hint" style="margin-top:6px;">JSON 格式：<code>defaults</code>（所有工作共用的預設值；<code>LIFE_START_OFFSET_DAY / LIFE_END_OFFSET_DAY</code> 與 <code>_NIGHT</code> 是 Life Time 相對排程日的天數，預設 -1 / 0）、<code>machines["機台"]</code>（AREA、EQPTYPE、EQPID、SUBEQPID、ISBYEQP）、<code>items["測項"]</code>（MONITOR_NAME、NEW_MONITOR_NAME、COMMENT）、<code>machineItems["機台|測項"]</code>（同時指定時優先）。送出前視窗內仍可逐格修改。</div>
                     <textarea id="iautoMapText" spellcheck="false"></textarea>
                     <div style="margin-top:6px;display:flex;gap:8px;align-items:center;">
                         <button type="button" id="iautoMapSave" class="iauto-sbtn">儲存設定</button>
@@ -965,7 +965,8 @@
         const IAUTO_EXAMPLE={
             defaults:{AREA:'',EQPTYPE:'',PURPOSE:'NPW down chart',ISBYEQP:'N',ADHOC_TYPE:'UD_MONITOR',OPERATION_MODE:'',COMMENT:'',SCH_STARTTIME:'08:00',
                 CHILD_EQPID:'',CHECK_EQP_STATUS:'',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'',NEW_MONITOR_NAME:'',
-                NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',END_DAYS:1},
+                NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',
+                LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:0,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:0},
             machines:{'SACVD-B10':{AREA:'',EQPTYPE:'SACVD',EQPID:'SACVD-B10',SUBEQPID:''},'NISACVD-B01':{AREA:'',EQPTYPE:'NISACVD',EQPID:'NISACVD-B01',SUBEQPID:''}},
             items:{'5.5K':{MONITOR_NAME:'',NEW_MONITOR_NAME:''},'XFER':{MONITOR_NAME:'',NEW_MONITOR_NAME:''},'Weekly PA':{MONITOR_NAME:'',NEW_MONITOR_NAME:''}},
             machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''}}
@@ -999,8 +1000,9 @@
         let _iautoCtx=null;   // {k, cb, machine, item, date}
         function iautoOpenConfirm(k,cb){
             const parts=k.split('|');const machine=parts[0],date=parts[1],item=parts.slice(2).join('|');
-            _iautoCtx={k,cb,machine,item,date};
-            document.getElementById('iautoInfo').textContent='機台 '+machine+'　測項 '+item+'　日期 '+date+'　（使用者：'+(schedUser||'未設定')+'）';
+            let shift='日';SCHEDULE.forEach(g=>g.rows.forEach(r=>{if(r.name===machine&&r.shift)shift=r.shift;}));
+            _iautoCtx={k,cb,machine,item,date,shift};
+            document.getElementById('iautoInfo').textContent='機台 '+machine+'（'+shift+'）　測項 '+item+'　日期 '+date+'　（使用者：'+(schedUser||'未設定')+'）';
             document.getElementById('iautoErr').textContent='';
             const act=document.querySelector('input[name=iautoAct][value=extend]');act.checked=true;
             iautoFillForm();
@@ -1014,8 +1016,11 @@
             if(action==='none'){common.style.display='none';fieldsBox.innerHTML='<div class="hint">只在作業區記錄「已完成」，不會送到 iAUTO。</div>';return;}
             common.style.display='';
             const F=IAUTO_FORMS[action];const {g,defaults}=iautoLookup(_iautoCtx.machine,_iautoCtx.item,action);
-            const d0=new Date(_iautoCtx.date+'T00:00:00');const endDays=Number(defaults.END_DAYS||1);const d1=new Date(d0);d1.setDate(d0.getDate()+endDays);
-            document.getElementById('iautoStart').value=fmtYMDDash(d0);document.getElementById('iautoEnd').value=fmtYMDDash(d1);
+            // Life Time：iAUTO 以 Start~End 篩出要延測的項目；12/13 日測要用 12/12~12/13 才會出現，所以預設 Start = 排程日-1、End = 排程日
+            const sfx=(_iautoCtx.shift==='夜')?'_NIGHT':'_DAY';const num=(v,dflt)=>(v==null||v==='')?dflt:Number(v);
+            const so=num(defaults['LIFE_START_OFFSET'+sfx],-1),eo=num(defaults['LIFE_END_OFFSET'+sfx],0);
+            const d0=new Date(_iautoCtx.date+'T00:00:00');const ds=new Date(d0);ds.setDate(d0.getDate()+so);const de=new Date(d0);de.setDate(d0.getDate()+eo);
+            document.getElementById('iautoStart').value=fmtYMDDash(ds);document.getElementById('iautoEnd').value=fmtYMDDash(de);
             const nc=document.getElementById('iautoNc');nc.innerHTML=F.ncTypes.map(t=>'<option>'+t+'</option>').join('');
             const ncPref=g(action==='extend'?'NC_TYPE_EXTEND':'NC_TYPE_ADHOC');if(ncPref)nc.value=ncPref;
             document.getElementById('iautoPurpose').value=g('PURPOSE')||'';
