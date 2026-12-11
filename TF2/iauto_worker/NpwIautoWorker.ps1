@@ -165,12 +165,39 @@ function Get-ProcessPopups($win) {
     }
     return $list
 }
-# 在下拉清單 Popup（或主視窗內）找名稱完全相同的項目
-function Find-PopupItem($win, [string]$name) {
-    foreach ($w in (Get-ProcessPopups $win)) { $it = Find-ByName $w $name; if ($it) { return $it } }
+# 列出目前下拉清單 Popup 裡的項目（ListItem / DataItem / MenuItem，含其內文字）
+function Get-PopupItems($win) {
+    $items = @()
+    $roots = @(Get-ProcessPopups $win)
+    foreach ($r in $roots) {
+        foreach ($e in $r.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+            try {
+                if ($e.Current.ControlType.ProgrammaticName -notmatch 'ListItem|DataItem|MenuItem') { continue }
+                $n = [string]$e.Current.Name
+                if (-not $n) { $t = $e.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))); if ($t) { $n = [string]$t.Current.Name } }
+                $items += ,@($n, $e)
+            } catch { }
+        }
+    }
+    return ,$items
+}
+# 在下拉清單 Popup 找名稱相同的項目；清單可能慢慢載入，最多等 $waitMs
+function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500) {
+    $until = (Get-Date).AddMilliseconds($waitMs)
+    $seen = @()
+    while ($true) {
+        $items = Get-PopupItems $win
+        foreach ($it in $items) { if ($it[0] -eq $name) { return $it[1] } }
+        foreach ($it in $items) { if ($it[0].Trim() -eq $name.Trim()) { return $it[1] } }
+        $seen = @($items | ForEach-Object { $_[0] })
+        if ((Get-Date) -gt $until) { break }
+        Start-Sleep -Milliseconds 300
+    }
+    # 主視窗內（非 Popup）的清單項目
     foreach ($e in $win.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $name)))) {
         try { if ($e.Current.ControlType.ProgrammaticName -match 'ListItem|DataItem|MenuItem' -and -not $e.Current.IsOffscreen) { return $e } } catch { }
     }
+    if ($seen.Count -gt 0) { Log ('  清單項目（前 20 個）：' + (($seen | Select-Object -First 20) -join ' / ')) } else { Log '  沒有看到任何下拉清單項目' }
     return $null
 }
 # 與 $el 同一列、右側最近的按鈕（可編輯下拉的 PART_DropdownButton）
@@ -294,13 +321,22 @@ function Set-FieldValue($scope, [string]$fld, [string]$v) {
     if ($now -and ($now -eq $v -or $now -match [regex]::Escape($v) -or $v -match [regex]::Escape($now))) { Log "  畫面值 = $now" }
     elseif ($now) { Log "  畫面值 = $now（與設定值不同，請確認）" 'Yellow' }
 }
+# 控制項中心點；不在畫面上（空矩形 / NaN / 無限大）就回 $null，避免轉 int 時炸掉
+function Get-Center($el) {
+    try {
+        $b = $el.Current.BoundingRectangle
+        if ($b.IsEmpty -or [double]::IsNaN($b.Left) -or [double]::IsNaN($b.Top) -or [double]::IsInfinity($b.Width) -or [double]::IsInfinity($b.Height) -or $b.Width -le 0 -or $b.Height -le 0) { return $null }
+        return New-Object System.Drawing.Point([int]($b.Left + $b.Width / 2), [int]($b.Top + $b.Height / 2))
+    } catch { return $null }
+}
 function Invoke-Element($el) {
     $p = $null
     if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return }
     if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select(); return }
     # 退而求其次：點擊中心點
-    $b = $el.Current.BoundingRectangle
-    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]($b.Left + $b.Width / 2), [int]($b.Top + $b.Height / 2))
+    $pt = Get-Center $el
+    if (-not $pt) { throw '控制項不在畫面上，無法點擊' }
+    [System.Windows.Forms.Cursor]::Position = $pt
     Click-Mouse
 }
 Add-Type @"
@@ -313,10 +349,11 @@ public static class NpwMouse {
 "@
 function Click-Mouse { [NpwMouse]::Click(); Start-Sleep -Milliseconds 150 }
 function Focus-Element($el) {
-    try { $el.SetFocus() } catch {
-        $b = $el.Current.BoundingRectangle
-        [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]($b.Left + $b.Width / 2), [int]($b.Top + $b.Height / 2))
-        Click-Mouse
+    $ok = $false
+    try { $el.SetFocus(); $ok = $true } catch { }
+    if (-not $ok) {
+        $pt = Get-Center $el
+        if ($pt) { [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse } else { Log '  無法聚焦：控制項不在畫面上' 'Yellow' }
     }
     Start-Sleep -Milliseconds 120
 }
@@ -349,6 +386,10 @@ function Set-ComboValue($el, [string]$value, $root = $null) {
             if ($item) { Invoke-Element $item; Start-Sleep -Milliseconds 300; Log "  從下拉清單選取 $value"; return }
             Log "  下拉清單沒有「$value」，改為直接輸入" 'Yellow'
             [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 200
+        }
+        $p = $null
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
+            try { $p.SetValue($value); Start-Sleep -Milliseconds 300; if ((Get-ElementValue $el) -eq $value) { Log "  已直接寫入 $value"; return } } catch { }
         }
         Focus-Element $el
         [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
