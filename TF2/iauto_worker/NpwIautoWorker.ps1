@@ -389,8 +389,7 @@ function Invoke-Element($el) {
     # 退而求其次：點擊中心點
     $pt = Get-Center $el
     if (-not $pt) { throw '控制項不在畫面上，無法點擊' }
-    [System.Windows.Forms.Cursor]::Position = $pt
-    Click-Mouse
+    Click-Point $pt
 }
 Add-Type @"
 using System;
@@ -400,27 +399,66 @@ public static class NpwMouse {
     public static void Click() { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }
 }
 "@
-function Click-Mouse { [NpwMouse]::Click(); Start-Sleep -Milliseconds 150 }
+function Click-Mouse { [NpwMouse]::Click(); Note-Synthetic; Start-Sleep -Milliseconds 150 }
+# ---------- 使用者閒置偵測：使用者正在動滑鼠 / 鍵盤時先等他停下，避免點歪或打到別的視窗 ----------
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class NpwIdle {
+    [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+    public static long LastInputTick() { var li = new LASTINPUTINFO(); li.cbSize = (uint)Marshal.SizeOf(li); if (!GetLastInputInfo(ref li)) return 0; return li.dwTime; }
+    public static long Now() { return Environment.TickCount & 0x7FFFFFFF; }
+}
+"@
+$script:SynthTick = 0
+function Note-Synthetic { $script:SynthTick = [NpwIdle]::Now() }
+# 回傳使用者（非本工具）最後一次輸入到現在的毫秒數；本工具自己送的滑鼠 / 鍵盤不算
+function Get-UserIdleMs {
+    $last = [NpwIdle]::LastInputTick(); $now = [NpwIdle]::Now()
+    if ($last -le 0) { return 999999 }
+    if ([Math]::Abs($last - $script:SynthTick) -le 500) { return 999999 }
+    return [Math]::Max(0, $now - $last)
+}
+function Wait-UserIdle([int]$needMs = 700, [int]$maxWaitSec = 20) {
+    $start = Get-Date; $warned = $false
+    while ((Get-UserIdleMs) -lt $needMs) {
+        if (-not $warned) { Log '  偵測到使用者正在操作滑鼠 / 鍵盤，先暫停等待停下…' 'Yellow'; $warned = $true }
+        if (((Get-Date) - $start).TotalSeconds -ge $maxWaitSec) { Log '  等太久，繼續執行' 'Yellow'; break }
+        Start-Sleep -Milliseconds 200
+    }
+}
+# 把滑鼠移到座標並點一下（點之前先確認使用者沒在動）
+function Click-Point($pt) {
+    Wait-UserIdle
+    [System.Windows.Forms.Cursor]::Position = $pt
+    Click-Mouse
+}
+# 送鍵盤（送之前先確認使用者沒在打字；送完記下時間，避免把自己的輸入當成使用者）
+function Send-Keys([string]$keys) {
+    Wait-UserIdle
+    [System.Windows.Forms.SendKeys]::SendWait($keys)
+    Note-Synthetic
+}
 # 真正的滑鼠點擊（有些自訂控制項只認滑鼠事件，不認 InvokePattern）
 function Click-At($el) {
     $pt = Get-Center $el
     if (-not $pt) { throw '控制項不在畫面上，無法點擊' }
-    [System.Windows.Forms.Cursor]::Position = $pt
-    Click-Mouse
+    Click-Point $pt
 }
 function Focus-Element($el) {
     $ok = $false
     try { $el.SetFocus(); $ok = $true } catch { }
     if (-not $ok) {
         $pt = Get-Center $el
-        if ($pt) { [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse } else { Log '  無法聚焦：控制項不在畫面上' 'Yellow' }
+        if ($pt) { Click-Point $pt } else { Log '  無法聚焦：控制項不在畫面上' 'Yellow' }
     }
     Start-Sleep -Milliseconds 120
 }
 function Send-Text([string]$text) {
     # SendKeys 特殊字元跳脫
     $t = $text -replace '([+^%~(){}\[\]])', '{$1}'
-    [System.Windows.Forms.SendKeys]::SendWait($t)
+    Send-Keys($t)
     Start-Sleep -Milliseconds 120
 }
 function Set-EditValue($el, [string]$value) {
@@ -429,7 +467,7 @@ function Set-EditValue($el, [string]$value) {
         try { $p.SetValue($value); Start-Sleep -Milliseconds 120; return } catch { }
     }
     Focus-Element $el
-    [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+    Send-Keys('^a'); Start-Sleep -Milliseconds 80
     Send-Text $value
 }
 function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '') {
@@ -455,25 +493,25 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
                         if (-not $btn) { Log '  沒有下拉鈕，略過 list 方式'; $skip = $true; break }
                         Click-At $btn; Start-Sleep -Milliseconds 700
                         $item = Find-PopupItem $root $value 2500 $el
-                        if (-not $item) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 200; $skip = $true; break }
+                        if (-not $item) { Send-Keys('{ESC}'); Start-Sleep -Milliseconds 200; $skip = $true; break }
                         $pt = Get-Center $item
-                        if ($pt) { [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse } else { Invoke-Element $item }
+                        if ($pt) { Click-Point $pt } else { Invoke-Element $item }
                         Start-Sleep -Milliseconds 400
                     }
                     'typeTab' {
-                        Click-At $el; [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+                        Click-At $el; Send-Keys('^a'); Start-Sleep -Milliseconds 80
                         Send-Text $value; Start-Sleep -Milliseconds 700
                     }
                     'typeDownTab' {
-                        Click-At $el; [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+                        Click-At $el; Send-Keys('^a'); Start-Sleep -Milliseconds 80
                         Send-Text $value; Start-Sleep -Milliseconds 700
-                        [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 300
+                        Send-Keys('{DOWN}'); Start-Sleep -Milliseconds 300
                     }
                     'typeDownEnter' {
-                        Click-At $el; [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+                        Click-At $el; Send-Keys('^a'); Start-Sleep -Milliseconds 80
                         Send-Text $value; Start-Sleep -Milliseconds 700
-                        [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 300
-                        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 300
+                        Send-Keys('{DOWN}'); Start-Sleep -Milliseconds 300
+                        Send-Keys('{ENTER}'); Start-Sleep -Milliseconds 300
                     }
                     'value' {
                         $p = $null
@@ -482,7 +520,7 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
                 }
                 if ($skip) { continue }
                 # 焦點離開，讓控制項做它的驗證 / 選取，再讀回
-                [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 900
+                Send-Keys('{TAB}'); Start-Sleep -Milliseconds 900
                 if ($field) { try { $fresh = Find-Control $root $field; if ($fresh) { $el = $fresh } } catch { } }
                 $now = [string](Get-ElementValue $el)
                 if ($now.Trim() -eq $value.Trim()) { Log "  方式 $st 成功"; $script:ComboStrategy = $st; return }
@@ -507,7 +545,7 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
     # 用鍵盤：聚焦後輸入文字 + Enter
     Focus-Element $el
     Send-Text $value
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 150
+    Send-Keys('{ENTER}'); Start-Sleep -Milliseconds 150
 }
 function Set-DateValue($el, [string]$ymd) {
     if (-not $ymd) { return }
@@ -525,14 +563,14 @@ function Set-DateValue($el, [string]$ymd) {
     try { $tb = $el.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))) } catch { }
     if ($tb) {
         Focus-Element $tb
-        [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+        Send-Keys('^a'); Start-Sleep -Milliseconds 80
         Send-Text $want
-        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 200
+        Send-Keys('{ENTER}'); Start-Sleep -Milliseconds 200
         return
     }
     # Win32 DateTimePicker：聚焦後依年/月/日輸入
     Focus-Element $el
-    [System.Windows.Forms.SendKeys]::SendWait('{LEFT}{LEFT}{LEFT}')
+    Send-Keys('{LEFT}{LEFT}{LEFT}')
     Send-Text ($d.ToString('yyyy') + $d.ToString('MM') + $d.ToString('dd'))
 }
 function Set-TimeValue($el, [string]$hm) {
@@ -544,7 +582,7 @@ function Set-TimeValue($el, [string]$hm) {
         try { $p.SetValue($t.ToString('HH:mm')); Start-Sleep -Milliseconds 150; return } catch { }
     }
     Focus-Element $el
-    [System.Windows.Forms.SendKeys]::SendWait('{LEFT}{LEFT}{LEFT}')
+    Send-Keys('{LEFT}{LEFT}{LEFT}')
     Send-Text ($t.ToString('HH') + $t.ToString('mm'))
 }
 function Set-CheckValue($el, [string]$v) {
@@ -629,10 +667,17 @@ function New-DialogInfo($root, [string]$title) {
     $texts = @(); $btns = @()
     foreach ($t in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
         try {
-            $nm = [string]$t.Current.Name; if (-not $nm) { continue }
             $ct = $t.Current.ControlType.ProgrammaticName
-            if ($ct -eq 'ControlType.Button') { $btns += $t }
-            elseif ($ct -match 'Text|Edit|Document|Window|Pane|Custom|Group') { if ($nm -ne $title) { $texts += $nm } }
+            $nm = [string]$t.Current.Name
+            if ($ct -eq 'ControlType.Button') { if ($nm) { $btns += $t }; continue }
+            # 訊息常放在文字框（Edit / Document）：Name 是空的，要用 ValuePattern / TextPattern 讀
+            if ($ct -match 'Edit|Document|Text') {
+                $vp = $null; $tp = $null
+                try { if ($t.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { $v = [string]$vp.Current.Value; if ($v.Trim()) { $texts += $v.Trim(); continue } } } catch { }
+                try { if ($t.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$tp)) { $v = [string]$tp.DocumentRange.GetText(2000); if ($v.Trim()) { $texts += $v.Trim(); continue } } } catch { }
+            }
+            if (-not $nm) { continue }
+            if ($ct -match 'Text|Edit|Document|Window|Pane|Custom|Group') { if ($nm -ne $title) { $texts += $nm } }
         } catch { }
     }
     return @{ Root = $root; Title = $title; Texts = $texts; Buttons = $btns }
@@ -814,8 +859,8 @@ function Select-GridRow($grid, $row, [int]$col = 0, [string]$how = 'select') {
         $first = Get-GridCell $grid @{ Index = 0; First = $null } $col
         $pt = $null; if ($first) { $pt = Get-Center $first }
         if (-not $pt) { throw '表格第一列不在畫面上，無法用鍵盤移動選取' }
-        [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse; Start-Sleep -Milliseconds 300
-        for ($i = 0; $i -lt $row.Index; $i++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 60 }
+        Click-Point $pt; Start-Sleep -Milliseconds 300
+        for ($i = 0; $i -lt $row.Index; $i++) { Send-Keys('{DOWN}'); Start-Sleep -Milliseconds 60 }
         Start-Sleep -Milliseconds 300
         return
     }
@@ -828,7 +873,7 @@ function Select-GridRow($grid, $row, [int]$col = 0, [string]$how = 'select') {
     $pt = Get-Center $cell
     if (-not $pt -and $row.First) { $pt = Get-Center $row.First }
     if (-not $pt) { throw "第 $($row.Index + 1) 列不在畫面上，無法點選" }
-    [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse; Start-Sleep -Milliseconds 300
+    Click-Point $pt; Start-Sleep -Milliseconds 300
 }
 # 目前表格選取的列文字（用來驗證有沒有選到想要的那一列）；讀不到回 ''
 function Get-GridSelectionText($grid) {
@@ -1046,6 +1091,8 @@ function Run-Job($claim) {
     if (-not $win -and $App.exePath) { Log "啟動 iAUTO：$($App.exePath)"; Start-Process $App.exePath | Out-Null; $until = (Get-Date).AddSeconds(60); while (-not $win -and (Get-Date) -lt $until) { Start-Sleep 2; $win = Find-MainWindow } }
     if (-not $win) { throw '找不到 iAUTO User Interface 視窗，請先開啟並登入 iAUTO' }
     $script:MainWin = $win
+    # 使用者還在操作電腦時先不要動（會點歪、鍵盤會打到別的視窗）：等閒置 3 秒再開始，最多等 60 秒
+    if ((Get-UserIdleMs) -lt 3000) { Log '使用者正在操作電腦，等停下 3 秒再開始（最多等 60 秒）…' 'Yellow'; Wait-UserIdle 3000 60 }
     Bring-ToFront $win
 
     $menuPath = if ($action -eq 'adhoc') { $App.menu.adhoc } else { $App.menu.extend }
@@ -1151,7 +1198,7 @@ function Run-Job($claim) {
             $row = $gp.Current.RowCount - 1
             for ($ci = 0; $ci -lt $cols.Length -and $ci -lt $gp.Current.ColumnCount; $ci++) {
                 $cell = $gp.GetItem($row, $ci); if (-not $cell) { continue }
-                Focus-Element $cell; [System.Windows.Forms.SendKeys]::SendWait('{F2}'); Send-Text $vals[$ci]; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                Focus-Element $cell; Send-Keys('{F2}'); Send-Text $vals[$ci]; Send-Keys('{ENTER}')
             }
         } else {
             # typeTab：新列的第一格通常已取得焦點；若沒有，點 ACTION_GRID 最後一列第一格
@@ -1163,11 +1210,11 @@ function Run-Job($claim) {
                 }
             }
             for ($ci = 0; $ci -lt $vals.Length; $ci++) {
-                [System.Windows.Forms.SendKeys]::SendWait('{F2}'); Start-Sleep -Milliseconds 80
-                [System.Windows.Forms.SendKeys]::SendWait('^a'); Send-Text $vals[$ci]
-                [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 150
+                Send-Keys('{F2}'); Start-Sleep -Milliseconds 80
+                Send-Keys('^a'); Send-Text $vals[$ci]
+                Send-Keys('{TAB}'); Start-Sleep -Milliseconds 150
             }
-            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 200
+            Send-Keys('{ENTER}'); Start-Sleep -Milliseconds 200
         }
     }
 
