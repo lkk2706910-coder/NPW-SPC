@@ -17,6 +17,7 @@
                 by="radio"         值本身就是 RadioButton 的文字（NC Type）
               type：edit / combo / radio / date / time / check / button / grid
                     check  值 Y/N 打勾/取消；button 值 Y 才會按
+  stage     : firstPage = 只做第一頁（填欄位 + NEW）就回報完成；full = 完整流程。先用 firstPage 確認第一頁沒問題再改 full。
   newButton : 什麼時候按 NEW：afterHead = 填完 AREA/EQPTYPE/PURPOSE/Life Time/NC Type 之後再按（加測畫面是這個順序）；
               first = 開表單就先按；none = 不按
   actionMode: ADD ACTION 之後怎麼填。grid = 直接在 Create NC Action 表格新增一列（延測）；
@@ -47,6 +48,9 @@
       <extend>NPW CUSTOMIZATION 延測</extend>
       <adhoc>NPW CUSTOMIZATION 加測</adhoc>
     </formTitleRegex>
+    <!-- 做到哪一步：firstPage = 只填第一頁並按 NEW 就停（不 ADD ACTION、不 SUBMIT），用來先確認欄位都找得到、填得進去；
+         full = 完整流程（ADD ACTION → 第二頁 → SUBMIT） -->
+    <stage>firstPage</stage>
     <!-- 什麼時候按 NEW（見上方說明）。加測：填完 AREA / EQPTYPE / PURPOSE / Life Time 後按 NEW，再按 ADD ACTION。 -->
     <newButton extend="afterHead" adhoc="afterHead" />
     <!-- 延測：ADD ACTION 直接在表格新增一列；加測：ADD ACTION 會開第二頁 -->

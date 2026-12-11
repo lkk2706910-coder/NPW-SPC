@@ -31,12 +31,15 @@ NPW iAUTO 背景工具（個人版）1.0
 3. 開啟 iAUTO 並登入，切到 Full Auto → NPW Customization 延測 的畫面，執行 `Inspect-IautoUi.cmd`，
    會產生 `iauto_ui_dump.txt`（加測請在第一頁和「ADD ACTION 之後的第二頁」各做一次）。對照裡面的 Name / AutomationId，把 `iauto.config.xml` 的 `<controls>` 填好
    （有 AutomationId 優先用 `by="automationId"`；沒有就用 `by="name"` 或 `by="labelNext"`）。加測畫面同樣做一次。
-4. 先用 DryRun 試跑一筆（只開畫面、找控制項、填表，不按 SUBMIT）：
+4. 目前設定檔 `stage` 是 `firstPage`：工具只會開表單、填第一頁（AREA / EQPTYPE / PURPOSE / Life Time / NC Type，
+   加測多 ADHOC TYPE）、按 NEW，然後截圖回報「完成」，**不會** ADD ACTION 也不會 SUBMIT。
+   第一頁確認都正確後，再把 `stage` 改成 `full`。
+5. 先用 DryRun 試跑一筆（只開畫面、找控制項、填表，不按 SUBMIT）：
    ```
    powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -DryRun -Once
    ```
    在網頁作業區勾一格送出「延測」，看工具的輸出與 `logs\<id>.txt`，哪個欄位找不到就回頭改設定。
-5. 正式啟動：雙擊 `Start-NpwWorker.cmd`，視窗保持開著。網頁作業區上方會顯示「iAUTO 背景工具：在線」。
+6. 正式啟動：雙擊 `Start-NpwWorker.cmd`，視窗保持開著。網頁作業區上方會顯示「iAUTO 背景工具：在線」。
 
 每次使用
 --------

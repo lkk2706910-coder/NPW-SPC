@@ -488,6 +488,15 @@ function Run-Job($claim) {
 
     if ($newWhen -eq 'afterHead') { Click-New }
 
+    # 階段性測試：stage = firstPage 時只做到第一頁（不 ADD ACTION、不 SUBMIT）
+    if ($App.stage -eq 'firstPage') {
+        $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
+        Start-Sleep -Milliseconds 500
+        Save-Screenshot $win $shot
+        Log '階段 firstPage：第一頁已填完，停在這裡（未 ADD ACTION / 未 SUBMIT）' 'Yellow'
+        return @{ Ok = $true; Message = '階段 firstPage：第一頁已填完（未 ADD ACTION、未 SUBMIT），請看截圖確認欄位' }
+    }
+
     # Create NC Action：延測 = 直接在表格新增一列；加測 = ADD ACTION 開第二頁
     $mode = if ($action -eq 'adhoc') { $App.actionMode.adhoc } else { $App.actionMode.extend }
     $cols = (if ($action -eq 'adhoc') { $App.actionGrid.adhoc } else { $App.actionGrid.extend }).Split(',')
