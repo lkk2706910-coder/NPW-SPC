@@ -6,9 +6,15 @@
 #     powershell -STA -ExecutionPolicy Bypass -File Inspect-IautoUi.ps1 -TitleRegex "^iAUTO" -Out C:\temp\dump.txt
 param(
     [string]$TitleRegex = '^iAUTO User Interface',
-    [string]$Out = ''
+    [string]$Out = '',
+    [int]$DelaySeconds = 0
 )
 $ErrorActionPreference = 'Stop'
+if ($DelaySeconds -gt 0) {
+    Write-Host "$DelaySeconds 秒後開始列出控制項，請在這段時間切到 iAUTO 並把要看的下拉清單打開（不要關掉）…" -ForegroundColor Yellow
+    for ($i = $DelaySeconds; $i -gt 0; $i--) { Write-Host "  $i" -NoNewline; Start-Sleep 1 }
+    Write-Host ''
+}
 $ScriptDir = $PSScriptRoot
 if (-not $ScriptDir -and $PSCommandPath) { $ScriptDir = Split-Path -Parent $PSCommandPath }
 if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
@@ -45,7 +51,7 @@ function Dump($el, [int]$depth) {
     while ($child) { Dump $child ($depth + 1); $child = $walker.GetNextSibling($child) }
 }
 Dump $win 0
-# 同一程序的其他頂層視窗（彈出的訊息框、下拉清單）
+# 同一程序的其他頂層視窗（彈出的訊息框、下拉清單），包含沒有標題的
 foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
     try { if ($w.Current.ProcessId -eq $win.Current.ProcessId -and $w -ne $win) { [void]$sb.AppendLine("--- 同程序視窗：$($w.Current.Name)"); Dump $w 0 } } catch { }
 }

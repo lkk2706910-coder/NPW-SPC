@@ -195,8 +195,32 @@ function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500) {
     foreach ($e in $win.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $name)))) {
         try { if ($e.Current.ControlType.ProgrammaticName -match 'ListItem|DataItem|MenuItem' -and -not $e.Current.IsOffscreen) { return $e } } catch { }
     }
-    if ($seen.Count -gt 0) { Log ('  清單項目（前 20 個）：' + (($seen | Select-Object -First 20) -join ' / ')) } else { Log '  沒有看到任何下拉清單項目' }
+    if ($seen.Count -gt 0) { Log ('  清單項目（前 20 個）：' + (($seen | Select-Object -First 20) -join ' / ')) } else { Log '  沒有看到任何下拉清單項目'; Dump-DropdownDebug $win }
     return $null
+}
+# 診斷：下拉鈕按下後把同程序的其他視窗、以及主視窗內所有 List / ListItem / Popup 類型的控制項印進 log
+function Dump-DropdownDebug($win) {
+    try {
+        $n = 0
+        foreach ($w in (Get-ProcessPopups $win)) {
+            Log ("  [診斷] 同程序視窗：" + $w.Current.ControlType.ProgrammaticName + " name=" + $w.Current.Name + " class=" + $w.Current.ClassName)
+            foreach ($e in $w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                try { Log ("  [診斷]   " + $e.Current.ControlType.ProgrammaticName + " name=" + $e.Current.Name + " id=" + $e.Current.AutomationId + " class=" + $e.Current.ClassName); $n++ } catch { }
+                if ($n -ge 40) { break }
+            }
+        }
+        $n = 0
+        foreach ($e in $win.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+            try {
+                $ct = $e.Current.ControlType.ProgrammaticName
+                if ($ct -notmatch 'List|ListItem|DataItem|Tree|Custom' -or $e.Current.IsOffscreen) { continue }
+                if ($ct -eq 'ControlType.Custom' -and $e.Current.ClassName -notmatch 'Popup|List|Drop|Complete|Combo') { continue }
+                $b = $e.Current.BoundingRectangle
+                Log ("  [診斷] 主視窗內 " + $ct + " name=" + $e.Current.Name + " id=" + $e.Current.AutomationId + " class=" + $e.Current.ClassName + " at " + [int]$b.Left + "," + [int]$b.Top + "," + [int]$b.Width + "," + [int]$b.Height)
+                $n++; if ($n -ge 40) { break }
+            } catch { }
+        }
+    } catch { }
 }
 # 與 $el 同一列、右側最近的按鈕（可編輯下拉的 PART_DropdownButton）
 function Find-RowButton($root, $el) {
@@ -316,7 +340,9 @@ function Set-FieldValue($scope, [string]$fld, [string]$v) {
         default  { Set-EditValue $el $v }
     }
     $now = Get-ElementValue $el
-    if ($now -and ($now -eq $v -or $now -match [regex]::Escape($v) -or $v -match [regex]::Escape($now))) { Log "  畫面值 = $now" }
+    $same = $false
+    if ($def.type -eq 'date') { try { $same = ([DateTime]::Parse($now)).Date -eq ([DateTime]::ParseExact($v, 'yyyy-MM-dd', $null)).Date } catch { } }
+    if ($now -and ($same -or $now -eq $v -or $now -match [regex]::Escape($v) -or $v -match [regex]::Escape($now))) { Log "  畫面值 = $now" }
     elseif ($now) { Log "  畫面值 = $now（與設定值不同，請確認）" 'Yellow' }
 }
 # 控制項中心點；不在畫面上（空矩形 / NaN / 無限大）就回 $null，避免轉 int 時炸掉
