@@ -411,6 +411,20 @@ public partial class NPW_Alarm : Page
         info["requestUser"] = Request.QueryString["user"] ?? "";
         info["userRoot"] = root;
         info["userRootExists"] = Directory.Exists(root);
+        try { info["mapPath"] = Server.MapPath("iauto_queue"); } catch (Exception ex) { info["mapPath"] = "error: " + ex.Message; }
+        info["queueRootExists"] = Directory.Exists(IautoQueueRoot());
+        // write probe: can the app pool account create a file under queueRoot?
+        try
+        {
+            string probeDir = Path.Combine(IautoQueueRoot(), "probe");
+            Directory.CreateDirectory(probeDir);
+            string probe = Path.Combine(probeDir, "web_" + Guid.NewGuid().ToString("N") + ".tmp");
+            File.WriteAllText(probe, DateTime.UtcNow.ToString("o"));
+            File.Delete(probe);
+            info["writable"] = true;
+        }
+        catch (Exception ex) { info["writable"] = false; info["writeError"] = ex.Message; }
+        try { info["appPoolUser"] = System.Security.Principal.WindowsIdentity.GetCurrent().Name; } catch { }
         info["serverUtc"] = DateTime.UtcNow.ToString("o");
         try
         {
