@@ -19,13 +19,15 @@
               type：edit / combo / radio / date / time / check / button / grid
                     check  值 Y/N 打勾/取消；button 值 Y 才會按
   stage     : firstPage = 只做第一頁（填欄位 + NEW）就回報完成；noSubmit = 加好 action 不送出；full = 完整流程。
-              可整體一個值，或 extend / adhoc 分開設（<stage extend="full" adhoc="firstPage" />）。
+              可整體一個值，或 extend / adhoc 分開設（<stage extend="full" adhoc="noSubmit" />）。
   newButton : 什麼時候按 NEW：afterHead = 填完 AREA/EQPTYPE/PURPOSE/Life Time/NC Type 之後再按（加測畫面是這個順序）；
               first = 開表單就先按；none = 不按
   actionMode: ADD ACTION 之後怎麼填。grid = 直接在 Create NC Action 表格新增一列（延測）；
               subForm = 會開第二頁（加測備控片：ADD → EQPID / MONITOR NAME → APPLY → ScheduleTask → CONFIRM）
   actionGrid: grid 模式用。mode="typeTab" = 點第一格後依 columns 順序用 Tab 逐格輸入；
               mode="cells" = 以 UI Automation 逐格找 (需要 grid 支援 GridPattern)。
+  欄位值特殊寫法：{after:文字}尾巴 = 在畫面目前文字的「文字」後面插入「尾巴」（NEW MONITOR NAME 在測項名稱後加 chamber）；
+                  {append}尾巴 = 加在畫面目前文字最後面
   subForm   : subForm 模式用。radio = 第二頁上方要選的選項（ADD）；beforeApply = 按 APPLY 前要填的欄位；
               afterApply = 按 APPLY 後要填的欄位（依順序）；值為空的欄位一律略過。
   result    : SUBMIT 後跳出的訊息視窗，成功判定的 Regex；waitSeconds 等待上限。
@@ -52,7 +54,7 @@
     </formTitleRegex>
     <!-- 做到哪一步：firstPage = 只填第一頁並按 NEW 就停；noSubmit = 連 action 都加好但不按 SUBMIT（截圖確認用）；
          full = 完整流程（含 SUBMIT）。可以延測 / 加測分開設（也可以寫成 <stage>full</stage> 兩者相同） -->
-    <stage extend="full" adhoc="firstPage" />
+    <stage extend="full" adhoc="noSubmit" />
     <!-- 什麼時候按 NEW（見上方說明）。加測：填完 AREA / EQPTYPE / PURPOSE / Life Time 後按 NEW，再按 ADD ACTION。 -->
     <newButton extend="afterHead" adhoc="afterHead" />
     <!-- 延測：query = 下方 Query NPW Monitor 區填 EQPID → QUERY → 選測項列 → ADD；grid = ADD ACTION 直接在表格打字；

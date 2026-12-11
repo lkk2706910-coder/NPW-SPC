@@ -966,7 +966,8 @@
         const IAUTO_BUILTIN={
             defaults:{AREA:'TF1',PURPOSE:'DOWN MONITOR',NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',ADHOC_TYPE:'UD_MONITOR',
                 LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:0,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:0,
-                CHAMBERS:'A,B,C'},   // MONITOR NAME 規則裡的 {CH} 會展開成這些 chamber（確認視窗可臨時取消勾選）
+                CHAMBERS:'A,B,C',   // MONITOR NAME 規則裡的 {CH} 會展開成這些 chamber（確認視窗可臨時取消勾選）
+                COMMENT:'Down monitor',SAME_AS_NEXTRUN:'Y'},   // 加測第二頁：COMMENT 固定、按「起始時間與NextRunTime相同」
             typeItems:{
                 'NISACVD|HTSIN130_11':{MONITOR_NAME:'%_DAILY_{CH}_PA_130'},
                 'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_{CH}_PA_PEOX'},
@@ -1060,7 +1061,7 @@
             const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
             let html='<div class="hint" style="margin-top:6px;"><b>'+esc(F.title)+'</b>　表單欄位（可修改；空白會原樣送出）</div><table class="fields"><tr>'+F.head.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr><tr>'
                 +F.head.map(h=>'<td><input type="text" data-head="'+esc(h)+'" value="'+esc(g(h))+'"></td>').join('')+'</tr></table>';
-            const actVal=h=>{let v=g(h);if(h==='EQPID'&&!v)v=_iautoCtx.machine;if(h==='SCH_STARTDATE'&&!v)v=_iautoCtx.date;if(h==='MONITOR_NAME'&&!v)v=_iautoCtx.item;return v;};
+            const actVal=h=>{let v=g(h);if(h==='EQPID'&&!v)v=_iautoCtx.machine;if(h==='MONITOR_NAME'&&!v)v=_iautoCtx.item;return v;};
             html+='<div class="hint" style="margin-top:8px;">'+esc(F.actTitle||'ADD ACTION 列（Create NC Action）')+'</div>';
             if(F.actLayout==='form'){
                 html+='<div class="iauto-form">'+F.act.map(h=>'<label><span>'+esc(h)+'</span><input type="text" data-act="'+esc(h)+'" value="'+esc(actVal(h))+'"></label>').join('')+'</div>';
@@ -1077,7 +1078,10 @@
             if(hasCh){
                 fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoChambers" style="margin-top:6px;"><span class="hint">Chamber</span> '+chAll.map(c=>'<label style="margin-right:10px;cursor:pointer;"><input type="checkbox" data-ch="'+esc(c)+'"'+(_iautoCtx.chambers.indexOf(c)>=0?' checked':'')+'> CH'+esc(c)+'</label>').join('')+'<span class="hint" id="iautoChRule"></span></div>');
                 const upd=()=>{_iautoCtx.chambers=Array.from(fieldsBox.querySelectorAll('#iautoChambers input[data-ch]:checked')).map(i=>i.getAttribute('data-ch'));
-                    const r=document.getElementById('iautoChRule');if(r)r.textContent='→ '+(iautoExpandChambers(monRule,_iautoCtx.chambers)||'（沒有勾選 chamber）');};
+                    const r=document.getElementById('iautoChRule');if(!r)return;
+                    if(action==='adhoc'){const names=_iautoCtx.chambers.map(ch=>String(monRule).replace(/^%/,_iautoCtx.machine).split('{CH}').join(ch));
+                        r.textContent='→ 每個 chamber 一次 ADD ACTION：'+(names.join(' / ')||'（沒有勾選 chamber）')+'（CHILD EQPID = 機台+chamber、NEW MONITOR NAME 測項後加 chamber、COMMENT = '+(g('COMMENT')||'')+'）';}
+                    else r.textContent='→ '+(iautoExpandChambers(monRule,_iautoCtx.chambers)||'（沒有勾選 chamber）');};
                 fieldsBox.querySelectorAll('#iautoChambers input[data-ch]').forEach(i=>i.addEventListener('change',upd));upd();
             }
             // 欄位固定（延測 / 加測都一樣），預設只顯示摘要；要改例外再展開
@@ -1109,13 +1113,26 @@
             const fields={START_DATE:document.getElementById('iautoStart').value,END_DATE:document.getElementById('iautoEnd').value,NC_TYPE:document.getElementById('iautoNc').value,PURPOSE:document.getElementById('iautoPurpose').value};
             document.querySelectorAll('#iautoFields input[data-head]').forEach(i=>{fields[i.getAttribute('data-head')]=i.value.trim();});
             const act={};document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{act[i.getAttribute('data-act')]=i.value.trim();});
-            // {CH} → 勾選的 chamber 展開成多個規則（以 ; 分隔）
-            if(/\{CH\}/.test(act.MONITOR_NAME||'')){
-                const chs=ctx.chambers||[];
-                if(!chs.length){err.textContent='請至少勾選一個 chamber';return;}
-                act.MONITOR_NAME=iautoExpandChambers(act.MONITOR_NAME,chs);
+            let actions=[act];
+            const hasCh=/\{CH\}/.test(act.MONITOR_NAME||'');
+            const chs=ctx.chambers||[];
+            if(hasCh&&!chs.length){err.textContent='請至少勾選一個 chamber';return;}
+            if(action==='extend'){
+                // 延測：{CH} → 勾選的 chamber 展開成多個規則（以 ; 分隔），Query 之後逐列 ADD
+                if(hasCh)act.MONITOR_NAME=iautoExpandChambers(act.MONITOR_NAME,chs);
+            }else{
+                // 加測：每個 chamber 一次 ADD ACTION（第二頁）。MONITOR NAME 是完整名稱：規則開頭的 % 換成機台；
+                // CHILD EQPID = 機台+chamber；NEW MONITOR NAME = 在預設文字的測項名稱後面插入 chamber（{after:測項}A）
+                const full=(rule,ch)=>String(rule||'').replace(/^%/,ctx.machine).split('{CH}').join(ch);
+                if(hasCh){
+                    actions=chs.map(ch=>{const mon=full(act.MONITOR_NAME,ch);const a=Object.assign({},act);
+                        a.EQPID=act.EQPID||ctx.machine;a.CHILD_EQPID=act.CHILD_EQPID||(ctx.machine+ch);a.MONITOR_NAME=mon;
+                        a.NEW_MONITOR_NAME=act.NEW_MONITOR_NAME||('{after:'+mon+'}'+ch);return a;});
+                }else{
+                    act.MONITOR_NAME=full(act.MONITOR_NAME,'');
+                }
             }
-            const payload={user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions:[act],chambers:ctx.chambers||[]};
+            const payload={user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions,chambers:chs};
             const btn=document.getElementById('iautoSubmit');btn.disabled=true;
             try{
                 const r=await fetch(PAGE+'?op=iautocreate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});

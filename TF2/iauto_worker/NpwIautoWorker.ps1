@@ -360,6 +360,18 @@ function Set-FieldValue($scope, [string]$fld, [string]$v) {
     if (-not $el) { Log "找不到欄位 $fld 的控制項（值 $v）" 'Yellow'; return }
     Log "設定 $fld = $v"
     if ($DryRun) { Log ("  [DryRun] 找到控制項 " + $el.Current.ControlType.ProgrammaticName + " id=" + $el.Current.AutomationId + "，目前值=" + (Get-ElementValue $el)); return }
+    # 值的特殊寫法：{after:文字}尾巴 = 讀畫面目前的文字，在「文字」後面插入「尾巴」（例如 NEW MONITOR NAME 在測項名稱後加 chamber）
+    #               {append}尾巴    = 在畫面目前的文字最後面加「尾巴」
+    if ($v -match '^\{after:(.*?)\}(.*)$') {
+        $anchor = $Matches[1]; $tail = $Matches[2]
+        $cur = [string](Get-ElementValue $el)
+        $idx = $cur.IndexOf($anchor)
+        if ($anchor -and $idx -ge 0) { $v = $cur.Substring(0, $idx + $anchor.Length) + $tail + $cur.Substring($idx + $anchor.Length) }
+        else { Log "  畫面文字「$cur」裡找不到「$anchor」，改成加在最後面" 'Yellow'; $v = $cur + $tail }
+        Log "  目前「$cur」→「$v」"
+    } elseif ($v -match '^\{append\}(.*)$') {
+        $cur = [string](Get-ElementValue $el); $v = $cur + $Matches[1]; Log "  目前「$cur」→「$v」"
+    }
     switch ($def.type) {
         'combo'  { Set-ComboValue $el $v $scope $fld }
         'date'   { Set-DateValue $el $v }
