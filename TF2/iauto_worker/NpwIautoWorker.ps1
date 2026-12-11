@@ -182,9 +182,12 @@ function Get-PopupItems($win, $anchor = $null) {
                         if ($b.Top -lt $ar.Bottom - 5 -or $b.Top -gt $ar.Bottom + 400 -or $b.Right -lt $ar.Left - 50 -or $b.Left -gt $ar.Right + 50) { continue }
                     }
                 }
+                # 資料繫結的項目 Name 常是型別名稱（System.Data.DataRowView），實際文字在裡面的 Text 子元素
+                $texts = @()
+                foreach ($t in $e.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)))) { try { $tn = [string]$t.Current.Name; if ($tn) { $texts += $tn } } catch { } }
                 $n = [string]$e.Current.Name
-                if (-not $n) { $t = $e.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))); if ($t) { $n = [string]$t.Current.Name } }
-                $items += ,@($n, $e)
+                if ((-not $n -or $n -match '^System\.|DataRowView') -and $texts.Count -gt 0) { $n = ($texts -join ' | ') }
+                $items += ,@($n, $e, $texts)
             } catch { }
         }
     }
@@ -198,6 +201,9 @@ function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500, $anchor = $nul
         $items = Get-PopupItems $win $anchor
         foreach ($it in $items) { if ($it[0] -eq $name) { return $it[1] } }
         foreach ($it in $items) { if ($it[0].Trim() -eq $name.Trim()) { return $it[1] } }
+        foreach ($it in $items) { foreach ($tx in $it[2]) { if ($tx.Trim() -eq $name.Trim()) { return $it[1] } } }
+        # 多欄顯示（例如「TF1 | 說明」）時，第一欄相同也算
+        foreach ($it in $items) { if ($it[2].Count -gt 0 -and $it[2][0].Trim() -eq $name.Trim()) { return $it[1] } }
         $seen = @($items | ForEach-Object { $_[0] })
         if ((Get-Date) -gt $until) { break }
         Start-Sleep -Milliseconds 300
@@ -343,7 +349,7 @@ function Set-FieldValue($scope, [string]$fld, [string]$v) {
     Log "設定 $fld = $v"
     if ($DryRun) { Log ("  [DryRun] 找到控制項 " + $el.Current.ControlType.ProgrammaticName + " id=" + $el.Current.AutomationId + "，目前值=" + (Get-ElementValue $el)); return }
     switch ($def.type) {
-        'combo'  { Set-ComboValue $el $v $scope }
+        'combo'  { Set-ComboValue $el $v $scope $fld }
         'date'   { Set-DateValue $el $v }
         'time'   { Set-TimeValue $el $v }
         'check'  { Set-CheckValue $el $v }
@@ -414,7 +420,7 @@ function Set-EditValue($el, [string]$value) {
     [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
     Send-Text $value
 }
-function Set-ComboValue($el, [string]$value, $root = $null) {
+function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '') {
     if (-not $value) { return }
     if (-not $root) { $root = $script:MainWin }
     $ct = $el.Current.ControlType.ProgrammaticName
@@ -426,6 +432,9 @@ function Set-ComboValue($el, [string]$value, $root = $null) {
         if ($script:ComboStrategy) { $strategies = @($script:ComboStrategy) + @($strategies | Where-Object { $_ -ne $script:ComboStrategy }) }
         foreach ($st in $strategies) {
             try {
+                # 下拉開合後原本的元素可能失效（座標變空），每種方式前重新找一次
+                if ($field) { try { $fresh = Find-Control $root $field; if ($fresh) { $el = $fresh } } catch { } }
+                if (-not (Get-Center $el)) { Log "  方式 $st：文字框不在畫面上，略過" 'Yellow'; continue }
                 # 注意：PowerShell 的 continue 在 switch 內只會跳出 switch，所以用 $skip 旗標
                 $skip = $false
                 switch ($st) {
@@ -461,7 +470,8 @@ function Set-ComboValue($el, [string]$value, $root = $null) {
                 }
                 if ($skip) { continue }
                 # 焦點離開，讓控制項做它的驗證 / 選取，再讀回
-                [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 600
+                [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 900
+                if ($field) { try { $fresh = Find-Control $root $field; if ($fresh) { $el = $fresh } } catch { } }
                 $now = [string](Get-ElementValue $el)
                 if ($now.Trim() -eq $value.Trim()) { Log "  方式 $st 成功"; $script:ComboStrategy = $st; return }
                 Log "  方式 $st 之後畫面值 = '$now'" 'Yellow'
@@ -708,6 +718,20 @@ function Run-Job($claim) {
     Update-Job $id 'running' '填寫表單欄位' ''
     $head = if ($action -eq 'adhoc') { @('ADHOC_TYPE', 'AREA', 'EQPTYPE', 'PURPOSE', 'START_DATE', 'END_DATE', 'NC_TYPE', 'OPERATION_MODE') } else { @('AREA', 'EQPTYPE', 'PURPOSE', 'START_DATE', 'END_DATE', 'NC_TYPE') }
     foreach ($fld in $head) { Set-FieldValue $scope $fld ([string]$F[$fld]) }
+
+    # 再驗一次可編輯下拉：純寫文字可能事後被控制項還原，沒留住的強制改用清單方式重填
+    if (-not $DryRun) {
+        foreach ($fld in $head) {
+            $v = [string]$F[$fld]; if (-not $v) { continue }
+            $def = Get-ControlDef $fld; if (-not $def -or $def.type -ne 'combo') { continue }
+            $el = Find-Control $scope $fld; if (-not $el) { continue }
+            $now = [string](Get-ElementValue $el)
+            if ($now.Trim() -eq $v.Trim()) { continue }
+            Log "欄位 $fld 沒有留住（畫面值 '$now'），改用清單方式重填" 'Yellow'
+            $script:ComboStrategy = 'list'
+            Set-FieldValue $scope $fld $v
+        }
+    }
 
     if ($newWhen -eq 'afterHead') { Click-New }
 
