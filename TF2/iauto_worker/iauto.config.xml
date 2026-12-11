@@ -51,7 +51,7 @@
     </formTitleRegex>
     <!-- 做到哪一步：firstPage = 只填第一頁並按 NEW 就停；noSubmit = 連 action 都加好但不按 SUBMIT（截圖確認用）；
          full = 完整流程（含 SUBMIT） -->
-    <stage>noSubmit</stage>
+    <stage>full</stage>
     <!-- 什麼時候按 NEW（見上方說明）。加測：填完 AREA / EQPTYPE / PURPOSE / Life Time 後按 NEW，再按 ADD ACTION。 -->
     <newButton extend="afterHead" adhoc="afterHead" />
     <!-- 延測：query = 下方 Query NPW Monitor 區填 EQPID → QUERY → 選測項列 → ADD；grid = ADD ACTION 直接在表格打字；

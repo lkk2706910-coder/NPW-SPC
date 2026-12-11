@@ -629,24 +629,45 @@ function Wait-ResultDialog($win, [int]$seconds = -1) {
     if ($seconds -lt 0) { $seconds = [int]$r.waitSeconds }
     $until = (Get-Date).AddSeconds($seconds)
     $procId = $win.Current.ProcessId
+    $seen = @{}
+    $last = $null
     while ((Get-Date) -lt $until) {
         foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
             try {
                 if ($w.Current.ProcessId -ne $procId -or $w -eq $win) { continue }
                 if ($w.Current.ControlType.ProgrammaticName -ne 'ControlType.Window') { continue }
-                $texts = @()
-                foreach ($t in $w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { try { if ($t.Current.Name) { $texts += $t.Current.Name } } catch { } }
-                $msg = ($w.Current.Name + ' | ' + ($texts -join ' | '))
+                # 文字與按鈕分開：成功 / 失敗只比對文字，不比對按鈕名稱（避免 OK 按鈕被當成功）
+                $texts = @(); $btns = @()
+                foreach ($t in $w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                    try {
+                        $nm = [string]$t.Current.Name; if (-not $nm) { continue }
+                        if ($t.Current.ControlType.ProgrammaticName -eq 'ControlType.Button') { $btns += $nm } else { $texts += $nm }
+                    } catch { }
+                }
+                $body = ($w.Current.Name + ' | ' + ($texts -join ' | '))
+                $msg = $body + $(if ($btns.Count) { '（按鈕：' + ($btns -join ' / ') + '）' } else { '' })
+                $sig = [string]$w.GetHashCode() + '|' + $msg
+                if ($seen.ContainsKey($sig)) { continue }
+                $seen[$sig] = $true
                 Log "訊息視窗：$msg"
-                $ok = $msg -match $r.successRegex
-                $bad = $msg -match $r.failRegex
+                # 關掉前先截圖，讓使用者看得到視窗內容
+                if ($script:ShotPath) { Save-Screenshot $win $script:ShotPath }
+                $ok = $body -match $r.successRegex
+                $bad = $body -match $r.failRegex
+                # 有「是 / 否」或「確定 / 取消」兩種按鈕、而且文字還不是結果 → 當成確認框：按肯定鍵後繼續等結果
+                $hasYes = ($btns | Where-Object { $_ -match '^(是|Yes|確定|OK|Y)$' }).Count -gt 0
+                $hasNo = ($btns | Where-Object { $_ -match '^(否|No|取消|Cancel|N)$' }).Count -gt 0
+                $isConfirm = ($hasYes -and $hasNo -and -not $bad -and ($body -match '是否|確定要|確認|\?|？' -or -not $ok))
                 foreach ($bn in $r.closeButtonNames.Split(',')) { $btn = Find-ByName $w $bn.Trim(); if ($btn) { Invoke-Element $btn; break } }
+                Start-Sleep -Milliseconds 500
+                if ($isConfirm) { Log '  視為確認框，已按肯定鍵，繼續等結果視窗'; $last = @{ Ok = $true; Message = $msg; Confirm = $true }; continue }
                 if ($bad -and -not $ok) { return @{ Ok = $false; Message = $msg } }
                 return @{ Ok = $true; Message = $msg }
             } catch { }
         }
         Start-Sleep -Milliseconds 500
     }
+    if ($last) { $last.Message = $last.Message + '（之後沒有再出現結果視窗，請看截圖）'; return $last }
     return @{ Ok = $true; Message = ''; None = $true }
 }
 
@@ -1087,12 +1108,14 @@ function Run-Job($claim) {
     Update-Job $id 'running' 'SUBMIT' ''
     $submit = Find-Control $scope 'BTN_SUBMIT'
     if (-not $submit) { throw '找不到 SUBMIT 按鈕' }
+    Log 'SUBMIT'
+    $script:ShotPath = $shot      # 結果視窗關掉前先截圖到這裡
     Invoke-Element $submit
     Start-Sleep -Milliseconds 800
     $result = Wait-ResultDialog $win
-    if ($result.None) { $result.Message = '（SUBMIT 後沒有出現訊息視窗，依畫面截圖判斷）' }
-    Start-Sleep -Milliseconds 400
-    Save-Screenshot $win $shot
+    $script:ShotPath = $null
+    if ($result.None) { $result.Message = '（SUBMIT 後沒有出現訊息視窗，依畫面截圖判斷）'; Start-Sleep -Milliseconds 400; Save-Screenshot $win $shot }
+    Log ("SUBMIT 結果：" + $(if ($result.Ok) { '成功' } else { '失敗' }) + ' ' + $result.Message) $(if ($result.Ok) { 'Green' } else { 'Red' })
     return $result
 }
 
