@@ -1119,6 +1119,8 @@ function Run-Job($claim) {
     $result = Wait-ResultDialog $win
     $script:ShotPath = $null
     if ($result.None) { $result.Message = '（SUBMIT 後沒有出現訊息視窗，依畫面截圖判斷）'; Start-Sleep -Milliseconds 400; Save-Screenshot $win $shot }
+    # 結果視窗文字例如「NC No:NCE000478292612112255416,儲存成功!」→ 抽出單號放最前面
+    if ($result.Message -match 'NC\s*No\s*[:：]\s*([A-Za-z0-9_-]+)') { $result.NcNo = $Matches[1]; $result.Message = ('NC No ' + $Matches[1] + '　' + $result.Message) }
     Log ("SUBMIT 結果：" + $(if ($result.Ok) { '成功' } else { '失敗' }) + ' ' + $result.Message) $(if ($result.Ok) { 'Green' } else { 'Red' })
     return $result
 }
