@@ -164,13 +164,24 @@ function Get-ProcessPopups($win) {
     return $list
 }
 # 列出目前下拉清單 Popup 裡的項目（ListItem / DataItem / MenuItem，含其內文字）
-function Get-PopupItems($win) {
+function Get-PopupItems($win, $anchor = $null) {
     $items = @()
     $roots = @(Get-ProcessPopups $win)
+    $roots += $win
+    $ar = $null; if ($anchor) { try { $ar = $anchor.Current.BoundingRectangle } catch { } }
     foreach ($r in $roots) {
+        $inMain = ($r -eq $win)
         foreach ($e in $r.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
             try {
                 if ($e.Current.ControlType.ProgrammaticName -notmatch 'ListItem|DataItem|MenuItem') { continue }
+                if ($inMain) {
+                    # 主視窗內只收「在畫面上、位於輸入框下方附近」的項目，避免抓到表格列
+                    if ($e.Current.IsOffscreen) { continue }
+                    if ($ar) {
+                        $b = $e.Current.BoundingRectangle
+                        if ($b.Top -lt $ar.Bottom - 5 -or $b.Top -gt $ar.Bottom + 400 -or $b.Right -lt $ar.Left - 50 -or $b.Left -gt $ar.Right + 50) { continue }
+                    }
+                }
                 $n = [string]$e.Current.Name
                 if (-not $n) { $t = $e.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))); if ($t) { $n = [string]$t.Current.Name } }
                 $items += ,@($n, $e)
@@ -180,11 +191,11 @@ function Get-PopupItems($win) {
     return ,$items
 }
 # 在下拉清單 Popup 找名稱相同的項目；清單可能慢慢載入，最多等 $waitMs
-function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500) {
+function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500, $anchor = $null) {
     $until = (Get-Date).AddMilliseconds($waitMs)
     $seen = @()
     while ($true) {
-        $items = Get-PopupItems $win
+        $items = Get-PopupItems $win $anchor
         foreach ($it in $items) { if ($it[0] -eq $name) { return $it[1] } }
         foreach ($it in $items) { if ($it[0].Trim() -eq $name.Trim()) { return $it[1] } }
         $seen = @($items | ForEach-Object { $_[0] })
@@ -372,6 +383,13 @@ public static class NpwMouse {
 }
 "@
 function Click-Mouse { [NpwMouse]::Click(); Start-Sleep -Milliseconds 150 }
+# 真正的滑鼠點擊（有些自訂控制項只認滑鼠事件，不認 InvokePattern）
+function Click-At($el) {
+    $pt = Get-Center $el
+    if (-not $pt) { throw '控制項不在畫面上，無法點擊' }
+    [System.Windows.Forms.Cursor]::Position = $pt
+    Click-Mouse
+}
 function Focus-Element($el) {
     $ok = $false
     try { $el.SetFocus(); $ok = $true } catch { }
@@ -403,23 +421,50 @@ function Set-ComboValue($el, [string]$value, $root = $null) {
     # 可編輯下拉（iAUTO 的 ADHOC TYPE / AREA / EQPTYPE 只露出 PART_EditableTextBox + PART_DropdownButton）：
     # 先按右邊的下拉鈕從清單點選；清單裡沒有就直接打字 + Tab
     if ($ct -eq 'ControlType.Edit') {
-        $btn = Find-RowButton $root $el
-        if ($btn) {
-            Invoke-Element $btn; Start-Sleep -Milliseconds 500
-            $item = Find-PopupItem $root $value
-            if ($item) { Invoke-Element $item; Start-Sleep -Milliseconds 300; Log "  從下拉清單選取 $value"; return }
-            Log "  下拉清單沒有「$value」，改為直接輸入" 'Yellow'
-            [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 200
+        # 幾種方式輪流試，每種都在焦點離開（Tab）後讀回驗證；成功的方式記住，下次優先用
+        $strategies = @('list', 'typeTab', 'typeDownTab', 'typeDownEnter', 'value')
+        if ($script:ComboStrategy) { $strategies = @($script:ComboStrategy) + @($strategies | Where-Object { $_ -ne $script:ComboStrategy }) }
+        foreach ($st in $strategies) {
+            try {
+                switch ($st) {
+                    'list' {
+                        $btn = Find-RowButton $root $el
+                        if (-not $btn) { Log '  沒有下拉鈕，略過 list 方式'; continue }
+                        Click-At $btn; Start-Sleep -Milliseconds 700
+                        $item = Find-PopupItem $root $value 2500 $el
+                        if (-not $item) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 200; continue }
+                        $pt = Get-Center $item
+                        if ($pt) { [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse } else { Invoke-Element $item }
+                        Start-Sleep -Milliseconds 400
+                    }
+                    'typeTab' {
+                        Click-At $el; [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+                        Send-Text $value; Start-Sleep -Milliseconds 700
+                    }
+                    'typeDownTab' {
+                        Click-At $el; [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+                        Send-Text $value; Start-Sleep -Milliseconds 700
+                        [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 300
+                    }
+                    'typeDownEnter' {
+                        Click-At $el; [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+                        Send-Text $value; Start-Sleep -Milliseconds 700
+                        [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 300
+                        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 300
+                    }
+                    'value' {
+                        $p = $null
+                        if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) { $p.SetValue($value); Start-Sleep -Milliseconds 300 } else { continue }
+                    }
+                }
+                # 焦點離開，讓控制項做它的驗證 / 選取，再讀回
+                [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 600
+                $now = [string](Get-ElementValue $el)
+                if ($now.Trim() -eq $value.Trim()) { Log "  方式 $st 成功"; $script:ComboStrategy = $st; return }
+                Log "  方式 $st 之後畫面值 = '$now'" 'Yellow'
+            } catch { Log "  方式 $st 失敗：$($_.Exception.Message)" 'Yellow' }
         }
-        $p = $null
-        if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
-            try { $p.SetValue($value); Start-Sleep -Milliseconds 300; if ((Get-ElementValue $el) -eq $value) { Log "  已直接寫入 $value"; return } } catch { }
-        }
-        Focus-Element $el
-        [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
-        Send-Text $value
-        [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 200
-        return
+        throw "欄位無法設定為「$value」（所有方式都試過）"
     }
     $ec = $null
     if ($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ec)) {
@@ -641,9 +686,19 @@ function Run-Job($claim) {
     $scope = $win
 
     $newWhen = if ($action -eq 'adhoc') { $App.newButton.adhoc } else { $App.newButton.extend }
+    function Read-HeadValues([string]$label) {
+        $parts = @()
+        foreach ($fld in @('AREA', 'EQPTYPE', 'ADHOC_TYPE', 'PURPOSE', 'START_DATE', 'END_DATE')) {
+            try { $el = Find-Control $scope $fld; if ($el) { $parts += ($fld + '=' + (Get-ElementValue $el)) } } catch { }
+        }
+        Log ("$label：" + ($parts -join ' | '))
+    }
     function Click-New {
         $btn = Find-Control $scope 'BTN_NEW'
-        if ($btn) { Log 'NEW'; if (-not $DryRun) { Invoke-Element $btn; Start-Sleep -Milliseconds 800 } } else { Log '找不到 NEW 按鈕，略過' 'Yellow' }
+        if (-not $btn) { Log '找不到 NEW 按鈕，略過' 'Yellow'; return }
+        Read-HeadValues '按 NEW 前'
+        Log 'NEW'
+        if (-not $DryRun) { Invoke-Element $btn; Start-Sleep -Milliseconds 1000; Read-HeadValues '按 NEW 後' }
     }
     if ($newWhen -eq 'first') { Click-New }
 
