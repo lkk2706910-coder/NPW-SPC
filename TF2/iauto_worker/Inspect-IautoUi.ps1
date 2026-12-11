@@ -1,4 +1,4 @@
-<#
+﻿<#
   列出 iAUTO User Interface 視窗內所有控制項（ControlType / Name / AutomationId / ClassName / 位置 / 支援的 Pattern），
   輸出到 iauto_ui_dump.txt，用來填 iauto.config.xml 的 controls 對應。
 

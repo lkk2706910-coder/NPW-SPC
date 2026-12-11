@@ -1,4 +1,4 @@
-<#
+﻿<#
   NPW iAUTO 背景工具（個人版）
   ---------------------------
   在使用者自己的電腦上執行：監看共用佇列中自己的工作，於已登入的 iAUTO User Interface 視窗
@@ -141,8 +141,56 @@ function Find-ByName($root, [string]$name, $scope = $TS::Descendants) {
     return $root.FindFirst($scope, $c)
 }
 function Find-ById($root, [string]$id) {
+    # 同一個 AutomationId 可能同時存在於被切換掉的分頁（延測 / 加測各一個 TabItem），優先取畫面上看得到的
     $c = New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $id)
-    return $root.FindFirst($TS::Descendants, $c)
+    $first = $null
+    foreach ($e in $root.FindAll($TS::Descendants, $c)) {
+        try { if (-not $first) { $first = $e }; if (-not $e.Current.IsOffscreen) { return $e } } catch { }
+    }
+    return $first
+}
+# 同程序的其他頂層視窗（下拉清單 Popup、訊息框）
+function Get-ProcessPopups($win) {
+    $list = @()
+    $procId = $win.Current.ProcessId
+    foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try { if ($w.Current.ProcessId -eq $procId -and $w -ne $win) { $list += $w } } catch { }
+    }
+    return $list
+}
+# 在下拉清單 Popup（或主視窗內）找名稱完全相同的項目
+function Find-PopupItem($win, [string]$name) {
+    foreach ($w in (Get-ProcessPopups $win)) { $it = Find-ByName $w $name; if ($it) { return $it } }
+    foreach ($e in $win.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $name)))) {
+        try { if ($e.Current.ControlType.ProgrammaticName -match 'ListItem|DataItem|MenuItem' -and -not $e.Current.IsOffscreen) { return $e } } catch { }
+    }
+    return $null
+}
+# 與 $el 同一列、右側最近的按鈕（可編輯下拉的 PART_DropdownButton）
+function Find-RowButton($root, $el) {
+    $r = $el.Current.BoundingRectangle
+    $best = $null; $bestDist = [double]::MaxValue
+    foreach ($e in $root.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))) {
+        try {
+            if ($e.Current.IsOffscreen) { continue }
+            $b = $e.Current.BoundingRectangle
+            $sameRow = [Math]::Abs(($b.Top + $b.Height / 2) - ($r.Top + $r.Height / 2)) -lt [Math]::Max(18, $r.Height)
+            if (-not $sameRow -or $b.Left -lt $r.Right - 6) { continue }
+            $dist = $b.Left - $r.Right
+            if ($dist -lt $bestDist -and $dist -lt 60) { $bestDist = $dist; $best = $e }
+        } catch { }
+    }
+    return $best
+}
+function Get-ElementValue($el) {
+    $p = $null
+    try { if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { return [string]$p.Current.Value } } catch { }
+    try {
+        $sp = $null
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern, [ref]$sp)) { $sel = $sp.Current.GetSelection(); if ($sel.Length -gt 0) { return [string]$sel[0].Current.Name } }
+    } catch { }
+    try { $child = $el.FindFirst($TS::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))); if ($child) { return Get-ElementValue $child } } catch { }
+    return ''
 }
 function Find-ByNameRegex($root, [string]$rx, $type = $null) {
     foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
@@ -198,17 +246,24 @@ function Get-ControlDef([string]$field) {
     foreach ($c in $App.controls.control) { if ($c.field -eq $field) { return $c } }
     return $null
 }
+function Find-ByMethod($root, [string]$by, [string]$value) {
+    if (-not $value) { return $null }
+    switch ($by) {
+        'automationId' { return Find-ById $root $value }
+        'name'         { return Find-ByName $root $value }
+        'labelNext'    { return Find-LabelRel $root $value 'right' }
+        'labelBelow'   { return Find-LabelRel $root $value 'below' }
+        default        { return $null }
+    }
+}
 function Find-Control($root, [string]$field) {
     $def = Get-ControlDef $field
     if (-not $def) { throw "設定檔沒有欄位 $field 的控制項定義" }
-    switch ($def.by) {
-        'automationId' { if ($def.value) { return Find-ById $root $def.value } else { return $null } }
-        'name'         { return Find-ByName $root $def.value }
-        'labelNext'    { return Find-LabelRel $root $def.value 'right' }
-        'labelBelow'   { return Find-LabelRel $root $def.value 'below' }
-        'radio'        { return $null }
-        default        { return $null }
-    }
+    if ($def.by -eq 'radio') { return $null }
+    $el = Find-ByMethod $root $def.by $def.value
+    # 備用找法（by2 / value2）：主要找法找不到時使用，例如延測頁的 AutomationId 不同時改用標籤
+    if (-not $el -and $def.by2) { $el = Find-ByMethod $root $def.by2 $def.value2 }
+    return $el
 }
 # 依設定的 type 把值填進控制項（空值一律略過）；$F 為欄位值表
 function Set-FieldValue($scope, [string]$fld, [string]$v) {
@@ -219,15 +274,18 @@ function Set-FieldValue($scope, [string]$fld, [string]$v) {
     $el = Find-Control $scope $fld
     if (-not $el) { Log "找不到欄位 $fld 的控制項（值 $v）" 'Yellow'; return }
     Log "設定 $fld = $v"
-    if ($DryRun) { return }
+    if ($DryRun) { Log ("  [DryRun] 找到控制項 " + $el.Current.ControlType.ProgrammaticName + " id=" + $el.Current.AutomationId + "，目前值=" + (Get-ElementValue $el)); return }
     switch ($def.type) {
-        'combo'  { Set-ComboValue $el $v }
+        'combo'  { Set-ComboValue $el $v $scope }
         'date'   { Set-DateValue $el $v }
         'time'   { Set-TimeValue $el $v }
         'check'  { Set-CheckValue $el $v }
-        'button' { if ($v -match '^(Y|1|true|yes)$') { Invoke-Element $el; Start-Sleep -Milliseconds 400 } }
+        'button' { if ($v -match '^(Y|1|true|yes)$') { Invoke-Element $el; Start-Sleep -Milliseconds 400 }; return }
         default  { Set-EditValue $el $v }
     }
+    $now = Get-ElementValue $el
+    if ($now -and ($now -eq $v -or $now -match [regex]::Escape($v) -or $v -match [regex]::Escape($now))) { Log "  畫面值 = $now" }
+    elseif ($now) { Log "  畫面值 = $now（與設定值不同，請確認）" 'Yellow' }
 }
 function Invoke-Element($el) {
     $p = $null
@@ -270,19 +328,39 @@ function Set-EditValue($el, [string]$value) {
     [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
     Send-Text $value
 }
-function Set-ComboValue($el, [string]$value) {
+function Set-ComboValue($el, [string]$value, $root = $null) {
     if (-not $value) { return }
-    $p = $null
-    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
-        try { $p.SetValue($value); Start-Sleep -Milliseconds 200; if ($p.Current.Value -eq $value) { return } } catch { }
+    if (-not $root) { $root = $script:MainWin }
+    $ct = $el.Current.ControlType.ProgrammaticName
+    # 可編輯下拉（iAUTO 的 ADHOC TYPE / AREA / EQPTYPE 只露出 PART_EditableTextBox + PART_DropdownButton）：
+    # 先按右邊的下拉鈕從清單點選；清單裡沒有就直接打字 + Tab
+    if ($ct -eq 'ControlType.Edit') {
+        $btn = Find-RowButton $root $el
+        if ($btn) {
+            Invoke-Element $btn; Start-Sleep -Milliseconds 500
+            $item = Find-PopupItem $root $value
+            if ($item) { Invoke-Element $item; Start-Sleep -Milliseconds 300; Log "  從下拉清單選取 $value"; return }
+            Log "  下拉清單沒有「$value」，改為直接輸入" 'Yellow'
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 200
+        }
+        Focus-Element $el
+        [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+        Send-Text $value
+        [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 200
+        return
     }
     $ec = $null
     if ($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ec)) {
-        $ec.Expand(); Start-Sleep -Milliseconds 300
+        $ec.Expand(); Start-Sleep -Milliseconds 400
         $item = Find-ByName $el $value
-        if (-not $item) { $item = Find-ByName $AE::RootElement $value }
-        if ($item) { Invoke-Element $item; Start-Sleep -Milliseconds 200; try { $ec.Collapse() } catch { }; return }
+        if (-not $item) { $item = Find-PopupItem $root $value }
+        if ($item) { Invoke-Element $item; Start-Sleep -Milliseconds 200; try { $ec.Collapse() } catch { }; Log "  從下拉清單選取 $value"; return }
         try { $ec.Collapse() } catch { }
+        Log "  下拉清單沒有「$value」" 'Yellow'
+    }
+    $p = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
+        try { $p.SetValue($value); Start-Sleep -Milliseconds 200; if ($p.Current.Value -eq $value) { return } } catch { }
     }
     # 用鍵盤：聚焦後輸入文字 + Enter
     Focus-Element $el
@@ -292,11 +370,25 @@ function Set-ComboValue($el, [string]$value) {
 function Set-DateValue($el, [string]$ymd) {
     if (-not $ymd) { return }
     $d = [DateTime]::ParseExact($ymd, 'yyyy-MM-dd', $null)
+    $want = $d.ToString('yyyy/MM/dd')
     $p = $null
+    # WPF DatePicker（dpStart / dpEnd）支援 ValuePattern，直接設文字
     if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
-        foreach ($fmt in @('yyyy/MM/dd', 'yyyy-MM-dd')) { try { $p.SetValue($d.ToString($fmt)); Start-Sleep -Milliseconds 150; return } catch { } }
+        foreach ($fmt in @('yyyy/MM/dd', 'yyyy-MM-dd')) {
+            try { $p.SetValue($d.ToString($fmt)); Start-Sleep -Milliseconds 250; $now = [string]$p.Current.Value; if ($now -match ($d.ToString('yyyy') + '[/-]' + $d.ToString('MM') + '[/-]' + $d.ToString('dd')) -or $now -match ($d.ToString('yyyy') + '[/-]' + $d.Month + '[/-]' + $d.Day + '\b')) { return } } catch { }
+        }
     }
-    # DateTimePicker：聚焦後依年/月/日輸入（Windows 日期控制項接受連續輸入）
+    # 退而求其次：找 DatePicker 內的文字框（PART_TextBox），打字後 Enter 讓它解析
+    $tb = $null
+    try { $tb = $el.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))) } catch { }
+    if ($tb) {
+        Focus-Element $tb
+        [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+        Send-Text $want
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 200
+        return
+    }
+    # Win32 DateTimePicker：聚焦後依年/月/日輸入
     Focus-Element $el
     [System.Windows.Forms.SendKeys]::SendWait('{LEFT}{LEFT}{LEFT}')
     Send-Text ($d.ToString('yyyy') + $d.ToString('MM') + $d.ToString('dd'))
@@ -395,11 +487,11 @@ function Wait-ResultDialog($win, [int]$seconds = -1) {
     $r = $App.result
     if ($seconds -lt 0) { $seconds = [int]$r.waitSeconds }
     $until = (Get-Date).AddSeconds($seconds)
-    $pid = $win.Current.ProcessId
+    $procId = $win.Current.ProcessId
     while ((Get-Date) -lt $until) {
         foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
             try {
-                if ($w.Current.ProcessId -ne $pid -or $w -eq $win) { continue }
+                if ($w.Current.ProcessId -ne $procId -or $w -eq $win) { continue }
                 if ($w.Current.ControlType.ProgrammaticName -ne 'ControlType.Window') { continue }
                 $texts = @()
                 foreach ($t in $w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { try { if ($t.Current.Name) { $texts += $t.Current.Name } } catch { } }
@@ -465,6 +557,7 @@ function Run-Job($claim) {
     $win = Find-MainWindow
     if (-not $win -and $App.exePath) { Log "啟動 iAUTO：$($App.exePath)"; Start-Process $App.exePath | Out-Null; $until = (Get-Date).AddSeconds(60); while (-not $win -and (Get-Date) -lt $until) { Start-Sleep 2; $win = Find-MainWindow } }
     if (-not $win) { throw '找不到 iAUTO User Interface 視窗，請先開啟並登入 iAUTO' }
+    $script:MainWin = $win
     Bring-ToFront $win
 
     $menuPath = if ($action -eq 'adhoc') { $App.menu.adhoc } else { $App.menu.extend }

@@ -15,6 +15,7 @@
                 by="labelNext"     value=畫面上的標籤文字（例如 AREA），工具會找標籤「右邊」最近的輸入框
                 by="labelBelow"    value=標籤文字，工具會找標籤「正下方」最近的輸入框（第二頁的 SCH_STARTDATE、COMMENT 這種）
                 by="radio"         值本身就是 RadioButton 的文字（NC Type）
+                by2/value2         備用找法，主要找法找不到時才用
               type：edit / combo / radio / date / time / check / button / grid
                     check  值 Y/N 打勾/取消；button 值 Y 才會按
   stage     : firstPage = 只做第一頁（填欄位 + NEW）就回報完成；full = 完整流程。先用 firstPage 確認第一頁沒問題再改 full。
@@ -57,23 +58,24 @@
     <actionMode extend="grid" adhoc="subForm" />
 
     <controls>
-      <!-- 第一頁共用 -->
-      <control field="BTN_NEW"        by="name" value="NEW"         type="button" />
-      <control field="BTN_RESET"      by="name" value="RESET"       type="button" />
-      <control field="BTN_SUBMIT"     by="name" value="SUBMIT"      type="button" />
-      <control field="BTN_ADD_ACTION" by="name" value="ADD ACTION"  type="button" />
-      <control field="START_DATE"     by="labelNext" value="Start Date:" type="date" />
-      <control field="END_DATE"       by="labelNext" value="End Date:"   type="date" />
-      <control field="NC_TYPE"        by="radio"     value=""            type="radio" />
-      <control field="PURPOSE"        by="labelNext" value="PURPOSE"     type="edit" />
+      <!-- 第一頁（依 2026-12-11 加測畫面的 Inspect 結果；by2/value2 = 主要找法找不到時的備用找法） -->
+      <control field="BTN_NEW"        by="automationId" value="cmdNew"       type="button" by2="name" value2="NEW" />
+      <control field="BTN_RESET"      by="automationId" value="cmdReset"     type="button" by2="name" value2="RESET" />
+      <control field="BTN_SUBMIT"     by="automationId" value="cmdSubmit"    type="button" by2="name" value2="SUBMIT" />
+      <control field="BTN_ADD_ACTION" by="automationId" value="cmdAddAction" type="button" by2="name" value2="ADD ACTION" />
+      <control field="START_DATE"     by="automationId" value="dpStart"      type="date"   by2="labelNext" value2="Start Date:" />
+      <control field="END_DATE"       by="automationId" value="dpEnd"        type="date"   by2="labelNext" value2="End Date:" />
+      <control field="NC_TYPE"        by="radio"        value=""             type="radio" />
+      <control field="PURPOSE"        by="automationId" value="txtPurpose"   type="edit"   by2="labelNext" value2="PURPOSE" />
+      <!-- ADHOC TYPE / AREA / EQPTYPE 是可編輯下拉，UI Automation 只露出標籤右邊的文字框 + 下拉鈕，所以用標籤找 -->
       <control field="AREA"           by="labelNext" value="AREA"        type="combo" />
       <control field="EQPTYPE"        by="labelNext" value="EQPTYPE"     type="combo" />
       <!-- 第一頁加測專用 -->
-      <control field="ADHOC_TYPE"     by="labelNext" value="ADHOC TYPE"     type="combo" />
-      <control field="OPERATION_MODE" by="labelNext" value="OPERATION MODE" type="combo" />
-      <!-- 延測：Create NC Action 表格 -->
-      <control field="ACTION_GRID"    by="automationId" value=""  type="grid" />
-      <!-- 加測第二頁 -->
+      <control field="ADHOC_TYPE"     by="labelNext"    value="ADHOC TYPE"       type="combo" />
+      <control field="OPERATION_MODE" by="automationId" value="cboOperationMode" type="combo" by2="labelNext" value2="OPERATION MODE" />
+      <!-- 延測：Create NC Action 表格（gridCreateNc 支援 GridPattern） -->
+      <control field="ACTION_GRID"    by="automationId" value="gridCreateNc"  type="grid" />
+      <!-- 加測第二頁（尚未 Inspect，先用標籤找） -->
       <control field="BTN_APPLY"        by="name" value="APPLY"   type="button" />
       <control field="BTN_CONFIRM"      by="name" value="CONFIRM" type="button" />
       <control field="BTN_SF_CANCEL"    by="name" value="CANCEL"  type="button" />
@@ -92,7 +94,7 @@
       <control field="COMMENT"          by="labelBelow" value="COMMENT"          type="edit" />
     </controls>
 
-    <actionGrid mode="typeTab">
+    <actionGrid mode="cells">
       <extend>EQPID,SUBEQPID,ISBYEQP,MONITOR_NAME,COMMENT,SCH_STARTDATE,SCH_STARTTIME</extend>
       <adhoc>EQPID,SUBEQPID,MONITOR_NAME,NEW_MONITOR_NAME,COMMENT,SCH_STARTDATE,SCH_STARTTIME</adhoc>
     </actionGrid>

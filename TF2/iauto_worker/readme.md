@@ -28,7 +28,8 @@ NPW iAUTO 背景工具（個人版）1.0
 2. 編輯 `iauto.config.xml`：
    - `queueRoot`：網站 `web.config` 的 `IautoQueueRoot`，填從你電腦看得到的 UNC 路徑（需有讀寫權限）。
    - `userName`：和網頁作業區「使用者」顯示的名字**完全相同**（網頁右上「更改」可看）。留空 = Windows 帳號。
-3. 開啟 iAUTO 並登入，切到 Full Auto → NPW Customization 延測 的畫面，執行 `Inspect-IautoUi.cmd`，
+3. 第一頁的控制項對應已依「加測」畫面的 Inspect 結果填好（cmdNew / dpStart / txtPurpose …）。
+   延測畫面若找不到欄位，請在該畫面執行 `Inspect-IautoUi.cmd`，
    會產生 `iauto_ui_dump.txt`（加測請在第一頁和「ADD ACTION 之後的第二頁」各做一次）。對照裡面的 Name / AutomationId，把 `iauto.config.xml` 的 `<controls>` 填好
    （有 AutomationId 優先用 `by="automationId"`；沒有就用 `by="name"` 或 `by="labelNext"`）。加測畫面同樣做一次。
 4. 目前設定檔 `stage` 是 `firstPage`：工具只會開表單、填第一頁（AREA / EQPTYPE / PURPOSE / Life Time / NC Type，
