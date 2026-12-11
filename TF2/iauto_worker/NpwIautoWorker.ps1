@@ -624,54 +624,125 @@ function Save-Screenshot($win, [string]$path) {
         Log "已存截圖 $path"
     } catch { Log "截圖失敗：$($_.Exception.Message)" 'Yellow' }
 }
-# SUBMIT / CONFIRM 之後的訊息視窗：讀文字、判定、按確定
+# 訊息視窗的內容：文字（Text 等）與按鈕分開
+function New-DialogInfo($root, [string]$title) {
+    $texts = @(); $btns = @()
+    foreach ($t in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            $nm = [string]$t.Current.Name; if (-not $nm) { continue }
+            $ct = $t.Current.ControlType.ProgrammaticName
+            if ($ct -eq 'ControlType.Button') { $btns += $t }
+            elseif ($ct -match 'Text|Edit|Document|Window|Pane|Custom|Group') { if ($nm -ne $title) { $texts += $nm } }
+        } catch { }
+    }
+    return @{ Root = $root; Title = $title; Texts = $texts; Buttons = $btns }
+}
+# 找訊息視窗：(1) 同程序的其他頂層視窗 (2) 主視窗裡畫出來的對話框
+#   iAUTO 的 DIALOGUE 是畫在主視窗內（不是獨立視窗）：畫面上有 YES / NO / OK / 確定 按鈕，往上找得到標題
+function Find-Dialogs($win) {
+    $r = $App.result
+    $titleRx = [string]$r.titleRegex; if (-not $titleRx) { $titleRx = 'DIALOGUE|Dialog|訊息|Message|提示|警告|Warning|Confirm|確認' }
+    $btnRx = '^\s*(yes|no|ok|cancel|確定|取消|是|否|確認)\s*$'
+    $found = @(); $seenRoot = @{}
+    $procId = $win.Current.ProcessId
+    foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            if ($w.Current.ProcessId -ne $procId -or $w -eq $win) { continue }
+            if ($w.Current.ControlType.ProgrammaticName -ne 'ControlType.Window') { continue }
+            $d = New-DialogInfo $w ([string]$w.Current.Name)
+            if ($d.Buttons.Count -gt 0) { $found += $d; $seenRoot[[string]$w.GetHashCode()] = $true }
+        } catch { }
+    }
+    $wb = $null; try { $wb = $win.Current.BoundingRectangle } catch { }
+    $btnCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    foreach ($b in $win.FindAll($TS::Descendants, $btnCond)) {
+        try {
+            if ($b.Current.IsOffscreen) { continue }
+            if ([string]$b.Current.Name -notmatch $btnRx) { continue }
+            $node = $walker.GetParent($b); $hit = $null; $title = ''
+            for ($i = 0; $i -lt 8 -and $node; $i++) {
+                if ($node -eq $win) { break }
+                $nb = $node.Current.BoundingRectangle
+                if ($wb -and -not $wb.IsEmpty -and $nb.Width * $nb.Height -gt 0.6 * $wb.Width * $wb.Height) { break }
+                $nm = [string]$node.Current.Name
+                if ($nm -match $titleRx) { $hit = $node; $title = $nm; break }
+                foreach ($t in $node.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                    try { $tn = [string]$t.Current.Name; if ($tn -and $tn -match $titleRx -and $t.Current.ControlType.ProgrammaticName -ne 'ControlType.Button') { $hit = $node; $title = $tn; break } } catch { }
+                }
+                if ($hit) { break }
+                $node = $walker.GetParent($node)
+            }
+            if (-not $hit) { continue }
+            $k = [string]$hit.GetHashCode()
+            if ($seenRoot.ContainsKey($k)) { continue }
+            $seenRoot[$k] = $true
+            $found += (New-DialogInfo $hit $title)
+        } catch { }
+    }
+    return ,$found
+}
+# 沒找到訊息視窗時把線索寫進 log：同程序的頂層視窗、主視窗內畫面上的 YES / NO / OK 按鈕與其上層
+function Dump-DialogDebug($win) {
+    try {
+        $procId = $win.Current.ProcessId
+        $tops = @()
+        foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) { try { if ($w.Current.ProcessId -eq $procId) { $tops += ($w.Current.ControlType.ProgrammaticName + ':' + $w.Current.Name + $(if ($w -eq $win) { '(主視窗)' } else { '' })) } } catch { } }
+        Log ("  [debug] 同程序頂層視窗：" + ($tops -join ' / '))
+        $btnCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        $n = 0
+        foreach ($b in $win.FindAll($TS::Descendants, $btnCond)) {
+            try {
+                if ($b.Current.IsOffscreen) { continue }
+                if ([string]$b.Current.Name -notmatch '^\s*(yes|no|ok|cancel|確定|取消|是|否|確認)\s*$') { continue }
+                $chain = @(); $node = $walker.GetParent($b)
+                for ($i = 0; $i -lt 6 -and $node -and $node -ne $win; $i++) { $chain += ($node.Current.ControlType.ProgrammaticName.Replace('ControlType.', '') + '[' + $node.Current.AutomationId + '|' + $node.Current.Name + ']'); $node = $walker.GetParent($node) }
+                Log ("  [debug] 畫面上的按鈕「" + $b.Current.Name + "」上層：" + ($chain -join ' < '))
+                $n++; if ($n -ge 6) { break }
+            } catch { }
+        }
+        if ($n -eq 0) { Log '  [debug] 主視窗內沒有看得到的 YES / NO / OK / 確定 按鈕' }
+    } catch { Log "  [debug] 失敗：$($_.Exception.Message)" 'Yellow' }
+}
+# SUBMIT / CONFIRM 之後的訊息視窗：讀文字、判定、按確定；確認框（YES / NO）按 YES 後繼續等結果視窗
 function Wait-ResultDialog($win, [int]$seconds = -1) {
     $r = $App.result
     if ($seconds -lt 0) { $seconds = [int]$r.waitSeconds }
     $until = (Get-Date).AddSeconds($seconds)
-    $procId = $win.Current.ProcessId
     $seen = @{}
     $last = $null
     while ((Get-Date) -lt $until) {
-        foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+        foreach ($d in (Find-Dialogs $win)) {
             try {
-                if ($w.Current.ProcessId -ne $procId -or $w -eq $win) { continue }
-                if ($w.Current.ControlType.ProgrammaticName -ne 'ControlType.Window') { continue }
-                # 文字與按鈕分開：成功 / 失敗只比對文字，不比對按鈕名稱（避免 OK 按鈕被當成功）
-                $texts = @(); $btns = @()
-                foreach ($t in $w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-                    try {
-                        $nm = [string]$t.Current.Name; if (-not $nm) { continue }
-                        if ($t.Current.ControlType.ProgrammaticName -eq 'ControlType.Button') { $btns += $nm } else { $texts += $nm }
-                    } catch { }
-                }
-                $body = ($w.Current.Name + ' | ' + ($texts -join ' | '))
-                $msg = $body + $(if ($btns.Count) { '（按鈕：' + ($btns -join ' / ') + '）' } else { '' })
-                $sig = [string]$w.GetHashCode() + '|' + $msg
+                $btnNames = @($d.Buttons | ForEach-Object { [string]$_.Current.Name })
+                $body = ($d.Title + ' | ' + ($d.Texts -join ' | '))
+                $msg = $body + $(if ($btnNames.Count) { '（按鈕：' + ($btnNames -join ' / ') + '）' } else { '' })
+                $sig = [string]$d.Root.GetHashCode() + '|' + $msg
                 if ($seen.ContainsKey($sig)) { continue }
                 $seen[$sig] = $true
                 Log "訊息視窗：$msg"
-                # 關掉前先截圖，讓使用者看得到視窗內容
                 if ($script:ShotPath) { Save-Screenshot $win $script:ShotPath }
+                # 成功 / 失敗只比對文字，不比對按鈕名稱（避免 OK 按鈕被當成功）
                 $ok = $body -match $r.successRegex
                 $bad = $body -match $r.failRegex
-                # 有「是 / 否」或「確定 / 取消」兩種按鈕、而且文字還不是結果 → 當成確認框：按肯定鍵後繼續等結果
-                $hasYes = ($btns | Where-Object { $_ -match '^(是|Yes|確定|OK|Y)$' }).Count -gt 0
-                $hasNo = ($btns | Where-Object { $_ -match '^(否|No|取消|Cancel|N)$' }).Count -gt 0
+                $hasYes = ($btnNames | Where-Object { $_ -match '^\s*(是|Yes|確定|OK|Y)\s*$' }).Count -gt 0
+                $hasNo = ($btnNames | Where-Object { $_ -match '^\s*(否|No|取消|Cancel|N)\s*$' }).Count -gt 0
                 $isConfirm = ($hasYes -and $hasNo -and -not $bad -and ($body -match '是否|確定要|確認|\?|？' -or -not $ok))
                 $btn = $null
-                foreach ($bn in $r.closeButtonNames.Split(',')) { $btn = Find-ByName $w $bn.Trim(); if ($btn) { break } }
-                if (-not $btn) { $btn = Find-ByNameRegex $w '^\s*(yes|ok|確定|是|確認)\s*$' 'ControlType.Button' }
-                if ($btn) { Log "  按「$($btn.Current.Name)」"; Invoke-Element $btn } else { Log '  找不到可按的按鈕（確定 / OK / YES / 是）' 'Yellow' }
-                Start-Sleep -Milliseconds 500
+                foreach ($bn in $r.closeButtonNames.Split(',')) { $want = $bn.Trim(); foreach ($b in $d.Buttons) { if (([string]$b.Current.Name).Trim() -ieq $want) { $btn = $b; break } }; if ($btn) { break } }
+                if (-not $btn) { foreach ($b in $d.Buttons) { if ([string]$b.Current.Name -match '^\s*(yes|ok|確定|是|確認)\s*$') { $btn = $b; break } } }
+                if ($btn) { Log "  按「$($btn.Current.Name)」"; try { Invoke-Element $btn } catch { Click-At $btn } } else { Log '  找不到可按的按鈕（確定 / OK / YES / 是）' 'Yellow' }
+                Start-Sleep -Milliseconds 600
                 if ($isConfirm) { Log '  視為確認框，已按肯定鍵，繼續等結果視窗'; $last = @{ Ok = $true; Message = $msg; Confirm = $true }; continue }
                 if ($bad -and -not $ok) { return @{ Ok = $false; Message = $msg } }
                 return @{ Ok = $true; Message = $msg }
-            } catch { }
+            } catch { Log "  讀訊息視窗失敗：$($_.Exception.Message)" 'Yellow' }
         }
         Start-Sleep -Milliseconds 500
     }
-    if ($last) { $last.Message = $last.Message + '（之後沒有再出現結果視窗，請看截圖）'; return $last }
+    if ($last) { $last.Message = $last.Message + '（之後沒有再出現結果視窗，請看截圖）'; Dump-DialogDebug $win; return $last }
+    if ($seconds -ge 5) { Log "等了 $seconds 秒沒有找到訊息視窗" 'Yellow'; Dump-DialogDebug $win }
     return @{ Ok = $true; Message = ''; None = $true }
 }
 
