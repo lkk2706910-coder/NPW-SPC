@@ -990,7 +990,7 @@
         }
         // 兩種表單的欄位定義（名稱與 iAUTO 畫面一致，工具用這些 name 對應控制項）
         const IAUTO_FORMS={
-            extend:{ title:'延測（NPW Customization 延測）', head:['AREA','EQPTYPE'], ncTypes:['一次性延遲測機','時間性延遲測機'],
+            extend:{ title:'延測（NPW Customization 延測）', head:['AREA','EQPTYPE'], ncTypes:['一次性延遲測機','時間性延遲測機','多次性延遲測機'],
                      act:['EQPID','SUBEQPID','ISBYEQP','MONITOR_NAME','COMMENT','SCH_STARTDATE','SCH_STARTTIME'] },
             adhoc:{ title:'加測備控片（NPW Customization 加測）', head:['ADHOC_TYPE','AREA','EQPTYPE','OPERATION_MODE'], ncTypes:['一次性測機','多次性測機'],
                     actTitle:'ADD ACTION 第二頁（ADD → EQPID / MONITOR NAME → APPLY → ScheduleTask → CONFIRM；空白欄位會略過不填）', actLayout:'form',

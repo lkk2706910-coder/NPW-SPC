@@ -58,7 +58,8 @@
     <actionMode extend="grid" adhoc="subForm" />
 
     <controls>
-      <!-- 第一頁（依 2026-12-11 加測畫面的 Inspect 結果；by2/value2 = 主要找法找不到時的備用找法） -->
+      <!-- 第一頁（依 2026-12-11 延測 / 加測畫面的 Inspect 結果，兩頁的 AutomationId 相同；by2/value2 = 主要找法找不到時的備用找法）
+           延測 NC Type：一次性延遲測機 / 時間性延遲測機 / 多次性延遲測機；加測 NC Type：一次性測機 / 多次性測機 -->
       <control field="BTN_NEW"        by="automationId" value="cmdNew"       type="button" by2="name" value2="NEW" />
       <control field="BTN_RESET"      by="automationId" value="cmdReset"     type="button" by2="name" value2="RESET" />
       <control field="BTN_SUBMIT"     by="automationId" value="cmdSubmit"    type="button" by2="name" value2="SUBMIT" />
