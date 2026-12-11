@@ -142,7 +142,8 @@ function Bring-ToFront($win) {
     Start-Sleep -Milliseconds 300
 }
 function Find-ByName($root, [string]$name, $scope = $TS::Descendants) {
-    $c = New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $name)
+    # 不分大小寫（YES / Yes / yes 都要找得到）
+    $c = New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $name, [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase)
     return $root.FindFirst($scope, $c)
 }
 function Find-ById($root, [string]$id) {
@@ -658,7 +659,10 @@ function Wait-ResultDialog($win, [int]$seconds = -1) {
                 $hasYes = ($btns | Where-Object { $_ -match '^(是|Yes|確定|OK|Y)$' }).Count -gt 0
                 $hasNo = ($btns | Where-Object { $_ -match '^(否|No|取消|Cancel|N)$' }).Count -gt 0
                 $isConfirm = ($hasYes -and $hasNo -and -not $bad -and ($body -match '是否|確定要|確認|\?|？' -or -not $ok))
-                foreach ($bn in $r.closeButtonNames.Split(',')) { $btn = Find-ByName $w $bn.Trim(); if ($btn) { Invoke-Element $btn; break } }
+                $btn = $null
+                foreach ($bn in $r.closeButtonNames.Split(',')) { $btn = Find-ByName $w $bn.Trim(); if ($btn) { break } }
+                if (-not $btn) { $btn = Find-ByNameRegex $w '^\s*(yes|ok|確定|是|確認)\s*$' 'ControlType.Button' }
+                if ($btn) { Log "  按「$($btn.Current.Name)」"; Invoke-Element $btn } else { Log '  找不到可按的按鈕（確定 / OK / YES / 是）' 'Yellow' }
                 Start-Sleep -Milliseconds 500
                 if ($isConfirm) { Log '  視為確認框，已按肯定鍵，繼續等結果視窗'; $last = @{ Ok = $true; Message = $msg; Confirm = $true }; continue }
                 if ($bad -and -not $ok) { return @{ Ok = $false; Message = $msg } }

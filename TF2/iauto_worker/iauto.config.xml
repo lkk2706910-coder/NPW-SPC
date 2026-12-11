@@ -117,6 +117,6 @@
              afterApply="SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
              applyWaitMs="1500" waitSeconds="15" />
 
-    <result successRegex="成功|Success|SUCCESS|OK|完成" failRegex="失敗|Fail|FAIL|Error|錯誤" waitSeconds="30" closeButtonNames="確定,OK,Yes,是" />
+    <result successRegex="成功|Success|SUCCESS|OK|完成" failRegex="失敗|Fail|FAIL|Error|錯誤" waitSeconds="30" closeButtonNames="確定,OK,YES,是" />
   </app>
 </config>
