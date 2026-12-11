@@ -690,30 +690,49 @@ function Get-GridRows($grid) {
     }
     return ,$rows
 }
-function Select-GridRow($grid, $row, [int]$clickCol = 0, [bool]$clickOnly = $false) {
-    $cell = $row.First
+# 取得某列的儲存格；$col 指定欄（例如 MONITOR NAME 欄，一定在畫面上），拿不到就退回第一格
+function Get-GridCell($grid, $row, [int]$col = 0) {
     $gp = Get-GridPattern $grid
-    if (-not $cell -and $gp) { $cell = $gp.GetItem($row.Index, 0) }
-    if (-not $cell) { throw "找不到第 $($row.Index + 1) 列的儲存格" }
-    # 要點的格子：預設第一格；指定欄（例如 MONITOR NAME）就點那一格，比較不會在畫面外
-    $target = $cell
-    if ($clickCol -gt 0 -and $gp) { try { $t = $gp.GetItem($row.Index, $clickCol); if ($t) { $target = $t } } catch { } }
-    try { $sp = $null; if ($target.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sp)) { $sp.ScrollIntoView(); Start-Sleep -Milliseconds 200 } } catch { }
-    if (-not $clickOnly) {
-        # 往上找到整列（DataItem）用 SelectionItem 選取
-        $si = $null
-        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-        $node = $cell
-        for ($i = 0; $i -lt 4 -and $node; $i++) {
-            try { if ($node.Current.ControlType.ProgrammaticName -eq 'ControlType.DataItem') { break } } catch { }
-            $node = $walker.GetParent($node)
-        }
-        if ($node -and $node.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$si)) { try { $si.Select(); Start-Sleep -Milliseconds 300 } catch { } }
+    $cell = $null
+    if ($col -gt 0 -and $gp) { try { $cell = $gp.GetItem($row.Index, $col) } catch { } }
+    if (-not $cell) { $cell = $row.First }
+    if (-not $cell -and $gp) { try { $cell = $gp.GetItem($row.Index, 0) } catch { } }
+    return $cell
+}
+# 由儲存格往上找整列（DataItem）
+function Get-RowItem($cell) {
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $node = $cell
+    for ($i = 0; $i -lt 4 -and $node; $i++) {
+        try { if ($node.Current.ControlType.ProgrammaticName -eq 'ControlType.DataItem') { return $node } } catch { }
+        try { $node = $walker.GetParent($node) } catch { return $null }
     }
-    # 再用滑鼠點一下（有些表格只認滑鼠事件）
-    $pt = Get-Center $target
-    if (-not $pt) { $pt = Get-Center $cell }
-    if ($pt) { [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse; Start-Sleep -Milliseconds 300 }
+    return $null
+}
+# 選取表格某一列。方式 select = SelectionItem.Select + 滑鼠點；click = 只用滑鼠點指定欄的格子；
+# keys = 滑鼠點第一列那一欄，再按 ↓ 移到目標列（給不認 UIA 選取的表格用）
+function Select-GridRow($grid, $row, [int]$col = 0, [string]$how = 'select') {
+    $cell = Get-GridCell $grid $row $col
+    if (-not $cell) { throw "找不到第 $($row.Index + 1) 列的儲存格" }
+    if ($how -eq 'keys') {
+        $first = Get-GridCell $grid @{ Index = 0; First = $null } $col
+        $pt = $null; if ($first) { $pt = Get-Center $first }
+        if (-not $pt) { throw '表格第一列不在畫面上，無法用鍵盤移動選取' }
+        [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse; Start-Sleep -Milliseconds 300
+        for ($i = 0; $i -lt $row.Index; $i++) { [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep -Milliseconds 60 }
+        Start-Sleep -Milliseconds 300
+        return
+    }
+    try { $sp = $null; if ($cell.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sp)) { $sp.ScrollIntoView(); Start-Sleep -Milliseconds 200 } } catch { }
+    if ($how -eq 'select') {
+        $item = Get-RowItem $cell
+        $si = $null
+        if ($item -and $item.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$si)) { try { $si.Select(); Start-Sleep -Milliseconds 300 } catch { } }
+    }
+    $pt = Get-Center $cell
+    if (-not $pt -and $row.First) { $pt = Get-Center $row.First }
+    if (-not $pt) { throw "第 $($row.Index + 1) 列不在畫面上，無法點選" }
+    [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse; Start-Sleep -Milliseconds 300
 }
 # 目前表格選取的列文字（用來驗證有沒有選到想要的那一列）；讀不到回 ''
 function Get-GridSelectionText($grid) {
@@ -724,6 +743,23 @@ function Get-GridSelectionText($grid) {
         foreach ($s in $sp.Current.GetSelection()) { $t = Get-CellText $s; if ($t) { $texts += $t } }
         return ($texts -join ' / ')
     } catch { return '' }
+}
+# 這一列是不是目前選取的：$true / $false，兩種方式都讀不到就回 $null（不知道）
+function Test-RowSelected($grid, $row, [int]$col, [string]$key) {
+    $cell = Get-GridCell $grid $row $col
+    $known = $false
+    if ($cell) {
+        $item = Get-RowItem $cell
+        foreach ($e in @($item, $cell)) {
+            if (-not $e) { continue }
+            $si = $null
+            try { if ($e.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$si)) { $known = $true; if ($si.Current.IsSelected) { return $true } } } catch { }
+        }
+    }
+    $sel = Get-GridSelectionText $grid
+    if ($sel) { $known = $true; if ($sel -match [regex]::Escape($key)) { return $true } }
+    if ($known) { return $false }
+    return $null
 }
 function Wait-GridRows($grid, [int]$minRows, [int]$seconds) {
     $until = (Get-Date).AddSeconds($seconds)
@@ -795,20 +831,26 @@ function Fill-QueryAdd($scope, $a) {
         foreach ($r in (Get-GridRows $tgtGrid)) { if (($r.Cells -join ' | ') -match (& $keyRx $key)) { $already = $true; break } }
         if ($already) { Log "  「$key」已在 Create NC Action，略過" 'Yellow'; $added++; continue }
         $done = $false
+        $cc = [Math]::Max($col, 0)
         for ($try = 1; $try -le 2 -and -not $done; $try++) {
             # 每次重新讀表格（ADD 後列可能變動），依文字找回那一列
             $cur = $null
             foreach ($r in (Get-GridRows $resGrid)) { $k2 = if ($col -ge 0) { $r.Cells[$col] } else { $r.Cells -join ' | ' }; if ($k2 -eq $key) { $cur = $r; break } }
             if (-not $cur) { Log "  找不到列「$key」（可能已加入），略過" 'Yellow'; break }
             Log ("選取第 " + ($cur.Index + 1) + " 列：" + ($cur.Cells -join ' | '))
-            Select-GridRow $resGrid $cur ([Math]::Max($col, 0)) ($try -gt 1)
-            $sel = Get-GridSelectionText $resGrid
-            if ($sel -and $sel -notmatch (& $keyRx $key)) {
-                Log "  選到的不是這一列（目前選取：$sel），改用滑鼠點名稱格重選" 'Yellow'
-                Select-GridRow $resGrid $cur ([Math]::Max($col, 0)) $true
+            # 依序試三種選取方式，每種做完都驗證是不是真的選到這一列
+            $hows = @('select', 'click', 'keys'); if ($script:RowSelectHow) { $hows = @($script:RowSelectHow) + ($hows | Where-Object { $_ -ne $script:RowSelectHow }) }
+            $ok = $null
+            foreach ($how in $hows) {
+                try { Select-GridRow $resGrid $cur $cc $how } catch { Log "  方式 $how 失敗：$($_.Exception.Message)" 'Yellow'; continue }
+                $ok = Test-RowSelected $resGrid $cur $col $key
                 $sel = Get-GridSelectionText $resGrid
+                $selNote = ''; if ($sel) { $selNote = "（目前選取：$sel）" }
+                if ($ok -eq $true) { Log ("  方式 $how 選取成功" + $selNote); $script:RowSelectHow = $how; break }
+                if ($ok -eq $false) { Log ("  方式 $how 之後選到的不是這一列" + $selNote) 'Yellow'; continue }
+                Log "  方式 $how 做完，但讀不到表格選取狀態，先往下做（ADD 後再核對）" 'Yellow'; break
             }
-            if ($sel) { Log "  目前選取：$sel" } else { Log '  （讀不到表格選取狀態）' }
+            if ($ok -eq $false) { throw "無法在查詢結果選到「$key」（三種方式都沒選到），請把 iAUTO 畫面截圖給我" }
             $before = Get-GridRowCount $tgtGrid
             Log "ADD（Create NC Action 目前 $before 列）"
             Invoke-Element $abtn
@@ -818,9 +860,14 @@ function Fill-QueryAdd($scope, $a) {
             $after = Wait-GridRows $tgtGrid ($before + 1) $wait
             $trows = Get-GridRows $tgtGrid
             if ($after -ge $before + 1) {
-                $done = $true; $added++
                 $last = $trows[$trows.Count - 1]
-                if ($last) { Log ("  已加入 → Create NC Action 第 " + ($last.Index + 1) + " 列：" + ($last.Cells -join ' | ')) }
+                $lastText = ''; if ($last) { $lastText = ($last.Cells -join ' | ') }
+                if ($lastText -and $lastText -notmatch (& $keyRx $key)) {
+                    # 加進去的不是要的那一列：停下來，不要繼續加錯
+                    throw ("ADD 加錯列：要加「$key」，但 Create NC Action 新增的是「$lastText」。請在 iAUTO 用 REMOVE ACTION 移除後再送一次，並把畫面截圖給我")
+                }
+                $done = $true; $added++
+                if ($last) { Log ("  已加入 → Create NC Action 第 " + ($last.Index + 1) + " 列：" + $lastText) }
                 continue
             }
             # 列數沒變：先看是不是其實已經在表格裡
@@ -912,6 +959,24 @@ function Run-Job($claim) {
     $form = Wait-Form $win $formRx 15
     Log "表單已開啟：$($form.Current.Name)"
     $scope = $win
+
+    # 上一次沒送出的內容可能還留在畫面上（Create NC Action 有列）：先按 RESET 清掉
+    if (-not $DryRun) {
+        $g0 = Find-Control $scope 'ACTION_GRID'
+        $n0 = -1; if ($g0) { $n0 = Get-GridRowCount $g0 }
+        if ($n0 -gt 0) {
+            $rst = Find-Control $scope 'BTN_RESET'
+            if (-not $rst) { throw "Create NC Action 還有 $n0 列（上次殘留），但找不到 RESET 按鈕，請先手動清除再送" }
+            Log "Create NC Action 還有 $n0 列（上次殘留），按 RESET 清除" 'Yellow'
+            Invoke-Element $rst; Start-Sleep -Milliseconds 800
+            $d0 = Wait-ResultDialog $scope 1
+            if (-not $d0.None) { Log "RESET 後訊息：$($d0.Message)" }
+            $until0 = (Get-Date).AddSeconds(5)
+            while ((Get-Date) -lt $until0 -and (Get-GridRowCount $g0) -gt 0) { Start-Sleep -Milliseconds 300 }
+            $n1 = Get-GridRowCount $g0
+            if ($n1 -gt 0) { throw "RESET 之後 Create NC Action 仍有 $n1 列，請先手動清除再送" }
+        }
+    }
 
     $newWhen = if ($action -eq 'adhoc') { $App.newButton.adhoc } else { $App.newButton.extend }
     function Read-HeadValues([string]$label) {
