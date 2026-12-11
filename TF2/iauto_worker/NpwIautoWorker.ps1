@@ -734,7 +734,6 @@ function Fill-QueryAdd($scope, $a) {
     }
     Set-ComboVerified $scope 'Q_EQPID' $eqp
     if ($mon -and $q.fillMonitorName -eq 'true') { Set-FieldValue $scope 'Q_MONITOR_NAME' $mon }
-    $before = Get-GridRowCount $tgtGrid
     Log 'QUERY'
     Invoke-Element $qbtn
     Start-Sleep -Milliseconds 800
@@ -748,26 +747,46 @@ function Fill-QueryAdd($scope, $a) {
     for ($i = 0; $i -lt $headers.Count; $i++) { if ($headers[$i] -eq $q.matchColumn) { $col = $i; break } }
     Log ("查詢結果 " + $rows.Count + " 列；欄位：" + ($headers -join ' | '))
     foreach ($r in $rows) { Log ("  第 " + ($r.Index + 1) + " 列：" + ($r.Cells -join ' | ')) }
-    $pick = $null
+    # 比對規則：MONITOR_NAME 可用 * 當萬用字元，多個規則用 ; 分隔（例如 *_DAILY_*_PA_*;*XFER*）；
+    # 先找完全相同，再找萬用字元 / 包含；符合的列全部加入（逐列 選取 → ADD）
+    $picks = @()
     if ($mon) {
-        if ($col -ge 0) {
-            foreach ($r in $rows) { if ($r.Cells[$col].Trim() -eq $mon.Trim()) { $pick = $r; break } }
-            if (-not $pick) { foreach ($r in $rows) { if ($r.Cells[$col] -match [regex]::Escape($mon)) { $pick = $r; break } } }
-        } else {
-            foreach ($r in $rows) { if (($r.Cells -join ' | ') -match [regex]::Escape($mon)) { $pick = $r; break } }
+        $pats = @($mon.Split(';') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $nameOf = { param($r) if ($col -ge 0) { $r.Cells[$col] } else { ($r.Cells -join ' | ') } }
+        foreach ($r in $rows) { $nm = (& $nameOf $r).Trim(); foreach ($pt in $pats) { if ($nm -eq $pt) { $picks += $r; break } } }
+        if ($picks.Count -eq 0) {
+            foreach ($r in $rows) {
+                $nm = (& $nameOf $r).Trim()
+                foreach ($pt in $pats) {
+                    $rx = '^' + (([regex]::Escape($pt)) -replace '\\\*', '.*') + '$'
+                    if ($nm -match $rx -or ($pt -notmatch '\*' -and $nm -match [regex]::Escape($pt))) { $picks += $r; break }
+                }
+            }
         }
     }
-    if (-not $pick -and $rows.Count -eq 1 -and $q.selectIfSingle -eq 'true') { $pick = $rows[0]; Log '只有一列，直接選取' }
-    if (-not $pick) { throw "查詢結果沒有符合 MONITOR NAME「$mon」的列（請對照上面的查詢結果，調整網頁對照設定 items 的 MONITOR_NAME）" }
-    Log ("選取第 " + ($pick.Index + 1) + " 列：" + ($pick.Cells -join ' | '))
-    Select-GridRow $resGrid $pick
-    Log 'ADD'
-    Invoke-Element $abtn
-    Start-Sleep -Milliseconds 800
-    $dlg = Wait-ResultDialog $scope 1
-    if (-not $dlg.None) { Log "ADD 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "ADD 失敗：$($dlg.Message)" } }
-    $after = Wait-GridRows $tgtGrid ($before + 1) $wait
-    if ($after -lt $before + 1) { throw "ADD 之後 Create NC Action 表格沒有新增列（之前 $before 列，現在 $after 列）" }
+    if ($picks.Count -eq 0 -and $rows.Count -eq 1 -and $q.selectIfSingle -eq 'true') { $picks = @($rows[0]); Log '只有一列，直接選取' }
+    if ($picks.Count -eq 0) { throw "查詢結果沒有符合 MONITOR NAME「$mon」的列（請對照上面的查詢結果，調整網頁對照設定 items 的 MONITOR_NAME，可用 * 萬用字元、; 分隔多個）" }
+    Log ("符合 " + $picks.Count + " 列：" + (($picks | ForEach-Object { $_.Cells[[Math]::Max($col, 0)] }) -join ' / '))
+    $added = 0
+    foreach ($pick in $picks) {
+        $key = if ($col -ge 0) { $pick.Cells[$col] } else { $pick.Cells -join ' | ' }
+        # 每次重新讀表格（ADD 後列可能變動），依文字找回那一列
+        $cur = $null
+        foreach ($r in (Get-GridRows $resGrid)) { $k2 = if ($col -ge 0) { $r.Cells[$col] } else { $r.Cells -join ' | ' }; if ($k2 -eq $key) { $cur = $r; break } }
+        if (-not $cur) { Log "  找不到列「$key」（可能已加入），略過" 'Yellow'; continue }
+        Log ("選取第 " + ($cur.Index + 1) + " 列：" + ($cur.Cells -join ' | '))
+        Select-GridRow $resGrid $cur
+        $before = Get-GridRowCount $tgtGrid
+        Log 'ADD'
+        Invoke-Element $abtn
+        Start-Sleep -Milliseconds 800
+        $dlg = Wait-ResultDialog $scope 1
+        if (-not $dlg.None) { Log "ADD 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "ADD 失敗：$($dlg.Message)" } }
+        $after = Wait-GridRows $tgtGrid ($before + 1) $wait
+        if ($after -lt $before + 1) { throw "ADD 之後 Create NC Action 表格沒有新增列（之前 $before 列，現在 $after 列）" }
+        $added++
+    }
+    if ($added -eq 0) { throw '沒有任何列被加入 Create NC Action' }
     $trows = Get-GridRows $tgtGrid
     foreach ($r in $trows) { Log ("  Create NC Action 第 " + ($r.Index + 1) + " 列：" + ($r.Cells -join ' | ')) }
 }

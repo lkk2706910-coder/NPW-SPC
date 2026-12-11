@@ -417,7 +417,7 @@
                 </div>
                 <details style="margin-top:6px;">
                     <summary>iAUTO 表單欄位對照設定（機台 / 測項 → AREA、EQPTYPE、EQPID、MONITOR NAME…）</summary>
-                    <div class="hint" style="margin-top:6px;">JSON 格式：<code>defaults</code>（所有工作共用的預設值；<code>LIFE_START_OFFSET_DAY / LIFE_END_OFFSET_DAY</code> 與 <code>_NIGHT</code> 是 Life Time 相對排程日的天數，預設 -1 / 0）、<code>machines["機台"]</code>（AREA、EQPTYPE、EQPID、SUBEQPID、ISBYEQP）、<code>items["測項"]</code>（MONITOR_NAME、NEW_MONITOR_NAME、COMMENT）、<code>machineItems["機台|測項"]</code>（同時指定時優先）。送出前視窗內仍可逐格修改。</div>
+                    <div class="hint" style="margin-top:6px;">JSON 格式：<code>defaults</code>（所有工作共用的預設值；<code>LIFE_START_OFFSET_DAY / LIFE_END_OFFSET_DAY</code> 與 <code>_NIGHT</code> 是 Life Time 相對排程日的天數，預設 -1 / 0）、<code>machines["機台"]</code>（AREA、EQPTYPE、EQPID、SUBEQPID、ISBYEQP）、<code>items["測項"]</code>（MONITOR_NAME：延測時用來在 QUERY 結果的 MONITOR NAME 欄挑列，可用 <code>*</code> 萬用字元、<code>;</code> 分隔多個，符合的列全部加入；另有 NEW_MONITOR_NAME、COMMENT）、<code>machineItems["機台|測項"]</code>（同時指定時優先）。送出前視窗內仍可逐格修改。</div>
                     <textarea id="iautoMapText" spellcheck="false"></textarea>
                     <div style="margin-top:6px;display:flex;gap:8px;align-items:center;">
                         <button type="button" id="iautoMapSave" class="iauto-sbtn">儲存設定</button>
@@ -968,7 +968,7 @@
                 NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',
                 LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:0,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:0},
             machines:{'SACVD-B10':{AREA:'',EQPTYPE:'SACVD',EQPID:'SACVD-B10',SUBEQPID:''},'NISACVD-B01':{AREA:'',EQPTYPE:'NISACVD',EQPID:'NISACVD-B01',SUBEQPID:''}},
-            items:{'5.5K':{MONITOR_NAME:'',NEW_MONITOR_NAME:''},'XFER':{MONITOR_NAME:'',NEW_MONITOR_NAME:''},'Weekly PA':{MONITOR_NAME:'',NEW_MONITOR_NAME:''}},
+            items:{'DAILY_PA':{MONITOR_NAME:'*_DAILY_*_PA_*'},'XFER':{MONITOR_NAME:'*XFER*'},'5.5K':{MONITOR_NAME:''},'HTSIN130_11':{MONITOR_NAME:'*HTSIN130*'}},
             machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''}}
         };
         function iautoUserName(){return ensureUser();}
