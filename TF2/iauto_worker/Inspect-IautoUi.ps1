@@ -8,9 +8,14 @@
 #>
 param(
     [string]$TitleRegex = '^iAUTO User Interface',
-    [string]$Out = (Join-Path $PSScriptRoot 'iauto_ui_dump.txt')
+    [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
+$ScriptDir = $PSScriptRoot
+if (-not $ScriptDir -and $PSCommandPath) { $ScriptDir = Split-Path -Parent $PSCommandPath }
+if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
+if (-not $Out) { $Out = Join-Path $ScriptDir 'iauto_ui_dump.txt' }
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') { Write-Host '請用 powershell -STA 執行' -ForegroundColor Red; exit 2 }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
