@@ -910,7 +910,7 @@ function Run-Job($claim) {
 
     # Create NC Action：延測 = 直接在表格新增一列；加測 = ADD ACTION 開第二頁
     $mode = if ($action -eq 'adhoc') { $App.actionMode.adhoc } else { $App.actionMode.extend }
-    $cols = (if ($action -eq 'adhoc') { $App.actionGrid.adhoc } else { $App.actionGrid.extend }).Split(',')
+    $cols = $(if ($action -eq 'adhoc') { $App.actionGrid.adhoc } else { $App.actionGrid.extend }).Split(',')
     foreach ($a in $acts) {
         Update-Job $id 'running' 'ADD ACTION 並填入機台 / 測項' ''
         $add = $null
