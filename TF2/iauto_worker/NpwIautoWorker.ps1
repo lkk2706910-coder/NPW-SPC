@@ -195,11 +195,37 @@ function Get-PopupItems($win, $anchor = $null) {
     return ,$items
 }
 # 在下拉清單 Popup 找名稱相同的項目；清單可能慢慢載入，最多等 $waitMs
+# 萬用字元比對：% 或 * 代表任意文字（和 SQL LIKE 一樣），不分大小寫
+function Test-WildMatch([string]$text, [string]$pattern) {
+    if ($null -eq $text) { return $false }
+    $rx = '^' + (([regex]::Escape($pattern.Replace('%', '*'))) -replace '\\\*', '.*') + '$'
+    return ($text.Trim() -match $rx)
+}
 function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500, $anchor = $null) {
     $until = (Get-Date).AddMilliseconds($waitMs)
     $seen = @()
+    $wild = ($name -match '[*%]')
     while ($true) {
         $items = Get-PopupItems $win $anchor
+        if ($wild) {
+            # 萬用字元：收集所有符合的項目，取第一個（log 列出全部）
+            $hits = @()
+            foreach ($it in $items) {
+                $ok = (Test-WildMatch $it[0] $name)
+                if (-not $ok) { foreach ($tx in $it[2]) { if (Test-WildMatch $tx $name) { $ok = $true; break } } }
+                if ($ok) { $hits += ,$it }
+            }
+            if ($hits.Count -gt 0) {
+                $names = @($hits | ForEach-Object { if ($_[0] -and $_[0] -notmatch '^System\.') { $_[0] } elseif ($_[2].Count) { $_[2][0] } else { '?' } })
+                Log ("  清單符合「$name」" + $hits.Count + " 個：" + ($names -join ' / ') + $(if ($hits.Count -gt 1) { '（取第一個）' } else { '' }))
+                $script:LastPopupPick = $names[0]
+                return $hits[0][1]
+            }
+            $seen = @($items | ForEach-Object { $_[0] })
+            if ((Get-Date) -gt $until) { break }
+            Start-Sleep -Milliseconds 300
+            continue
+        }
         foreach ($it in $items) { if ($it[0] -eq $name) { return $it[1] } }
         foreach ($it in $items) { if ($it[0].Trim() -eq $name.Trim()) { return $it[1] } }
         foreach ($it in $items) { foreach ($tx in $it[2]) { if ($tx.Trim() -eq $name.Trim()) { return $it[1] } } }
@@ -492,6 +518,9 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
         # 幾種方式輪流試，每種都在焦點離開（Tab）後讀回驗證；成功的方式記住，下次優先用
         $strategies = @('list', 'typeTab', 'typeDownTab', 'typeDownEnter', 'value')
         if ($script:ComboStrategy) { $strategies = @($script:ComboStrategy) + @($strategies | Where-Object { $_ -ne $script:ComboStrategy }) }
+        # 值含萬用字元（% / *）：只能從清單挑，不能用打字
+        $wild = ($value -match '[*%]')
+        if ($wild) { $strategies = @('list') }
         foreach ($st in $strategies) {
             try {
                 # 下拉開合後原本的元素可能失效（座標變空），每種方式前重新找一次
@@ -535,10 +564,11 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
                 Send-Keys('{TAB}'); Start-Sleep -Milliseconds 900
                 if ($field) { try { $fresh = Find-Control $root $field; if ($fresh) { $el = $fresh } } catch { } }
                 $now = [string](Get-ElementValue $el)
-                if ($now.Trim() -eq $value.Trim()) { Log "  方式 $st 成功"; $script:ComboStrategy = $st; return }
+                if ($now.Trim() -eq $value.Trim() -or ($wild -and (Test-WildMatch $now $value))) { Log "  方式 $st 成功"; if (-not $wild) { $script:ComboStrategy = $st }; return }
                 Log "  方式 $st 之後畫面值 = '$now'" 'Yellow'
             } catch { Log "  方式 $st 失敗：$($_.Exception.Message)" 'Yellow' }
         }
+        if ($wild) { throw "下拉清單裡沒有符合「$value」的項目" }
         throw "欄位無法設定為「$value」（所有方式都試過）"
     }
     $ec = $null
@@ -610,16 +640,22 @@ function Set-CheckValue($el, [string]$v) {
 }
 function Select-Radio($root, [string]$name) {
     if (-not $name) { return }
-    $el = $null
+    # 優先找 RadioButton；沒有就找同名的 Button / CheckBox / 其他可點的控制項（第二頁的 ADD 是一個點選控制項）
+    $el = $null; $alt = $null
     foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
         try {
-            if ($e.Current.ControlType.ProgrammaticName -ne 'ControlType.RadioButton' -or $e.Current.IsOffscreen) { continue }
-            if ($e.Current.Name -eq $name) { $el = $e; break }
-            if (-not $el -and $e.Current.Name -match [regex]::Escape($name)) { $el = $e }
+            if ($e.Current.IsOffscreen) { continue }
+            $nm = [string]$e.Current.Name; if (-not $nm) { continue }
+            $ct = $e.Current.ControlType.ProgrammaticName
+            $exact = ($nm.Trim() -eq $name.Trim()); $like = ($nm -match [regex]::Escape($name))
+            if ($ct -eq 'ControlType.RadioButton') { if ($exact) { $el = $e; break }; if (-not $el -and $like) { $el = $e } }
+            elseif ($ct -match 'Button|CheckBox|ListItem|TabItem|Text|Custom|Image' -and $exact -and -not $alt) { $alt = $e }
         } catch { }
     }
-    if (-not $el) { throw "找不到選項（RadioButton）：$name" }
-    Invoke-Element $el
+    if (-not $el) { $el = $alt }
+    if (-not $el) { throw "找不到選項：$name（RadioButton / Button / CheckBox 都沒有）" }
+    Log ("  點選 " + $el.Current.ControlType.ProgrammaticName.Replace('ControlType.', '') + "「" + $el.Current.Name + "」")
+    try { Invoke-Element $el } catch { Click-At $el }
     Start-Sleep -Milliseconds 300
 }
 # 等某個控制項出現在畫面上（第二頁開啟 / 關閉用）
@@ -975,6 +1011,7 @@ function Fill-QueryAdd($scope, $a) {
     if ($picks.Count -eq 0 -and $rows.Count -eq 1 -and $q.selectIfSingle -eq 'true') { $picks = @($rows[0]); Log '只有一列，直接選取' }
     if ($picks.Count -eq 0) { throw "查詢結果沒有符合 MONITOR NAME「$mon」的列（請對照上面的查詢結果，調整網頁對照設定 items 的 MONITOR_NAME，可用 * 萬用字元、; 分隔多個）" }
     Log ("符合 " + $picks.Count + " 列：" + (($picks | ForEach-Object { $_.Cells[[Math]::Max($col, 0)] }) -join ' / '))
+    $script:PickedNames = @($picks | ForEach-Object { $_.Cells[[Math]::Max($col, 0)] })
     $added = 0
     $keyRx = { param($k) [regex]::Escape($k) }
     foreach ($pick in $picks) {
@@ -1097,6 +1134,7 @@ function Run-Job($claim) {
     $F = $data.Fields; $acts = $data.Actions
     $action = $job.action
     Log "開始工作 $id：$action $($job.machine) / $($job.item) / $($job.date)" 'Cyan'
+    $script:PickedNames = @()
     Update-Job $id 'running' '背景工具已接手，尋找 iAUTO 視窗' ''
 
     $win = Find-MainWindow
@@ -1276,6 +1314,8 @@ function Run-Job($claim) {
     if ($result.None) { $result.Message = '（SUBMIT 後沒有出現訊息視窗，依畫面截圖判斷）'; Start-Sleep -Milliseconds 400; Save-Screenshot $win $shot }
     # 結果視窗文字例如「NC No:NCE000478292612112255416,儲存成功!」→ 抽出單號放最前面
     if ($result.Message -match 'NC\s*No\s*[:：]\s*([A-Za-z0-9_-]+)') { $result.NcNo = $Matches[1]; $result.Message = ('NC No ' + $Matches[1] + '　' + $result.Message) }
+    # 延測選到的測項名稱也記進結果（之後加測 XFER 要用同一個 PORT）
+    if ($script:PickedNames -and $script:PickedNames.Count -gt 0) { $result.Message = $result.Message + '　延測項目：' + ($script:PickedNames -join ' / ') }
     Log ("SUBMIT 結果：" + $(if ($result.Ok) { '成功' } else { '失敗' }) + ' ' + $result.Message) $(if ($result.Ok) { 'Green' } else { 'Red' })
     return $result
 }

@@ -1130,6 +1130,13 @@
                         a.NEW_MONITOR_NAME=act.NEW_MONITOR_NAME||('{after:'+mon+'}'+ch);return a;});
                 }else{
                     act.MONITOR_NAME=full(act.MONITOR_NAME,'');
+                    // XFER 這種沒有 chamber 的：要加測的 PORT 跟延測一樣 → 從同一格的延測工作結果（延測項目：…）取實際名稱
+                    if(/[%*]/.test(act.MONITOR_NAME)){
+                        const prev=_iautoJobs[ctx.machine+'|'+ctx.date+'|'+ctx.item];
+                        const m=prev&&prev.action==='extend'&&/延測項目：([^\s　]+)/.exec(prev.phase||'');
+                        if(m){act.MONITOR_NAME=m[1].split('/')[0].trim();}
+                        // 找不到就留萬用字元，工具會從下拉清單挑第一個符合的，並在 log 列出全部
+                    }
                 }
             }
             const payload={user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions,chambers:chs};
