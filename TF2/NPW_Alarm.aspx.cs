@@ -18,6 +18,7 @@ using System.Web.UI;
 //   POST NPW_Alarm.aspx?op=chat    -> proxy to LLM
 //   GET  NPW_Alarm.aspx?op=data    -> generic TF2_NPW_CHART query
 //   GET  NPW_Alarm.aspx?op=alarm   -> raw rows for the weekly alarm report
+//   ...  NPW_Alarm.aspx?op=iauto*  -> iAUTO automation job queue (see the iAUTO section below)
 //
 // NOTE: keep this file pure ASCII. Some servers compile .cs as Big5/CP950,
 // which can eat the newline after a non-ASCII char and break compilation.
@@ -143,7 +144,364 @@ public partial class NPW_Alarm : Page
             Response.End();
             return;
         }
+        if (opStr != null && opStr.StartsWith("iauto", StringComparison.OrdinalIgnoreCase))
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            try
+            {
+                if (string.Equals(opStr, "iautoimage", StringComparison.OrdinalIgnoreCase)) HandleIautoImage();
+                else
+                {
+                    Response.ContentType = "application/json; charset=utf-8";
+                    if (string.Equals(opStr, "iautomap", StringComparison.OrdinalIgnoreCase)) HandleIautoMap();
+                    else if (string.Equals(opStr, "iautocreate", StringComparison.OrdinalIgnoreCase)) HandleIautoCreate();
+                    else if (string.Equals(opStr, "iautostatus", StringComparison.OrdinalIgnoreCase)) HandleIautoStatus();
+                    else if (string.Equals(opStr, "iautojobs", StringComparison.OrdinalIgnoreCase)) HandleIautoJobs();
+                    else if (string.Equals(opStr, "iautohealth", StringComparison.OrdinalIgnoreCase)) HandleIautoHealth();
+                    else if (string.Equals(opStr, "iautolog", StringComparison.OrdinalIgnoreCase)) HandleIautoLog();
+                    else if (string.Equals(opStr, "iautocancel", StringComparison.OrdinalIgnoreCase)) HandleIautoCancel();
+                    else { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"unknown op\"}"); }
+                }
+            }
+            catch (Exception ex)
+            {
+                Response.Clear();
+                Response.ContentType = "application/json; charset=utf-8";
+                Response.StatusCode = 500;
+                Response.Write("{\"ok\":false,\"error\":\"" + JsonEscape(ex.Message) + "\"}");
+            }
+            Response.End();
+            return;
+        }
         // Otherwise fall through to render the page.
+    }
+
+    // ===== iAUTO automation jobs (down chart work area -> local worker on the user's PC) =====
+    //
+    // Same idea as the eFDC personal worker in refer/: the page writes a job file
+    // into a shared queue folder; a worker running on the user's own PC (see
+    // iauto_worker/) picks it up, drives the iAUTO User Interface with UI
+    // Automation (NPW Customization extend / adhoc monitor), takes a screenshot and writes
+    // the result back. Everything is files, no DB:
+    //
+    //   <IautoQueueRoot>\users\<ownerKey>\
+    //        jobs\<id>.xml        job definition + state (web creates, worker updates)
+    //        pending\<ts>-<id>.ticket   waiting for the worker (worker moves it to running\)
+    //        running\...
+    //        images\<id>.png     screenshot after SUBMIT
+    //        logs\<id>.txt       worker log for the job
+    //        heartbeat.xml        worker alive + machine + version
+    //
+    // ownerKey = SHA256(upper(user name)). The page is anonymous, so the name is
+    // the Windows identity when IIS provides one, else the name the user typed on
+    // the page (npw.user). Routes:
+    //   GET/POST ?op=iautomap                  mapping file (machine/item -> form values), JSON
+    //   POST     ?op=iautocreate   body JSON    { user, action: extend|adhoc, machine, item, date, fields:{}, actions:[{}] }
+    //   GET      ?op=iautostatus&user=&id=     one job
+    //   GET      ?op=iautojobs&user=[&days=]   recent jobs of that user
+    //   GET      ?op=iautohealth&user=         worker heartbeat
+    //   GET      ?op=iautolog&user=&id=        worker log text (JSON)
+    //   GET      ?op=iautoimage&user=&id=      screenshot PNG
+    //   POST     ?op=iautocancel  body JSON    { user, id }  (only while queued)
+    private const string IautoMapFile = "iauto_map.json";
+    private static readonly object _iautoLock = new object();
+
+    private string IautoQueueRoot()
+    {
+        string cfg = ConfigurationManager.AppSettings["IautoQueueRoot"];
+        if (!string.IsNullOrWhiteSpace(cfg)) return cfg.Trim();
+        return Server.MapPath("iauto_queue");
+    }
+
+    private static string IautoOwnerKey(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("user name required");
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(name.Trim().ToUpperInvariant()))).Replace("-", "");
+    }
+
+    // Windows identity when the site is authenticated, otherwise the name sent by the page.
+    private string IautoUserName(string fromRequest)
+    {
+        if (Context != null && Context.User != null && Context.User.Identity != null && Context.User.Identity.IsAuthenticated)
+            return Context.User.Identity.Name;
+        string u = (fromRequest ?? "").Trim();
+        if (u.Length > 60) u = u.Substring(0, 60);
+        return u;
+    }
+
+    private string IautoUserRoot(string userName, bool create)
+    {
+        string root = Path.Combine(Path.Combine(IautoQueueRoot(), "users"), IautoOwnerKey(userName));
+        if (create)
+            foreach (string d in new[] { "", "jobs", "pending", "running", "images", "logs" })
+                Directory.CreateDirectory(Path.Combine(root, d));
+        return root;
+    }
+
+    private static bool IautoValidId(string id) { return id != null && Regex.IsMatch(id, "^[a-f0-9]{32}$"); }
+
+    private static string XmlText(System.Xml.XmlElement root, string name)
+    {
+        var n = root == null ? null : root.SelectSingleNode(name);
+        return n == null ? "" : n.InnerText;
+    }
+
+    private static Dictionary<string, object> IautoReadJob(string path)
+    {
+        var doc = new System.Xml.XmlDocument();
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
+        var r = doc.DocumentElement;
+        var fields = new Dictionary<string, object>();
+        foreach (System.Xml.XmlNode f in r.SelectNodes("fields/field")) fields[f.Attributes["name"].Value] = f.InnerText;
+        var actions = new List<object>();
+        foreach (System.Xml.XmlNode a in r.SelectNodes("actions/action"))
+        {
+            var one = new Dictionary<string, object>();
+            foreach (System.Xml.XmlNode f in a.SelectNodes("field")) one[f.Attributes["name"].Value] = f.InnerText;
+            actions.Add(one);
+        }
+        return new Dictionary<string, object> {
+            { "id", r.GetAttribute("id") }, { "action", XmlText(r, "action") }, { "ownerName", XmlText(r, "ownerName") },
+            { "machine", XmlText(r, "machine") }, { "item", XmlText(r, "item") }, { "date", XmlText(r, "date") },
+            { "state", XmlText(r, "state") }, { "phase", XmlText(r, "phase") }, { "error", XmlText(r, "error") },
+            { "createdUtc", XmlText(r, "createdUtc") }, { "updatedUtc", XmlText(r, "updatedUtc") },
+            { "fields", fields }, { "actions", actions }
+        };
+    }
+
+    private static void IautoWriteJob(string path, string id, string action, string ownerKey, string ownerName, string machine, string item, string date,
+        Dictionary<string, object> fields, List<object> actions, string state, string phase)
+    {
+        var doc = new System.Xml.XmlDocument();
+        var root = doc.CreateElement("job"); root.SetAttribute("id", id); root.SetAttribute("version", "1"); doc.AppendChild(root);
+        Action<string, string> add = (n, v) => { var e = doc.CreateElement(n); e.InnerText = v ?? ""; root.AppendChild(e); };
+        add("action", action); add("ownerKey", ownerKey); add("ownerName", ownerName);
+        add("machine", machine); add("item", item); add("date", date);
+        add("state", state); add("phase", phase); add("error", "");
+        string now = DateTime.UtcNow.ToString("o");
+        add("createdUtc", now); add("updatedUtc", now);
+        var fe = doc.CreateElement("fields"); root.AppendChild(fe);
+        foreach (var kv in fields) { var f = doc.CreateElement("field"); f.SetAttribute("name", kv.Key); f.InnerText = Convert.ToString(kv.Value ?? ""); fe.AppendChild(f); }
+        var ae = doc.CreateElement("actions"); root.AppendChild(ae);
+        foreach (var o in actions)
+        {
+            var one = o as Dictionary<string, object>; if (one == null) continue;
+            var a = doc.CreateElement("action"); ae.AppendChild(a);
+            foreach (var kv in one) { var f = doc.CreateElement("field"); f.SetAttribute("name", kv.Key); f.InnerText = Convert.ToString(kv.Value ?? ""); a.AppendChild(f); }
+        }
+        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { doc.Save(fs); fs.Flush(true); }
+        if (File.Exists(path)) File.Delete(path);
+        File.Move(tmp, path);
+    }
+
+    private Dictionary<string, object> ReadJsonBody()
+    {
+        string body;
+        using (var sr = new StreamReader(Request.InputStream, Encoding.UTF8)) body = sr.ReadToEnd();
+        var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        try { return string.IsNullOrEmpty(body) ? new Dictionary<string, object>() : (ser.Deserialize<Dictionary<string, object>>(body) ?? new Dictionary<string, object>()); }
+        catch { return new Dictionary<string, object>(); }
+    }
+
+    private static string Str(Dictionary<string, object> d, string key, int max)
+    {
+        object v; if (d == null || !d.TryGetValue(key, out v) || v == null) return "";
+        string s = Convert.ToString(v).Trim();
+        return s.Length > max ? s.Substring(0, max) : s;
+    }
+
+    // Mapping file: free-form JSON edited on the page (defaults / machines / items / machineItems).
+    private void HandleIautoMap()
+    {
+        string path = Server.MapPath(IautoMapFile);
+        if (string.Equals(Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+        {
+            string body;
+            using (var sr = new StreamReader(Request.InputStream, Encoding.UTF8)) body = sr.ReadToEnd();
+            var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            Dictionary<string, object> parsed;
+            try { parsed = ser.Deserialize<Dictionary<string, object>>(body); }
+            catch (Exception ex) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"invalid JSON: " + JsonEscape(ex.Message) + "\"}"); return; }
+            if (parsed == null) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"invalid JSON\"}"); return; }
+            lock (_iautoLock)
+            {
+                string tmp = path + ".tmp";
+                File.WriteAllText(tmp, body, new UTF8Encoding(false));
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(tmp, path);
+            }
+            Response.Write("{\"ok\":true}");
+            return;
+        }
+        string json = "{}";
+        lock (_iautoLock) { if (File.Exists(path)) { json = File.ReadAllText(path, Encoding.UTF8); if (string.IsNullOrWhiteSpace(json)) json = "{}"; } }
+        Response.Write("{\"ok\":true,\"map\":" + json + "}");
+    }
+
+    private void HandleIautoCreate()
+    {
+        var req = ReadJsonBody();
+        string user = IautoUserName(Str(req, "user", 60));
+        if (user.Length == 0) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"user required\"}"); return; }
+        string action = Str(req, "action", 10).ToLowerInvariant();
+        if (action != "extend" && action != "adhoc") { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"action must be extend or adhoc\"}"); return; }
+        string machine = Str(req, "machine", 60), item = Str(req, "item", 60), date = Str(req, "date", 10);
+        if (machine.Length == 0 || !Regex.IsMatch(date, "^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"machine and date required\"}"); return; }
+
+        var fields = new Dictionary<string, object>();
+        object fo; req.TryGetValue("fields", out fo);
+        var fd = fo as Dictionary<string, object>;
+        if (fd != null) foreach (var kv in fd) { string k = Regex.Replace(kv.Key ?? "", "[^A-Za-z0-9_]", ""); if (k.Length > 0 && fields.Count < 40) fields[k] = Convert.ToString(kv.Value ?? "").Trim(); }
+        var actions = new List<object>();
+        object ao; req.TryGetValue("actions", out ao);
+        var al = ao as System.Collections.ArrayList;
+        if (al != null) foreach (var o in al)
+        {
+            var one = o as Dictionary<string, object>; if (one == null) continue;
+            var clean = new Dictionary<string, object>();
+            foreach (var kv in one) { string k = Regex.Replace(kv.Key ?? "", "[^A-Za-z0-9_]", ""); if (k.Length > 0 && clean.Count < 40) clean[k] = Convert.ToString(kv.Value ?? "").Trim(); }
+            if (actions.Count < 20) actions.Add(clean);
+        }
+
+        string root = IautoUserRoot(user, true);
+        lock (_iautoLock)
+        {
+            if (Directory.GetFiles(Path.Combine(root, "pending"), "*.ticket").Length >= 50)
+            { Response.StatusCode = 409; Response.Write("{\"ok\":false,\"error\":\"too many queued jobs\"}"); return; }
+            string id = Guid.NewGuid().ToString("N");
+            IautoWriteJob(Path.Combine(Path.Combine(root, "jobs"), id + ".xml"), id, action, IautoOwnerKey(user), user, machine, item, date, fields, actions, "queued", "queued, waiting for the worker");
+            string ticket = DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff") + "-" + id + ".ticket";
+            using (new FileStream(Path.Combine(Path.Combine(root, "pending"), ticket), FileMode.CreateNew)) { }
+            var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            var job = IautoReadJob(Path.Combine(Path.Combine(root, "jobs"), id + ".xml"));
+            Response.Write(ser.Serialize(new Dictionary<string, object> { { "ok", true }, { "job", job }, { "workerOnline", IautoWorkerOnline(root) } }));
+        }
+    }
+
+    private static bool IautoWorkerOnline(string root)
+    {
+        try
+        {
+            string hb = Path.Combine(root, "heartbeat.xml");
+            if (!File.Exists(hb)) return false;
+            var doc = new System.Xml.XmlDocument();
+            using (var fs = new FileStream(hb, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
+            DateTime t = DateTime.Parse(XmlText(doc.DocumentElement, "updatedUtc"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
+            TimeSpan age = DateTime.UtcNow - t.ToUniversalTime();
+            return XmlText(doc.DocumentElement, "state") != "stopped" && age.TotalSeconds < 30;
+        }
+        catch { return false; }
+    }
+
+    private void HandleIautoHealth()
+    {
+        string user = IautoUserName(Request.QueryString["user"]);
+        if (user.Length == 0) { Response.Write("{\"ok\":true,\"online\":false,\"error\":\"user required\"}"); return; }
+        string root = IautoUserRoot(user, false);
+        var info = new Dictionary<string, object> { { "ok", true }, { "online", IautoWorkerOnline(root) }, { "user", user }, { "queueRoot", IautoQueueRoot() } };
+        try
+        {
+            string hb = Path.Combine(root, "heartbeat.xml");
+            if (File.Exists(hb))
+            {
+                var doc = new System.Xml.XmlDocument();
+                using (var fs = new FileStream(hb, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
+                info["machine"] = XmlText(doc.DocumentElement, "machine"); info["toolVersion"] = XmlText(doc.DocumentElement, "toolVersion");
+                info["state"] = XmlText(doc.DocumentElement, "state"); info["updatedUtc"] = XmlText(doc.DocumentElement, "updatedUtc");
+            }
+        }
+        catch { }
+        Response.Write(new JavaScriptSerializer().Serialize(info));
+    }
+
+    private string IautoJobPath(out string root)
+    {
+        string user = IautoUserName(Request.QueryString["user"]);
+        string id = Request.QueryString["id"];
+        if (user.Length == 0 || !IautoValidId(id)) throw new ArgumentException("user and id required");
+        root = IautoUserRoot(user, false);
+        return Path.Combine(Path.Combine(root, "jobs"), id + ".xml");
+    }
+
+    private void HandleIautoStatus()
+    {
+        string root; string path = IautoJobPath(out root);
+        if (!File.Exists(path)) { Response.StatusCode = 404; Response.Write("{\"ok\":false,\"error\":\"job not found\"}"); return; }
+        var job = IautoReadJob(path);
+        job["hasImage"] = File.Exists(Path.Combine(Path.Combine(root, "images"), Convert.ToString(job["id"]) + ".png"));
+        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "job", job }, { "workerOnline", IautoWorkerOnline(root) } }));
+    }
+
+    private void HandleIautoJobs()
+    {
+        string user = IautoUserName(Request.QueryString["user"]);
+        if (user.Length == 0) { Response.Write("{\"ok\":true,\"jobs\":[]}"); return; }
+        int days; if (!int.TryParse(Request.QueryString["days"], out days) || days < 1 || days > 90) days = 21;
+        string root = IautoUserRoot(user, false);
+        var list = new List<object>();
+        string jobsDir = Path.Combine(root, "jobs");
+        if (Directory.Exists(jobsDir))
+        {
+            DateTime since = DateTime.UtcNow.AddDays(-days);
+            foreach (string f in Directory.GetFiles(jobsDir, "*.xml"))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(f) < since) continue;
+                    var j = IautoReadJob(f); j.Remove("fields"); j.Remove("actions");
+                    j["hasImage"] = File.Exists(Path.Combine(Path.Combine(root, "images"), Convert.ToString(j["id"]) + ".png"));
+                    list.Add(j);
+                }
+                catch { }
+            }
+        }
+        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "jobs", list }, { "workerOnline", IautoWorkerOnline(root) } }));
+    }
+
+    private void HandleIautoLog()
+    {
+        string root; IautoJobPath(out root);
+        string path = Path.Combine(Path.Combine(root, "logs"), Request.QueryString["id"] + ".txt");
+        string text = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "";
+        if (text.Length > 20000) text = text.Substring(text.Length - 20000);
+        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "log", text } }));
+    }
+
+    private void HandleIautoImage()
+    {
+        string root; IautoJobPath(out root);
+        string path = Path.Combine(Path.Combine(root, "images"), Request.QueryString["id"] + ".png");
+        if (!File.Exists(path)) { Response.StatusCode = 404; Response.ContentType = "application/json; charset=utf-8"; Response.Write("{\"ok\":false,\"error\":\"no image\"}"); return; }
+        Response.ContentType = "image/png";
+        Response.AddHeader("X-Content-Type-Options", "nosniff");
+        Response.TransmitFile(path);
+    }
+
+    // Cancel is only possible while the ticket is still in pending\ (worker has not claimed it).
+    private void HandleIautoCancel()
+    {
+        var req = ReadJsonBody();
+        string user = IautoUserName(Str(req, "user", 60)); string id = Str(req, "id", 40);
+        if (user.Length == 0 || !IautoValidId(id)) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"user and id required\"}"); return; }
+        string root = IautoUserRoot(user, false);
+        lock (_iautoLock)
+        {
+            string[] tickets = Directory.Exists(Path.Combine(root, "pending")) ? Directory.GetFiles(Path.Combine(root, "pending"), "*-" + id + ".ticket") : new string[0];
+            if (tickets.Length == 0) { Response.StatusCode = 409; Response.Write("{\"ok\":false,\"error\":\"job already taken by the worker\"}"); return; }
+            foreach (string t in tickets) File.Delete(t);
+            string path = Path.Combine(Path.Combine(root, "jobs"), id + ".xml");
+            if (File.Exists(path))
+            {
+                var doc = new System.Xml.XmlDocument(); doc.Load(path);
+                var r = doc.DocumentElement;
+                r.SelectSingleNode("state").InnerText = "failed"; r.SelectSingleNode("phase").InnerText = "cancelled by user";
+                r.SelectSingleNode("error").InnerText = "cancelled before the worker picked it up"; r.SelectSingleNode("updatedUtc").InnerText = DateTime.UtcNow.ToString("o");
+                doc.Save(path);
+            }
+        }
+        Response.Write("{\"ok\":true}");
     }
 
     // Shared schedule checkbox state, stored in a JSON file next to this page

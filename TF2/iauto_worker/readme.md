@@ -1,0 +1,68 @@
+NPW iAUTO 背景工具（個人版）1.0
+================================
+
+作業區（down chart）勾選格子 → 網頁跳出確認視窗選「延測」或「加測備控片」→ 工作寫進共用佇列 →
+**你自己電腦上的這個工具**在你已登入的 iAUTO User Interface(P58) 裡自動開 Full Auto → NPW Customization
+延測 / 加測、填表、SUBMIT，截圖後把結果回報到網頁（格子上會出現「延測·完成」之類的徽章）。
+
+架構與 eFDC 個人背景工具相同：每人一台電腦、各自並行；沒有共用的背景電腦。
+
+```
+網頁 NPW_Alarm.aspx  ──寫工作──►  <IautoQueueRoot>\users\<帳號雜湊>\pending\*.ticket + jobs\<id>.xml
+                                          ▲
+使用者電腦 NpwIautoWorker.ps1 ──讀取──────┘   → 操作 iAUTO → images\<id>.png、logs\<id>.txt、heartbeat.xml
+```
+
+檔案
+----
+| 檔案 | 用途 |
+|---|---|
+| `NpwIautoWorker.ps1` | 背景工具本體（PowerShell 5.1，UI Automation） |
+| `Start-NpwWorker.cmd` | 雙擊啟動（自動帶 `-STA`） |
+| `Inspect-IautoUi.ps1` / `.cmd` | 把 iAUTO 畫面所有控制項列成清單，用來填對應設定 |
+| `iauto.config.xml` | 佇列路徑、使用者名稱、功能表路徑、各欄位控制項對應 |
+
+第一次使用
+----------
+1. 把整個 `iauto_worker` 資料夾複製到自己的電腦（例如 `C:\NPW\iauto_worker`）。
+2. 編輯 `iauto.config.xml`：
+   - `queueRoot`：網站 `web.config` 的 `IautoQueueRoot`，填從你電腦看得到的 UNC 路徑（需有讀寫權限）。
+   - `userName`：和網頁作業區「使用者」顯示的名字**完全相同**（網頁右上「更改」可看）。留空 = Windows 帳號。
+3. 開啟 iAUTO 並登入，切到 Full Auto → NPW Customization 延測 的畫面，執行 `Inspect-IautoUi.cmd`，
+   會產生 `iauto_ui_dump.txt`。對照裡面的 Name / AutomationId，把 `iauto.config.xml` 的 `<controls>` 填好
+   （有 AutomationId 優先用 `by="automationId"`；沒有就用 `by="name"` 或 `by="labelNext"`）。加測畫面同樣做一次。
+4. 先用 DryRun 試跑一筆（只開畫面、找控制項、填表，不按 SUBMIT）：
+   ```
+   powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -DryRun -Once
+   ```
+   在網頁作業區勾一格送出「延測」，看工具的輸出與 `logs\<id>.txt`，哪個欄位找不到就回頭改設定。
+5. 正式啟動：雙擊 `Start-NpwWorker.cmd`，視窗保持開著。網頁作業區上方會顯示「iAUTO 背景工具：在線」。
+
+每次使用
+--------
+- 先開好並登入 iAUTO（工具不會幫你登入；`exePath` 有填時只會幫你啟動程式）。
+- 雙擊 `Start-NpwWorker.cmd`。執行中請不要動滑鼠鍵盤（工具會輸入文字、按 Tab / Enter）。
+- 一次處理一筆；排隊中的工作可在網頁徽章視窗「取消此工作」。
+
+工作內容（網頁送出的欄位）
+--------------------------
+| 延測 | 加測備控片 |
+|---|---|
+| Start Date / End Date / NC Type（一次性延遲測機 / 時間性延遲測機）/ PURPOSE / AREA / EQPTYPE | Start Date / End Date / NC Type（一次性測機 / 多次性測機）/ PURPOSE / ADHOC TYPE / AREA / EQPTYPE / OPERATION MODE |
+| ADD ACTION：EQPID、SUBEQPID、ISBYEQP、MONITOR NAME、COMMENT、SCH_STARTDATE、SCH_STARTTIME | ADD ACTION：EQPID、SUBEQPID、MONITOR NAME、NEW MONITOR NAME、COMMENT、SCH_STARTDATE、SCH_STARTTIME |
+
+預設值來自網頁「iAUTO 表單欄位對照設定」（`iauto_map.json`），送出前視窗內可逐格修改。
+
+狀態與結果
+----------
+- `queued` 排隊中 → `running` 執行中（phase 會顯示目前步驟）→ `completed` / `failed`。
+- 完成或失敗都會存一張 iAUTO 視窗截圖（`images\<id>.png`）與紀錄（`logs\<id>.txt`），網頁徽章點開可看。
+- SUBMIT 後若出現訊息視窗，工具會讀其文字判定成功 / 失敗（`result` 的 Regex 可調）並按「確定」。
+- 工具重新啟動時，上次執行到一半的工作會標成失敗，**不會自動重跑**；請到網頁徽章視窗按「重新送出」。
+
+需要知道
+--------
+- 這不是 Windows 服務，不會開機自動執行；使用期間需登入 Windows、電腦不鎖定、iAUTO 保持開啟。
+- UI Automation 依賴 iAUTO 的控制項名稱 / AutomationId，iAUTO 改版後可能要重新 Inspect 並更新設定。
+- 網頁本身沒有登入機制，佇列只以「使用者名字」區分；請不要用別人的名字。
+- 工具不會改變 iAUTO 的站點 / 廠區設定；送出的機台、測項、日期以網頁確認視窗為準。

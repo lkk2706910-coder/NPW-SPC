@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  NPW iAUTO 背景工具設定（每台使用者電腦一份，放在 NpwIautoWorker.ps1 同資料夾）
+
+  queueRoot : 網頁寫入工作的共用資料夾（必須與 TF2/web.config 的 IautoQueueRoot 指到同一個地方，
+              這裡填從「使用者電腦」看得到的 UNC 路徑）
+  userName  : 網頁上輸入的「使用者名字」（作業區勾選用的 npw.user）。留空 = Windows 登入帳號。
+              兩邊必須一致，工具只處理自己名字的佇列。
+  windowTitleRegex : iAUTO 主視窗標題（Regex）。
+  menu      : 功能表路徑，用 | 分隔（Full Auto → NPW Customization 延測 / 加測）。
+  controls  : 每個表單欄位怎麼找到控制項。先用 Inspect-IautoUi.ps1 把 iAUTO 的控制項清單印出來，
+              再把 automationId 或 name 填進來。
+                by="automationId"  value=控制項 AutomationId（最穩）
+                by="name"          value=控制項 Name
+                by="labelNext"     value=畫面上的標籤文字（例如 AREA），工具會找標籤右邊最近的輸入框
+              type：edit / combo / radio / date / button / grid
+  actionGrid: ADD ACTION 之後怎麼填表格列。mode="typeTab" = 點第一格後依 columns 順序用 Tab 逐格輸入；
+              mode="cells" = 以 UI Automation 逐格找 (需要 grid 支援 GridPattern)。
+  result    : SUBMIT 後跳出的訊息視窗，成功判定的 Regex；waitSeconds 等待上限。
+-->
+<config>
+  <queueRoot>\\umcesidb02\TF\TF2\NPW\iauto_queue</queueRoot>
+  <userName></userName>
+  <pollSeconds>2</pollSeconds>
+  <heartbeatSeconds>5</heartbeatSeconds>
+  <jobTimeoutSeconds>180</jobTimeoutSeconds>
+  <screenshotFull>false</screenshotFull>
+
+  <app>
+    <windowTitleRegex>^iAUTO User Interface</windowTitleRegex>
+    <!-- 可選：iAUTO 未開啟時自動啟動（留空則不啟動，直接回報失敗） -->
+    <exePath></exePath>
+    <menu>
+      <extend>Full Auto|NPW Customization 延測</extend>
+      <adhoc>Full Auto|NPW Customization 加測</adhoc>
+    </menu>
+    <formTitleRegex>
+      <extend>NPW CUSTOMIZATION 延測</extend>
+      <adhoc>NPW CUSTOMIZATION 加測</adhoc>
+    </formTitleRegex>
+    <!-- 開啟表單後是否先按 NEW 產生 NC No -->
+    <clickNewFirst>true</clickNewFirst>
+
+    <controls>
+      <!-- 共用 -->
+      <control field="BTN_NEW"        by="name" value="NEW"         type="button" />
+      <control field="BTN_RESET"      by="name" value="RESET"       type="button" />
+      <control field="BTN_SUBMIT"     by="name" value="SUBMIT"      type="button" />
+      <control field="BTN_ADD_ACTION" by="name" value="ADD ACTION"  type="button" />
+      <control field="START_DATE"     by="labelNext" value="Start Date:" type="date" />
+      <control field="END_DATE"       by="labelNext" value="End Date:"   type="date" />
+      <control field="NC_TYPE"        by="radio"     value=""            type="radio" />
+      <control field="PURPOSE"        by="labelNext" value="PURPOSE"     type="edit" />
+      <control field="AREA"           by="labelNext" value="AREA"        type="combo" />
+      <control field="EQPTYPE"        by="labelNext" value="EQPTYPE"     type="combo" />
+      <!-- 加測專用 -->
+      <control field="ADHOC_TYPE"     by="labelNext" value="ADHOC TYPE"     type="combo" />
+      <control field="OPERATION_MODE" by="labelNext" value="OPERATION MODE" type="combo" />
+      <!-- Create NC Action 表格 -->
+      <control field="ACTION_GRID"    by="automationId" value=""  type="grid" />
+    </controls>
+
+    <actionGrid mode="typeTab">
+      <extend>EQPID,SUBEQPID,ISBYEQP,MONITOR_NAME,COMMENT,SCH_STARTDATE,SCH_STARTTIME</extend>
+      <adhoc>EQPID,SUBEQPID,MONITOR_NAME,NEW_MONITOR_NAME,COMMENT,SCH_STARTDATE,SCH_STARTTIME</adhoc>
+    </actionGrid>
+
+    <result successRegex="成功|Success|SUCCESS|OK|完成" failRegex="失敗|Fail|FAIL|Error|錯誤" waitSeconds="30" closeButtonNames="確定,OK,Yes,是" />
+  </app>
+</config>

@@ -1,0 +1,484 @@
+<#
+  NPW iAUTO 背景工具（個人版）
+  ---------------------------
+  在使用者自己的電腦上執行：監看共用佇列中自己的工作，於已登入的 iAUTO User Interface 視窗
+  用 UI Automation 開啟 Full Auto → NPW Customization 延測 / 加測、填表、SUBMIT、擷取畫面、回寫結果。
+
+  用法（必須 STA）：
+    powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1
+    powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -DryRun     # 只找控制項、不輸入不送出
+    powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -Once       # 處理一筆就結束
+
+  設定：同資料夾 iauto.config.xml。控制項對應請先用 Inspect-IautoUi.ps1 取得。
+#>
+[CmdletBinding()]
+param(
+    [string]$ConfigPath = (Join-Path $PSScriptRoot 'iauto.config.xml'),
+    [switch]$DryRun,
+    [switch]$Once
+)
+
+$ErrorActionPreference = 'Stop'
+$ToolVersion = '1.0'
+if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
+    Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
+    exit 2
+}
+
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class NpwNative {
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+}
+"@
+
+# ---------- 設定 ----------
+[xml]$Cfg = Get-Content -Path $ConfigPath -Encoding UTF8
+$QueueRoot = $Cfg.config.queueRoot.Trim()
+$UserName  = $Cfg.config.userName.Trim()
+if (-not $UserName) { $UserName = $env:USERNAME }
+$PollSeconds = [int]$Cfg.config.pollSeconds
+$HeartbeatSeconds = [int]$Cfg.config.heartbeatSeconds
+$JobTimeout = [int]$Cfg.config.jobTimeoutSeconds
+$App = $Cfg.config.app
+
+function Get-OwnerKey([string]$name) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($name.Trim().ToUpperInvariant()))
+    return ([BitConverter]::ToString($bytes)).Replace('-', '')
+}
+$OwnerKey = Get-OwnerKey $UserName
+$UserRoot = Join-Path (Join-Path $QueueRoot 'users') $OwnerKey
+foreach ($d in @('', 'jobs', 'pending', 'running', 'images', 'logs')) { New-Item -ItemType Directory -Force -Path (Join-Path $UserRoot $d) | Out-Null }
+
+$script:LogFile = $null
+function Log([string]$msg, [string]$color = 'Gray') {
+    $line = '[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $msg
+    Write-Host $line -ForegroundColor $color
+    if ($script:LogFile) { Add-Content -Path $script:LogFile -Value $line -Encoding UTF8 }
+}
+
+# ---------- 佇列檔案 ----------
+function Save-Xml([xml]$doc, [string]$path) {
+    $tmp = "$path." + [Guid]::NewGuid().ToString('N') + '.tmp'
+    $doc.Save($tmp)
+    if (Test-Path $path) { Remove-Item $path -Force }
+    Move-Item $tmp $path -Force
+}
+function Write-Heartbeat([string]$state) {
+    try {
+        $doc = New-Object System.Xml.XmlDocument
+        $root = $doc.CreateElement('worker'); $doc.AppendChild($root) | Out-Null
+        foreach ($kv in @(@('updatedUtc', [DateTime]::UtcNow.ToString('o')), @('state', $state), @('machine', $env:COMPUTERNAME), @('ownerKey', $OwnerKey), @('userName', $UserName), @('toolVersion', $ToolVersion))) {
+            $e = $doc.CreateElement($kv[0]); $e.InnerText = $kv[1]; $root.AppendChild($e) | Out-Null
+        }
+        Save-Xml $doc (Join-Path $UserRoot 'heartbeat.xml')
+    } catch { Write-Host "heartbeat 寫入失敗：$($_.Exception.Message)" -ForegroundColor Yellow }
+}
+function Update-Job([string]$id, [string]$state, [string]$phase, [string]$error) {
+    $path = Join-Path (Join-Path $UserRoot 'jobs') "$id.xml"
+    [xml]$doc = Get-Content $path -Encoding UTF8
+    $doc.job.state = $state; $doc.job.phase = $phase; $doc.job.error = $error
+    $doc.job.updatedUtc = [DateTime]::UtcNow.ToString('o')
+    Save-Xml $doc $path
+}
+function Claim-Job {
+    $pending = Join-Path $UserRoot 'pending'
+    $tickets = Get-ChildItem -Path $pending -Filter '*.ticket' -ErrorAction SilentlyContinue | Sort-Object Name
+    foreach ($t in $tickets) {
+        if ($t.Name -notmatch '^\d{21}-([a-f0-9]{32})\.ticket$') { continue }
+        $id = $Matches[1]
+        $dest = Join-Path (Join-Path $UserRoot 'running') $t.Name
+        try { Move-Item $t.FullName $dest -ErrorAction Stop } catch { continue }
+        $jobPath = Join-Path (Join-Path $UserRoot 'jobs') "$id.xml"
+        if (-not (Test-Path $jobPath)) { Remove-Item $dest -Force; continue }
+        [xml]$job = Get-Content $jobPath -Encoding UTF8
+        if ($job.job.state -ne 'queued') { Remove-Item $dest -Force; continue }
+        return @{ Id = $id; Xml = $job; Ticket = $dest }
+    }
+    return $null
+}
+function Get-JobFields([xml]$job) {
+    $f = @{}
+    foreach ($n in $job.job.fields.field) { if ($n) { $f[$n.GetAttribute('name')] = $n.InnerText } }
+    $acts = @()
+    foreach ($a in $job.job.actions.action) {
+        if (-not $a) { continue }
+        $one = @{}
+        foreach ($n in $a.field) { if ($n) { $one[$n.GetAttribute('name')] = $n.InnerText } }
+        $acts += ,$one
+    }
+    return @{ Fields = $f; Actions = $acts }
+}
+
+# ---------- UI Automation 基本工具 ----------
+$AE = [System.Windows.Automation.AutomationElement]
+$TS = [System.Windows.Automation.TreeScope]
+function Find-MainWindow {
+    $rx = $App.windowTitleRegex
+    foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try { if ($w.Current.Name -match $rx) { return $w } } catch { }
+    }
+    return $null
+}
+function Bring-ToFront($win) {
+    $h = [IntPtr]$win.Current.NativeWindowHandle
+    if ($h -ne [IntPtr]::Zero) {
+        if ([NpwNative]::IsIconic($h)) { [NpwNative]::ShowWindow($h, 9) | Out-Null }
+        [NpwNative]::SetForegroundWindow($h) | Out-Null
+    }
+    Start-Sleep -Milliseconds 300
+}
+function Find-ByName($root, [string]$name, $scope = $TS::Descendants) {
+    $c = New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $name)
+    return $root.FindFirst($scope, $c)
+}
+function Find-ById($root, [string]$id) {
+    $c = New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, $id)
+    return $root.FindFirst($TS::Descendants, $c)
+}
+function Find-ByNameRegex($root, [string]$rx, $type = $null) {
+    foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            if ($type -and $e.Current.ControlType.ProgrammaticName -ne $type) { continue }
+            if ($e.Current.Name -match $rx) { return $e }
+        } catch { }
+    }
+    return $null
+}
+# 標籤右側（同一列、最近）的輸入控制項
+function Find-LabelNext($root, [string]$label) {
+    $lbl = $null
+    foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            $n = $e.Current.Name
+            if ($n -eq $label -or $n -eq ($label.TrimEnd(':')) -or $n -eq ($label + ':') -or $n -eq ($label.TrimEnd(':') + ' :')) {
+                $ct = $e.Current.ControlType.ProgrammaticName
+                if ($ct -match 'Text|Label|Edit|Group|Pane') { $lbl = $e; break }
+            }
+        } catch { }
+    }
+    if (-not $lbl) { return $null }
+    $r = $lbl.Current.BoundingRectangle
+    $best = $null; $bestDist = [double]::MaxValue
+    foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            $ct = $e.Current.ControlType.ProgrammaticName
+            if ($ct -notmatch 'Edit|ComboBox|Document|Custom|Pane|DataGrid') { continue }
+            if ($e.Current.IsOffscreen) { continue }
+            $b = $e.Current.BoundingRectangle
+            if ($b.Width -le 0) { continue }
+            $sameRow = [Math]::Abs(($b.Top + $b.Height / 2) - ($r.Top + $r.Height / 2)) -lt [Math]::Max(18, $r.Height)
+            if (-not $sameRow -or $b.Left -lt $r.Right - 4) { continue }
+            $dist = $b.Left - $r.Right
+            if ($dist -lt $bestDist) { $bestDist = $dist; $best = $e }
+        } catch { }
+    }
+    return $best
+}
+function Get-ControlDef([string]$field) {
+    foreach ($c in $App.controls.control) { if ($c.field -eq $field) { return $c } }
+    return $null
+}
+function Find-Control($root, [string]$field) {
+    $def = Get-ControlDef $field
+    if (-not $def) { throw "設定檔沒有欄位 $field 的控制項定義" }
+    switch ($def.by) {
+        'automationId' { if ($def.value) { return Find-ById $root $def.value } else { return $null } }
+        'name'         { return Find-ByName $root $def.value }
+        'labelNext'    { return Find-LabelNext $root $def.value }
+        default        { return $null }
+    }
+}
+function Invoke-Element($el) {
+    $p = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return }
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select(); return }
+    # 退而求其次：點擊中心點
+    $b = $el.Current.BoundingRectangle
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]($b.Left + $b.Width / 2), [int]($b.Top + $b.Height / 2))
+    Click-Mouse
+}
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class NpwMouse {
+    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+    public static void Click() { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }
+}
+"@
+function Click-Mouse { [NpwMouse]::Click(); Start-Sleep -Milliseconds 150 }
+function Focus-Element($el) {
+    try { $el.SetFocus() } catch {
+        $b = $el.Current.BoundingRectangle
+        [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]($b.Left + $b.Width / 2), [int]($b.Top + $b.Height / 2))
+        Click-Mouse
+    }
+    Start-Sleep -Milliseconds 120
+}
+function Send-Text([string]$text) {
+    # SendKeys 特殊字元跳脫
+    $t = $text -replace '([+^%~(){}\[\]])', '{$1}'
+    [System.Windows.Forms.SendKeys]::SendWait($t)
+    Start-Sleep -Milliseconds 120
+}
+function Set-EditValue($el, [string]$value) {
+    $p = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
+        try { $p.SetValue($value); Start-Sleep -Milliseconds 120; return } catch { }
+    }
+    Focus-Element $el
+    [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 80
+    Send-Text $value
+}
+function Set-ComboValue($el, [string]$value) {
+    if (-not $value) { return }
+    $p = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
+        try { $p.SetValue($value); Start-Sleep -Milliseconds 200; if ($p.Current.Value -eq $value) { return } } catch { }
+    }
+    $ec = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ec)) {
+        $ec.Expand(); Start-Sleep -Milliseconds 300
+        $item = Find-ByName $el $value
+        if (-not $item) { $item = Find-ByName $AE::RootElement $value }
+        if ($item) { Invoke-Element $item; Start-Sleep -Milliseconds 200; try { $ec.Collapse() } catch { }; return }
+        try { $ec.Collapse() } catch { }
+    }
+    # 用鍵盤：聚焦後輸入文字 + Enter
+    Focus-Element $el
+    Send-Text $value
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 150
+}
+function Set-DateValue($el, [string]$ymd) {
+    if (-not $ymd) { return }
+    $d = [DateTime]::ParseExact($ymd, 'yyyy-MM-dd', $null)
+    $p = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
+        foreach ($fmt in @('yyyy/MM/dd', 'yyyy-MM-dd')) { try { $p.SetValue($d.ToString($fmt)); Start-Sleep -Milliseconds 150; return } catch { } }
+    }
+    # DateTimePicker：聚焦後依年/月/日輸入（Windows 日期控制項接受連續輸入）
+    Focus-Element $el
+    [System.Windows.Forms.SendKeys]::SendWait('{LEFT}{LEFT}{LEFT}')
+    Send-Text ($d.ToString('yyyy') + $d.ToString('MM') + $d.ToString('dd'))
+}
+function Select-Radio($root, [string]$name) {
+    if (-not $name) { return }
+    $el = Find-ByNameRegex $root ('^' + [regex]::Escape($name) + '$') 'ControlType.RadioButton'
+    if (-not $el) { $el = Find-ByNameRegex $root ([regex]::Escape($name)) 'ControlType.RadioButton' }
+    if (-not $el) { throw "找不到 NC Type 選項：$name" }
+    Invoke-Element $el
+}
+function Open-Menu($win, [string]$path) {
+    $parts = $path.Split('|')
+    Bring-ToFront $win
+    $first = Find-ByName $win $parts[0]
+    if (-not $first) { throw "找不到功能表 $($parts[0])" }
+    $ec = $null
+    if ($first.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ec)) { $ec.Expand() } else { Invoke-Element $first }
+    Start-Sleep -Milliseconds 400
+    for ($i = 1; $i -lt $parts.Length; $i++) {
+        $item = Find-ByName $first $parts[$i]
+        if (-not $item) { $item = Find-ByName $AE::RootElement $parts[$i] }
+        if (-not $item) { throw "找不到功能表項目 $($parts[$i])" }
+        Invoke-Element $item
+        Start-Sleep -Milliseconds 500
+    }
+}
+function Wait-Form($win, [string]$rx, [int]$seconds = 15) {
+    $until = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $until) {
+        $f = Find-ByNameRegex $win $rx
+        if ($f) { return $f }
+        Start-Sleep -Milliseconds 400
+    }
+    throw "等不到表單畫面（$rx）"
+}
+function Save-Screenshot($win, [string]$path) {
+    try {
+        $b = $win.Current.BoundingRectangle
+        if ($Cfg.config.screenshotFull -eq 'true' -or $b.Width -le 0) {
+            $scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $rect = New-Object System.Drawing.Rectangle($scr.X, $scr.Y, $scr.Width, $scr.Height)
+        } else { $rect = New-Object System.Drawing.Rectangle([int]$b.Left, [int]$b.Top, [int]$b.Width, [int]$b.Height) }
+        $bmp = New-Object System.Drawing.Bitmap($rect.Width, $rect.Height)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($rect.Location, [System.Drawing.Point]::Empty, $rect.Size)
+        $g.Dispose()
+        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+        Log "已存截圖 $path"
+    } catch { Log "截圖失敗：$($_.Exception.Message)" 'Yellow' }
+}
+# SUBMIT 之後的訊息視窗：讀文字、判定、按確定
+function Wait-ResultDialog($win) {
+    $r = $App.result
+    $until = (Get-Date).AddSeconds([int]$r.waitSeconds)
+    $pid = $win.Current.ProcessId
+    while ((Get-Date) -lt $until) {
+        foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+            try {
+                if ($w.Current.ProcessId -ne $pid -or $w -eq $win) { continue }
+                if ($w.Current.ControlType.ProgrammaticName -ne 'ControlType.Window') { continue }
+                $texts = @()
+                foreach ($t in $w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { try { if ($t.Current.Name) { $texts += $t.Current.Name } } catch { } }
+                $msg = ($w.Current.Name + ' | ' + ($texts -join ' | '))
+                Log "訊息視窗：$msg"
+                $ok = $msg -match $r.successRegex
+                $bad = $msg -match $r.failRegex
+                foreach ($bn in $r.closeButtonNames.Split(',')) { $btn = Find-ByName $w $bn.Trim(); if ($btn) { Invoke-Element $btn; break } }
+                if ($bad -and -not $ok) { return @{ Ok = $false; Message = $msg } }
+                return @{ Ok = $true; Message = $msg }
+            } catch { }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    return @{ Ok = $true; Message = '（SUBMIT 後沒有出現訊息視窗，依畫面截圖判斷）' }
+}
+
+# ---------- 執行一筆工作 ----------
+function Run-Job($claim) {
+    $id = $claim.Id; $job = $claim.Xml.job
+    $script:LogFile = Join-Path (Join-Path $UserRoot 'logs') "$id.txt"
+    $data = Get-JobFields $claim.Xml
+    $F = $data.Fields; $acts = $data.Actions
+    $action = $job.action
+    Log "開始工作 $id：$action $($job.machine) / $($job.item) / $($job.date)" 'Cyan'
+    Update-Job $id 'running' '背景工具已接手，尋找 iAUTO 視窗' ''
+
+    $win = Find-MainWindow
+    if (-not $win -and $App.exePath) { Log "啟動 iAUTO：$($App.exePath)"; Start-Process $App.exePath | Out-Null; $until = (Get-Date).AddSeconds(60); while (-not $win -and (Get-Date) -lt $until) { Start-Sleep 2; $win = Find-MainWindow } }
+    if (-not $win) { throw '找不到 iAUTO User Interface 視窗，請先開啟並登入 iAUTO' }
+    Bring-ToFront $win
+
+    $menuPath = if ($action -eq 'adhoc') { $App.menu.adhoc } else { $App.menu.extend }
+    $formRx = if ($action -eq 'adhoc') { $App.formTitleRegex.adhoc } else { $App.formTitleRegex.extend }
+    Update-Job $id 'running' "開啟功能表 $menuPath" ''
+    Open-Menu $win $menuPath
+    $form = Wait-Form $win $formRx 15
+    Log "表單已開啟：$($form.Current.Name)"
+    $scope = $win
+
+    if ($App.clickNewFirst -eq 'true') {
+        $btn = Find-Control $scope 'BTN_NEW'
+        if ($btn) { if ($DryRun) { Log '[DryRun] NEW' } else { Invoke-Element $btn; Start-Sleep -Milliseconds 600 } } else { Log '找不到 NEW 按鈕，略過' 'Yellow' }
+    }
+
+    Update-Job $id 'running' '填寫表單欄位' ''
+    $head = if ($action -eq 'adhoc') { @('ADHOC_TYPE', 'AREA', 'EQPTYPE', 'OPERATION_MODE') } else { @('AREA', 'EQPTYPE') }
+    foreach ($fld in $head + @('PURPOSE')) {
+        $v = $F[$fld]; if (-not $v) { continue }
+        $el = Find-Control $scope $fld
+        if (-not $el) { Log "找不到欄位 $fld 的控制項（值 $v）" 'Yellow'; continue }
+        Log "設定 $fld = $v"
+        if ($DryRun) { continue }
+        $def = Get-ControlDef $fld
+        if ($def.type -eq 'combo') { Set-ComboValue $el $v } else { Set-EditValue $el $v }
+    }
+    foreach ($pair in @(@('START_DATE', $F['START_DATE']), @('END_DATE', $F['END_DATE']))) {
+        if (-not $pair[1]) { continue }
+        $el = Find-Control $scope $pair[0]
+        if (-not $el) { Log "找不到 $($pair[0]) 控制項" 'Yellow'; continue }
+        Log "設定 $($pair[0]) = $($pair[1])"
+        if (-not $DryRun) { Set-DateValue $el $pair[1] }
+    }
+    if ($F['NC_TYPE']) { Log "NC Type = $($F['NC_TYPE'])"; if (-not $DryRun) { Select-Radio $scope $F['NC_TYPE'] } }
+
+    # Create NC Action 列
+    $cols = (if ($action -eq 'adhoc') { $App.actionGrid.adhoc } else { $App.actionGrid.extend }).Split(',')
+    foreach ($a in $acts) {
+        Update-Job $id 'running' 'ADD ACTION 並填入機台 / 測項' ''
+        $add = Find-Control $scope 'BTN_ADD_ACTION'
+        if (-not $add) { throw '找不到 ADD ACTION 按鈕' }
+        $vals = @(); foreach ($c in $cols) { $vals += [string]$a[$c.Trim()] }
+        Log ('ADD ACTION：' + (($cols | ForEach-Object { $_ }) -join ',') + ' = ' + ($vals -join ' | '))
+        if ($DryRun) { continue }
+        Invoke-Element $add; Start-Sleep -Milliseconds 700
+        if ($App.actionGrid.mode -eq 'cells') {
+            $grid = Find-Control $scope 'ACTION_GRID'
+            if (-not $grid) { throw '找不到 ACTION_GRID（請在設定檔填 automationId）' }
+            $gp = $null
+            if (-not $grid.TryGetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern, [ref]$gp)) { throw 'ACTION_GRID 不支援 GridPattern，請改用 typeTab 模式' }
+            $row = $gp.Current.RowCount - 1
+            for ($ci = 0; $ci -lt $cols.Length -and $ci -lt $gp.Current.ColumnCount; $ci++) {
+                $cell = $gp.GetItem($row, $ci); if (-not $cell) { continue }
+                Focus-Element $cell; [System.Windows.Forms.SendKeys]::SendWait('{F2}'); Send-Text $vals[$ci]; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            }
+        } else {
+            # typeTab：新列的第一格通常已取得焦點；若沒有，點 ACTION_GRID 最後一列第一格
+            $grid = Find-Control $scope 'ACTION_GRID'
+            if ($grid) {
+                $gp = $null
+                if ($grid.TryGetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern, [ref]$gp) -and $gp.Current.RowCount -gt 0) {
+                    $cell = $gp.GetItem($gp.Current.RowCount - 1, 0); if ($cell) { Focus-Element $cell }
+                }
+            }
+            for ($ci = 0; $ci -lt $vals.Length; $ci++) {
+                [System.Windows.Forms.SendKeys]::SendWait('{F2}'); Start-Sleep -Milliseconds 80
+                [System.Windows.Forms.SendKeys]::SendWait('^a'); Send-Text $vals[$ci]
+                [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 150
+            }
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 200
+        }
+    }
+
+    $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
+    if ($DryRun) { Save-Screenshot $win $shot; Log '[DryRun] 不按 SUBMIT' 'Yellow'; return @{ Ok = $true; Message = 'DryRun：已填表（未送出）' } }
+
+    Update-Job $id 'running' 'SUBMIT' ''
+    $submit = Find-Control $scope 'BTN_SUBMIT'
+    if (-not $submit) { throw '找不到 SUBMIT 按鈕' }
+    Invoke-Element $submit
+    Start-Sleep -Milliseconds 800
+    $result = Wait-ResultDialog $win
+    Start-Sleep -Milliseconds 400
+    Save-Screenshot $win $shot
+    return $result
+}
+
+# ---------- 主迴圈 ----------
+Log "NPW iAUTO 背景工具 $ToolVersion 啟動：使用者 $UserName（$($OwnerKey.Substring(0,8))…）佇列 $UserRoot" 'Green'
+if ($DryRun) { Log 'DryRun 模式：只找控制項與填表，不按 SUBMIT' 'Yellow' }
+# 上次中斷留下的 running ticket → 標記失敗
+foreach ($t in Get-ChildItem (Join-Path $UserRoot 'running') -Filter '*.ticket' -ErrorAction SilentlyContinue) {
+    if ($t.Name -match '-([a-f0-9]{32})\.ticket$') { try { Update-Job $Matches[1] 'failed' '上次執行中斷' '背景工具重新啟動，未自動重跑' } catch { } }
+    Remove-Item $t.FullName -Force
+}
+$lastHb = [DateTime]::MinValue
+try {
+    while ($true) {
+        if (((Get-Date) - $lastHb).TotalSeconds -ge $HeartbeatSeconds) { Write-Heartbeat 'idle'; $lastHb = Get-Date }
+        $claim = Claim-Job
+        if ($claim) {
+            Write-Heartbeat 'busy'
+            $ok = $false; $msg = ''
+            try {
+                $res = Run-Job $claim
+                $ok = $res.Ok; $msg = $res.Message
+            } catch {
+                $msg = $_.Exception.Message
+                Log "工作失敗：$msg" 'Red'
+                try { $w = Find-MainWindow; if ($w) { Save-Screenshot $w (Join-Path (Join-Path $UserRoot 'images') "$($claim.Id).png") } } catch { }
+            }
+            try {
+                if ($ok) { Update-Job $claim.Id 'completed' ('完成：' + $msg) '' ; Log "工作完成 $($claim.Id)" 'Green' }
+                else { Update-Job $claim.Id 'failed' '執行失敗' $msg }
+            } catch { Log "回寫狀態失敗：$($_.Exception.Message)" 'Red' }
+            Remove-Item $claim.Ticket -Force -ErrorAction SilentlyContinue
+            $script:LogFile = $null
+            Write-Heartbeat 'idle'; $lastHb = Get-Date
+            if ($Once) { break }
+        } else {
+            Start-Sleep -Seconds $PollSeconds
+        }
+    }
+} finally {
+    Write-Heartbeat 'stopped'
+    Log '背景工具已停止' 'Yellow'
+}

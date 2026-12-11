@@ -51,6 +51,8 @@
         .seg-btn { padding: 6px 16px; border: 1px solid #1976d2; border-radius: 6px; background: #fff; color: #1976d2; cursor: pointer; font-size: 14px; font-weight: 600; }
         .seg-btn:hover { background: #eef4ff; }
         .seg-btn.active { background: #1976d2; color: #fff; }
+        .iauto-sbtn { padding: 2px 10px; border: 1px solid #1976d2; border-radius: 6px; background: #fff; color: #1976d2; cursor: pointer; font-size: 12px; font-weight: 600; }
+        .iauto-sbtn:hover { background: #eef4ff; }
         .down-sum { border-collapse: collapse; font-size: 13px; color: #111; }
         .down-sum td, .down-sum th { border: 1px solid #333; padding: 4px 12px; text-align: center; }
         .down-sum .ds-title { background: #ffff66; font-weight: 700; }
@@ -71,6 +73,37 @@
         .sched td .sched-chk input { margin: 0 4px 0 0; vertical-align: middle; }
         .sched td .sched-chk.chk-done { color: #15803d; background: #eafaf0; }
         .sched td:has(.sched-chk) { text-align: left; }
+        /* iAUTO 自動執行：格內狀態徽章 */
+        .iauto-badge { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 8px; font-size: 10px; font-weight: 700; cursor: pointer; vertical-align: middle; border: 1px solid transparent; }
+        .iauto-badge.queued { background: #fff7d6; color: #92400e; border-color: #f0c36d; }
+        .iauto-badge.running { background: #dbeafe; color: #1d4ed8; border-color: #93c5fd; }
+        .iauto-badge.completed { background: #dcfce7; color: #166534; border-color: #86efac; }
+        .iauto-badge.failed { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+        /* iAUTO 確認視窗 / 結果視窗 */
+        .iauto-modal { position: fixed; inset: 0; z-index: 1300; background: rgba(0,0,0,.55); display: flex; align-items: flex-start; justify-content: center; padding: 30px 10px; overflow: auto; }
+        .iauto-modal[hidden] { display: none !important; }
+        .iauto-box { background: #fff; color: #111; border-radius: 10px; width: 860px; max-width: 100%; padding: 16px 20px 18px; box-shadow: 0 10px 40px rgba(0,0,0,.4); font-size: 13px; }
+        .iauto-box h3 { margin: 0 0 10px; font-size: 16px; color: #0f4aa8; }
+        .iauto-box .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+        .iauto-box label.f { display: flex; flex-direction: column; font-size: 12px; color: #555; gap: 2px; }
+        .iauto-box input[type=text], .iauto-box input[type=date], .iauto-box input[type=time], .iauto-box select, .iauto-box textarea { padding: 5px 7px; border: 1px solid #b8c0cc; border-radius: 6px; font: inherit; font-size: 13px; color: #111; background: #fff; }
+        .iauto-box table.fields { border-collapse: collapse; width: 100%; margin-top: 6px; }
+        .iauto-box table.fields th, .iauto-box table.fields td { border: 1px solid #cfd6e0; padding: 3px 6px; font-size: 12px; }
+        .iauto-box table.fields th { background: #eef3fb; text-align: left; white-space: nowrap; }
+        .iauto-box table.fields input { width: 100%; box-sizing: border-box; }
+        .iauto-box .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+        .iauto-box .btn { padding: 6px 14px; border: 0; border-radius: 6px; background: #1976d2; color: #fff; cursor: pointer; font-weight: 700; }
+        .iauto-box .btn.ghost { background: #fff; color: #1976d2; border: 1px solid #1976d2; }
+        .iauto-box .hint { font-size: 12px; color: #666; }
+        .iauto-box .err { color: #c00; font-size: 12px; }
+        .iauto-box img.shot { max-width: 100%; border: 1px solid #ccc; margin-top: 8px; }
+        .iauto-box pre.log { background: #f6f6f6; border: 1px solid #ddd; padding: 8px; max-height: 220px; overflow: auto; font-size: 11px; white-space: pre-wrap; }
+        /* 作業區上方：iAUTO 設定 / 背景工具狀態 */
+        .iauto-panel { margin: 8px 0 14px; padding: 10px 12px; border: 1px dashed #63b3ed; border-radius: 8px; background: rgba(99,179,237,.08); font-size: 13px; }
+        .iauto-panel summary { cursor: pointer; font-weight: 700; }
+        .iauto-panel textarea { width: 100%; min-height: 220px; font: 12px/1.4 Consolas, monospace; box-sizing: border-box; margin-top: 8px; }
+        .iauto-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; margin-right: 5px; vertical-align: middle; }
+        .iauto-dot.on { background: #16a34a; }
         .wrap { max-width: none; margin: 0 auto; padding: 24px 18px; }
         .card {
             background: var(--panel);
@@ -370,8 +403,65 @@
                 <span id="dcWeek" class="npw-week-hint"></span>
             </div>
             <div id="downAdderSummary" style="display:flex;gap:24px;flex-wrap:wrap;margin:8px 0 16px;"></div>
+            <!-- iAUTO 自動執行：背景工具狀態 + 機台/測項 → 表單欄位對照設定 -->
+            <div class="iauto-panel">
+                <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
+                    <span><span class="iauto-dot" id="iautoDot"></span><span id="iautoHealth">iAUTO 背景工具：確認中…</span></span>
+                    <span class="hint">使用者：<b id="iautoUser">—</b> <button type="button" id="iautoUserBtn" class="iauto-sbtn">更改</button></span>
+                    <a class="iauto-sbtn" style="text-decoration:none;" href="iauto_worker/readme.md" target="_blank">背景工具安裝說明</a>
+                    <span class="hint">勾選作業區格子時會跳出確認視窗，可選「延測」或「加測備控片」送到你電腦上的 iAUTO 自動執行。</span>
+                </div>
+                <details style="margin-top:6px;">
+                    <summary>iAUTO 表單欄位對照設定（機台 / 測項 → AREA、EQPTYPE、EQPID、MONITOR NAME…）</summary>
+                    <div class="hint" style="margin-top:6px;">JSON 格式：<code>defaults</code>（所有工作共用的預設值）、<code>machines["機台"]</code>（AREA、EQPTYPE、EQPID、SUBEQPID、ISBYEQP）、<code>items["測項"]</code>（MONITOR_NAME、NEW_MONITOR_NAME、COMMENT）、<code>machineItems["機台|測項"]</code>（同時指定時優先）。送出前視窗內仍可逐格修改。</div>
+                    <textarea id="iautoMapText" spellcheck="false"></textarea>
+                    <div style="margin-top:6px;display:flex;gap:8px;align-items:center;">
+                        <button type="button" id="iautoMapSave" class="iauto-sbtn">儲存設定</button>
+                        <button type="button" id="iautoMapExample" class="iauto-sbtn">填入範例</button>
+                        <span id="iautoMapStatus" class="hint"></span>
+                    </div>
+                </details>
+            </div>
             <div id="downSchedule"></div>
         </section>
+
+    <!-- 勾選作業區後的確認視窗：延測 / 加測備控片 / 只記錄 -->
+    <div id="iautoModal" class="iauto-modal" hidden>
+        <div class="iauto-box">
+            <h3 id="iautoTitle">自動執行 iAUTO</h3>
+            <div class="row"><span class="hint" id="iautoInfo"></span></div>
+            <div class="row">
+                <label><input type="radio" name="iautoAct" value="extend" checked /> 延測（NPW Customization 延測）</label>
+                <label><input type="radio" name="iautoAct" value="adhoc" /> 加測備控片（NPW Customization 加測）</label>
+                <label><input type="radio" name="iautoAct" value="none" /> 只記錄完成，不送 iAUTO</label>
+            </div>
+            <div class="row" id="iautoCommon">
+                <label class="f">Start Date<input type="date" id="iautoStart" /></label>
+                <label class="f">End Date<input type="date" id="iautoEnd" /></label>
+                <label class="f">NC Type<select id="iautoNc"></select></label>
+                <label class="f" style="flex:1;min-width:260px;">PURPOSE<input type="text" id="iautoPurpose" /></label>
+            </div>
+            <div id="iautoFields"></div>
+            <div class="hint" id="iautoWorkerHint" style="margin-top:8px;"></div>
+            <div class="err" id="iautoErr"></div>
+            <div class="actions">
+                <button type="button" class="btn ghost" id="iautoCancel">取消（不勾選）</button>
+                <button type="button" class="btn" id="iautoSubmit">確認送出</button>
+            </div>
+        </div>
+    </div>
+    <!-- 工作狀態 / 結果 -->
+    <div id="iautoJobModal" class="iauto-modal" hidden>
+        <div class="iauto-box">
+            <h3 id="iautoJobTitle">iAUTO 工作</h3>
+            <div id="iautoJobBody" class="hint"></div>
+            <div class="actions">
+                <button type="button" class="btn ghost" id="iautoJobCancel" hidden>取消此工作</button>
+                <button type="button" class="btn ghost" id="iautoJobRetry" hidden>重新送出</button>
+                <button type="button" class="btn" id="iautoJobClose">關閉</button>
+            </div>
+        </div>
+    </div>
     </div>
 
     <script>
@@ -839,17 +929,217 @@
                 html+='</tbody></table></div>';
             });
             box.innerHTML=html;
+            iautoApplyBadges();
             if(!box.dataset.bound){
                 box.dataset.bound='1';
                 box.addEventListener('change',e=>{
                     const cb=e.target;
                     if(!cb||!cb.matches||!cb.matches('input[type=checkbox][data-k]'))return;
                     const k=cb.getAttribute('data-k');
-                    if(cb.checked)schedChecks[k]=1; else delete schedChecks[k];
-                    saveSchedCheck(k,cb.checked);
+                    if(cb.checked){
+                        // 勾選 → 先跳 iAUTO 確認視窗；視窗內「確認送出」才真的記錄勾選（並視選擇送出工作）
+                        cb.checked=false;
+                        iautoOpenConfirm(k,cb);
+                        return;
+                    }
+                    delete schedChecks[k];
+                    saveSchedCheck(k,false);
+                });
+                box.addEventListener('click',e=>{
+                    const b=e.target.closest('.iauto-badge');
+                    if(b){e.preventDefault();iautoOpenJob(b.getAttribute('data-job'));}
                 });
             }
         }
+
+        // ===== iAUTO 自動執行（作業區勾選 → 確認視窗 → 工作佇列 → 使用者電腦上的背景工具）=====
+        // 後端：?op=iautocreate / iautostatus / iautojobs / iautohealth / iautolog / iautoimage / iautomap / iautocancel
+        // 工作以「機台|日期|測項」對應回格子，格內顯示狀態徽章；queued/running 會每 3 秒輪詢。
+        let _iautoMap={};            // 對照設定（iauto_map.json）
+        let _iautoJobs={};           // 'machine|date|item' -> 最新一筆 job（含 id/state）
+        let _iautoPoll=null;
+        const IAUTO_EXAMPLE={
+            defaults:{AREA:'',EQPTYPE:'',PURPOSE:'NPW down chart',ISBYEQP:'N',ADHOC_TYPE:'UD_MONITOR',OPERATION_MODE:'',COMMENT:'',SCH_STARTTIME:'08:00',
+                NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',END_DAYS:1},
+            machines:{'SACVD-B10':{AREA:'',EQPTYPE:'SACVD',EQPID:'SACVD-B10',SUBEQPID:''},'NISACVD-B01':{AREA:'',EQPTYPE:'NISACVD',EQPID:'NISACVD-B01',SUBEQPID:''}},
+            items:{'5.5K':{MONITOR_NAME:'',NEW_MONITOR_NAME:''},'XFER':{MONITOR_NAME:'',NEW_MONITOR_NAME:''},'Weekly PA':{MONITOR_NAME:'',NEW_MONITOR_NAME:''}},
+            machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''}}
+        };
+        function iautoUserName(){return ensureUser();}
+        function iautoSetUserLabel(){const el=document.getElementById('iautoUser');if(el)el.textContent=schedUser||'（未設定）';}
+        async function iautoLoadMap(){
+            try{const r=await fetch(PAGE+'?op=iautomap',{cache:'no-store'});const d=await r.json();if(d&&d.ok)_iautoMap=d.map||{};}catch(e){_iautoMap={};}
+            const ta=document.getElementById('iautoMapText');if(ta&&!ta.value)ta.value=Object.keys(_iautoMap).length?JSON.stringify(_iautoMap,null,2):'';
+        }
+        async function iautoSaveMap(){
+            const ta=document.getElementById('iautoMapText'),st=document.getElementById('iautoMapStatus');
+            let parsed;try{parsed=JSON.parse(ta.value||'{}');}catch(e){st.textContent='JSON 格式錯誤：'+e.message;st.style.color='#c00';return;}
+            try{const r=await fetch(PAGE+'?op=iautomap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(parsed,null,2)});const d=await r.json();
+                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));_iautoMap=parsed;st.textContent='已儲存';st.style.color='#15803d';}
+            catch(e){st.textContent='儲存失敗：'+e.message;st.style.color='#c00';}
+        }
+        function iautoLookup(machine,item,action){
+            const m=_iautoMap||{},d=m.defaults||{},mach=(m.machines||{})[machine]||{},it=(m.items||{})[item]||{},mi=(m.machineItems||{})[machine+'|'+item]||{};
+            const g=k=>(mi[k]!=null&&mi[k]!=='')?mi[k]:(it[k]!=null&&it[k]!=='')?it[k]:(mach[k]!=null&&mach[k]!=='')?mach[k]:(d[k]!=null?d[k]:'');
+            return {g, defaults:d};
+        }
+        // 兩種表單的欄位定義（名稱與 iAUTO 畫面一致，工具用這些 name 對應控制項）
+        const IAUTO_FORMS={
+            extend:{ title:'延測（NPW Customization 延測）', head:['AREA','EQPTYPE'], ncTypes:['一次性延遲測機','時間性延遲測機'],
+                     act:['EQPID','SUBEQPID','ISBYEQP','MONITOR_NAME','COMMENT','SCH_STARTDATE','SCH_STARTTIME'] },
+            adhoc:{ title:'加測備控片（NPW Customization 加測）', head:['ADHOC_TYPE','AREA','EQPTYPE','OPERATION_MODE'], ncTypes:['一次性測機','多次性測機'],
+                    act:['EQPID','SUBEQPID','MONITOR_NAME','NEW_MONITOR_NAME','COMMENT','SCH_STARTDATE','SCH_STARTTIME'] }
+        };
+        let _iautoCtx=null;   // {k, cb, machine, item, date}
+        function iautoOpenConfirm(k,cb){
+            const parts=k.split('|');const machine=parts[0],date=parts[1],item=parts.slice(2).join('|');
+            _iautoCtx={k,cb,machine,item,date};
+            document.getElementById('iautoInfo').textContent='機台 '+machine+'　測項 '+item+'　日期 '+date+'　（使用者：'+(schedUser||'未設定')+'）';
+            document.getElementById('iautoErr').textContent='';
+            const act=document.querySelector('input[name=iautoAct][value=extend]');act.checked=true;
+            iautoFillForm();
+            const m=document.getElementById('iautoModal');m.hidden=false;
+            iautoRefreshWorkerHint();
+        }
+        function iautoFillForm(){
+            if(!_iautoCtx)return;
+            const action=(document.querySelector('input[name=iautoAct]:checked')||{}).value||'extend';
+            const common=document.getElementById('iautoCommon'),fieldsBox=document.getElementById('iautoFields');
+            if(action==='none'){common.style.display='none';fieldsBox.innerHTML='<div class="hint">只在作業區記錄「已完成」，不會送到 iAUTO。</div>';return;}
+            common.style.display='';
+            const F=IAUTO_FORMS[action];const {g,defaults}=iautoLookup(_iautoCtx.machine,_iautoCtx.item,action);
+            const d0=new Date(_iautoCtx.date+'T00:00:00');const endDays=Number(defaults.END_DAYS||1);const d1=new Date(d0);d1.setDate(d0.getDate()+endDays);
+            document.getElementById('iautoStart').value=fmtYMDDash(d0);document.getElementById('iautoEnd').value=fmtYMDDash(d1);
+            const nc=document.getElementById('iautoNc');nc.innerHTML=F.ncTypes.map(t=>'<option>'+t+'</option>').join('');
+            const ncPref=g(action==='extend'?'NC_TYPE_EXTEND':'NC_TYPE_ADHOC');if(ncPref)nc.value=ncPref;
+            document.getElementById('iautoPurpose').value=g('PURPOSE')||'';
+            const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+            let html='<div class="hint" style="margin-top:6px;"><b>'+esc(F.title)+'</b>　表單欄位（可修改；空白會原樣送出）</div><table class="fields"><tr>'+F.head.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr><tr>'
+                +F.head.map(h=>'<td><input type="text" data-head="'+esc(h)+'" value="'+esc(g(h))+'"></td>').join('')+'</tr></table>';
+            html+='<div class="hint" style="margin-top:8px;">ADD ACTION 列（Create NC Action）</div><table class="fields"><tr>'+F.act.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr><tr>'
+                +F.act.map(h=>{let v=g(h);if(h==='EQPID'&&!v)v=_iautoCtx.machine;if(h==='SCH_STARTDATE'&&!v)v=_iautoCtx.date;if(h==='MONITOR_NAME'&&!v)v=_iautoCtx.item;
+                    return '<td><input type="text" data-act="'+esc(h)+'" value="'+esc(v)+'"></td>';}).join('')+'</tr></table>';
+            fieldsBox.innerHTML=html;
+        }
+        async function iautoRefreshWorkerHint(){
+            const h=document.getElementById('iautoWorkerHint');if(!h)return;
+            try{const r=await fetch(PAGE+'?op=iautohealth&user='+encodeURIComponent(schedUser||''),{cache:'no-store'});const d=await r.json();
+                h.innerHTML=d.online?'<span class="iauto-dot on"></span>你的 iAUTO 背景工具在線（'+(d.machine||'')+'），送出後會自動執行。':'<span class="iauto-dot"></span>你的 iAUTO 背景工具<b>未連線</b>：工作會先排隊，請在自己的電腦啟動背景工具（見安裝說明）。';}
+            catch(e){h.textContent='';}
+        }
+        function iautoCloseConfirm(){document.getElementById('iautoModal').hidden=true;_iautoCtx=null;}
+        async function iautoSubmit(){
+            if(!_iautoCtx)return;
+            const ctx=_iautoCtx;const action=(document.querySelector('input[name=iautoAct]:checked')||{}).value||'extend';
+            const err=document.getElementById('iautoErr');err.textContent='';
+            const by=iautoUserName();if(!by){err.textContent='請先輸入你的名字';return;}
+            // 先記錄勾選（與原本行為相同）
+            schedChecks[ctx.k]=1;ctx.cb.checked=true;await saveSchedCheck(ctx.k,true);
+            if(action==='none'){iautoCloseConfirm();return;}
+            const fields={START_DATE:document.getElementById('iautoStart').value,END_DATE:document.getElementById('iautoEnd').value,NC_TYPE:document.getElementById('iautoNc').value,PURPOSE:document.getElementById('iautoPurpose').value};
+            document.querySelectorAll('#iautoFields input[data-head]').forEach(i=>{fields[i.getAttribute('data-head')]=i.value.trim();});
+            const act={};document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{act[i.getAttribute('data-act')]=i.value.trim();});
+            const payload={user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions:[act]};
+            const btn=document.getElementById('iautoSubmit');btn.disabled=true;
+            try{
+                const r=await fetch(PAGE+'?op=iautocreate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+                const d=await r.json();if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                const j=d.job;_iautoJobs[j.machine+'|'+j.date+'|'+j.item]=j;iautoApplyBadges();iautoStartPolling();
+                setSaveStatus('已送出 iAUTO 工作（'+(action==='extend'?'延測':'加測備控片')+'）'+(d.workerOnline?'':'，背景工具未連線，先排隊'),'#15803d',true);
+                iautoCloseConfirm();
+            }catch(e){err.textContent='送出失敗：'+e.message;}
+            finally{btn.disabled=false;}
+        }
+        function iautoBadgeHtml(j){
+            const lab={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state;
+            const act=j.action==='extend'?'延測':'加測';
+            return '<span class="iauto-badge '+j.state+'" data-job="'+j.id+'" title="iAUTO '+act+'：'+(j.phase||'')+(j.error?('\n'+j.error):'')+'">'+act+'·'+lab+'</span>';
+        }
+        function iautoApplyBadges(){
+            const box=document.getElementById('downSchedule');if(!box)return;
+            box.querySelectorAll('.iauto-badge').forEach(b=>b.remove());
+            box.querySelectorAll('label.sched-chk input[data-k]').forEach(cb=>{
+                const k=cb.getAttribute('data-k');const j=_iautoJobs[k];if(!j)return;
+                cb.closest('label.sched-chk').insertAdjacentHTML('beforeend',iautoBadgeHtml(j));
+            });
+        }
+        async function iautoLoadJobs(){
+            if(!schedUser)return;
+            try{const r=await fetch(PAGE+'?op=iautojobs&user='+encodeURIComponent(schedUser),{cache:'no-store'});const d=await r.json();
+                if(!d||!d.ok)return;
+                const map={};(d.jobs||[]).forEach(j=>{const k=j.machine+'|'+j.date+'|'+j.item;if(!map[k]||String(j.createdUtc)>String(map[k].createdUtc))map[k]=j;});
+                _iautoJobs=map;iautoApplyBadges();
+                const dot=document.getElementById('iautoDot'),h=document.getElementById('iautoHealth');
+                if(dot)dot.classList.toggle('on',!!d.workerOnline);if(h)h.textContent='iAUTO 背景工具：'+(d.workerOnline?'在線':'未連線');
+                if(Object.values(map).some(j=>j.state==='queued'||j.state==='running'))iautoStartPolling();
+            }catch(e){}
+        }
+        function iautoStartPolling(){
+            if(_iautoPoll)return;
+            _iautoPoll=setInterval(async()=>{
+                const active=Object.values(_iautoJobs).filter(j=>j.state==='queued'||j.state==='running');
+                if(!active.length){clearInterval(_iautoPoll);_iautoPoll=null;return;}
+                await iautoLoadJobs();
+                const open=document.getElementById('iautoJobModal');if(open&&!open.hidden&&open.dataset.job)iautoOpenJob(open.dataset.job,true);
+            },3000);
+        }
+        async function iautoOpenJob(id,silent){
+            const m=document.getElementById('iautoJobModal'),body=document.getElementById('iautoJobBody');
+            m.dataset.job=id;m.hidden=false;
+            if(!silent)body.textContent='讀取中…';
+            try{
+                const r=await fetch(PAGE+'?op=iautostatus&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(id),{cache:'no-store'});
+                const d=await r.json();if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                const j=d.job;const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+                const act=j.action==='extend'?'延測':'加測備控片';
+                document.getElementById('iautoJobTitle').textContent='iAUTO '+act+'：'+j.machine+' / '+j.item+' / '+j.date;
+                let html='<div>狀態：<b>'+esc({queued:'排隊中',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state)+'</b>　'+esc(j.phase||'')+'</div>';
+                if(j.error)html+='<div class="err">'+esc(j.error)+'</div>';
+                html+='<div>建立 '+esc(String(j.createdUtc||'').replace('T',' ').substring(0,19))+' UTC　更新 '+esc(String(j.updatedUtc||'').replace('T',' ').substring(0,19))+' UTC　工作編號 '+esc(j.id)+'</div>';
+                html+='<div>背景工具：'+(d.workerOnline?'在線':'未連線')+'</div>';
+                const f=j.fields||{},a=(j.actions||[])[0]||{};
+                html+='<table class="fields" style="margin-top:6px;"><tr>'+Object.keys(f).map(k=>'<th>'+esc(k)+'</th>').join('')+'</tr><tr>'+Object.keys(f).map(k=>'<td>'+esc(f[k])+'</td>').join('')+'</tr></table>';
+                if(Object.keys(a).length)html+='<table class="fields" style="margin-top:6px;"><tr>'+Object.keys(a).map(k=>'<th>'+esc(k)+'</th>').join('')+'</tr><tr>'+Object.keys(a).map(k=>'<td>'+esc(a[k])+'</td>').join('')+'</tr></table>';
+                if(j.hasImage)html+='<img class="shot" src="'+PAGE+'?op=iautoimage&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(j.id)+'&_='+Date.now()+'" alt="iAUTO 畫面">';
+                html+='<details style="margin-top:6px;"><summary>工具紀錄</summary><pre class="log" id="iautoLogPre">讀取中…</pre></details>';
+                body.innerHTML=html;
+                document.getElementById('iautoJobCancel').hidden=j.state!=='queued';
+                document.getElementById('iautoJobRetry').hidden=!(j.state==='failed'||j.state==='completed');
+                body.querySelector('details').addEventListener('toggle',async function(){if(!this.open)return;try{const rr=await fetch(PAGE+'?op=iautolog&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(j.id),{cache:'no-store'});const dd=await rr.json();document.getElementById('iautoLogPre').textContent=(dd&&dd.log)||'（尚無紀錄）';}catch(e){}});
+                m.dataset.jobData=JSON.stringify(j);
+            }catch(e){body.innerHTML='<span class="err">讀取失敗：'+e.message+'</span>';}
+        }
+        async function iautoCancelJob(){
+            const m=document.getElementById('iautoJobModal');const id=m.dataset.job;if(!id)return;
+            try{const r=await fetch(PAGE+'?op=iautocancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:schedUser,id})});const d=await r.json();
+                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));await iautoLoadJobs();iautoOpenJob(id,true);}
+            catch(e){alert('取消失敗：'+e.message);}
+        }
+        function iautoRetryJob(){
+            const m=document.getElementById('iautoJobModal');let j=null;try{j=JSON.parse(m.dataset.jobData||'null');}catch(e){}
+            if(!j)return;m.hidden=true;
+            const k=j.machine+'|'+j.date+'|'+j.item;const cb=document.querySelector('#downSchedule input[data-k="'+k.replace(/"/g,'\\"')+'"]');
+            iautoOpenConfirm(k,cb||{});
+            const act=document.querySelector('input[name=iautoAct][value='+j.action+']');if(act){act.checked=true;iautoFillForm();}
+            const f=j.fields||{},a=(j.actions||[])[0]||{};
+            if(f.START_DATE)document.getElementById('iautoStart').value=f.START_DATE;if(f.END_DATE)document.getElementById('iautoEnd').value=f.END_DATE;
+            if(f.NC_TYPE)document.getElementById('iautoNc').value=f.NC_TYPE;if(f.PURPOSE!=null)document.getElementById('iautoPurpose').value=f.PURPOSE;
+            document.querySelectorAll('#iautoFields input[data-head]').forEach(i=>{const k2=i.getAttribute('data-head');if(f[k2]!=null)i.value=f[k2];});
+            document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{const k2=i.getAttribute('data-act');if(a[k2]!=null)i.value=a[k2];});
+        }
+        (function iautoInit(){
+            iautoSetUserLabel();
+            document.getElementById('iautoUserBtn').addEventListener('click',()=>{const n=(window.prompt('請輸入你的名字（與背景工具設定的使用者名稱相同）',schedUser||'')||'').trim();if(n){schedUser=n;localStorage.setItem('npw.user',n);iautoSetUserLabel();iautoLoadJobs();}});
+            document.querySelectorAll('input[name=iautoAct]').forEach(r=>r.addEventListener('change',iautoFillForm));
+            document.getElementById('iautoCancel').addEventListener('click',iautoCloseConfirm);
+            document.getElementById('iautoSubmit').addEventListener('click',iautoSubmit);
+            document.getElementById('iautoJobClose').addEventListener('click',()=>{document.getElementById('iautoJobModal').hidden=true;});
+            document.getElementById('iautoJobCancel').addEventListener('click',iautoCancelJob);
+            document.getElementById('iautoJobRetry').addEventListener('click',iautoRetryJob);
+            document.getElementById('iautoMapSave').addEventListener('click',iautoSaveMap);
+            document.getElementById('iautoMapExample').addEventListener('click',()=>{document.getElementById('iautoMapText').value=JSON.stringify(IAUTO_EXAMPLE,null,2);});
+            iautoLoadMap();iautoLoadJobs();setInterval(iautoLoadJobs,15000);
+        })();
 
         // down chart 作業區上方：各 entity 的 ADDER Target vs 本週 alarm 數
         function fmtMD(d){return String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0');}
