@@ -751,7 +751,8 @@ function Fill-QueryAdd($scope, $a) {
     # 先找完全相同，再找萬用字元 / 包含；符合的列全部加入（逐列 選取 → ADD）
     $picks = @()
     if ($mon) {
-        $pats = @($mon.Split(';') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        # % 也當萬用字元（和 SQL LIKE 一樣寫法）
+        $pats = @($mon.Replace('%', '*').Split(';') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $nameOf = { param($r) if ($col -ge 0) { $r.Cells[$col] } else { ($r.Cells -join ' | ') } }
         foreach ($r in $rows) { $nm = (& $nameOf $r).Trim(); foreach ($pt in $pats) { if ($nm -eq $pt) { $picks += $r; break } } }
         if ($picks.Count -eq 0) {

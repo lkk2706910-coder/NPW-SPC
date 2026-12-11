@@ -972,7 +972,10 @@
             typeItems:{
                 'NISACVD|HTSIN130_11':{MONITOR_NAME:'*_DAILY_*_PA_130'},
                 'NISACVD|PEOX50A':{MONITOR_NAME:'*_DAILY_*_PA_PEOX'},
-                'NISACVD|XFER':{MONITOR_NAME:'*_DAILY_XFER-PORT*'}
+                'NISACVD|XFER':{MONITOR_NAME:'*_DAILY_XFER-PORT*'},
+                'NISACVD|Weekly PA':{MONITOR_NAME:'*Weekly_*_PA'},
+                'NISACVD|FSPA':{MONITOR_NAME:'*DAILY_FSPUMP_*_PA'},
+                'NISACVD|DAILY_PA':{MONITOR_NAME:'*DAILY_*_PA'}
             },
             machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''}}
         };
