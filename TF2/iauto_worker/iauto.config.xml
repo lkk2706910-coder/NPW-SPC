@@ -49,13 +49,14 @@
       <extend>NPW CUSTOMIZATION 延測</extend>
       <adhoc>NPW CUSTOMIZATION 加測</adhoc>
     </formTitleRegex>
-    <!-- 做到哪一步：firstPage = 只填第一頁並按 NEW 就停（不 ADD ACTION、不 SUBMIT），用來先確認欄位都找得到、填得進去；
-         full = 完整流程（ADD ACTION → 第二頁 → SUBMIT） -->
-    <stage>firstPage</stage>
+    <!-- 做到哪一步：firstPage = 只填第一頁並按 NEW 就停；noSubmit = 連 action 都加好但不按 SUBMIT（截圖確認用）；
+         full = 完整流程（含 SUBMIT） -->
+    <stage>noSubmit</stage>
     <!-- 什麼時候按 NEW（見上方說明）。加測：填完 AREA / EQPTYPE / PURPOSE / Life Time 後按 NEW，再按 ADD ACTION。 -->
     <newButton extend="afterHead" adhoc="afterHead" />
-    <!-- 延測：ADD ACTION 直接在表格新增一列；加測：ADD ACTION 會開第二頁 -->
-    <actionMode extend="grid" adhoc="subForm" />
+    <!-- 延測：query = 下方 Query NPW Monitor 區填 EQPID → QUERY → 選測項列 → ADD；grid = ADD ACTION 直接在表格打字；
+         加測：subForm = ADD ACTION 開第二頁 -->
+    <actionMode extend="query" adhoc="subForm" />
 
     <controls>
       <!-- 第一頁（依 2026-12-11 延測 / 加測畫面的 Inspect 結果，兩頁的 AutomationId 相同；by2/value2 = 主要找法找不到時的備用找法）
@@ -76,6 +77,12 @@
       <control field="OPERATION_MODE" by="automationId" value="cboOperationMode" type="combo" by2="labelNext" value2="OPERATION MODE" />
       <!-- 延測：Create NC Action 表格（gridCreateNc 支援 GridPattern） -->
       <control field="ACTION_GRID"    by="automationId" value="gridCreateNc"  type="grid" />
+      <!-- 延測：Query NPW Monitor 區（scope = 容器 frmQueryNpwMonitor，避免抓到表格標題的 EQPID） -->
+      <control field="Q_EQPID"        by="labelNext"    value="EQPID"              type="combo" scope="frmQueryNpwMonitor" />
+      <control field="Q_MONITOR_NAME" by="automationId" value="txtMainMonitorName" type="edit"  scope="frmQueryNpwMonitor" />
+      <control field="BTN_QUERY"      by="automationId" value="cmdQuery"           type="button" by2="name" value2="QUERY" />
+      <control field="BTN_QADD"       by="automationId" value="cmdADD"             type="button" scope="frmQueryNpwMonitor" by2="name" value2="ADD" />
+      <control field="QUERY_GRID"     by="automationId" value="sprNCQueryList"     type="grid" />
       <!-- 加測第二頁（尚未 Inspect，先用標籤找） -->
       <control field="BTN_APPLY"        by="name" value="APPLY"   type="button" />
       <control field="BTN_CONFIRM"      by="name" value="CONFIRM" type="button" />
@@ -99,6 +106,10 @@
       <extend>EQPID,SUBEQPID,ISBYEQP,MONITOR_NAME,COMMENT,SCH_STARTDATE,SCH_STARTTIME</extend>
       <adhoc>EQPID,SUBEQPID,MONITOR_NAME,NEW_MONITOR_NAME,COMMENT,SCH_STARTDATE,SCH_STARTTIME</adhoc>
     </actionGrid>
+
+    <!-- 延測 query 模式：matchColumn = 結果表格裡用來比對網頁測項（MONITOR_NAME）的欄位標題；
+         selectIfSingle = 比對不到但只有一列時直接選；fillMonitorName = QUERY 前是否也把 MONITOR NAME 填進查詢欄 -->
+    <query matchColumn="MONITOR NAME" selectIfSingle="true" fillMonitorName="false" waitSeconds="20" />
 
     <!-- 加測第二頁流程：ADD → beforeApply 欄位 → APPLY（等 applyWaitMs 讓右半邊載入）→ afterApply 欄位 → CONFIRM -->
     <subForm radio="ADD"

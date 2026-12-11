@@ -33,9 +33,8 @@ NPW iAUTO 背景工具（個人版）1.0
    iAUTO 改版後若找不到欄位，請在該畫面執行 `Inspect-IautoUi.cmd`，
    會產生 `iauto_ui_dump.txt`（加測請在第一頁和「ADD ACTION 之後的第二頁」各做一次）。對照裡面的 Name / AutomationId，把 `iauto.config.xml` 的 `<controls>` 填好
    （有 AutomationId 優先用 `by="automationId"`；沒有就用 `by="name"` 或 `by="labelNext"`）。加測畫面同樣做一次。
-4. 目前設定檔 `stage` 是 `firstPage`：工具只會開表單、填第一頁（AREA / EQPTYPE / PURPOSE / Life Time / NC Type，
-   加測多 ADHOC TYPE）、按 NEW，然後截圖回報「完成」，**不會** ADD ACTION 也不會 SUBMIT。
-   第一頁確認都正確後，再把 `stage` 改成 `full`。
+4. 設定檔 `stage` 決定做到哪一步：`firstPage` 只填第一頁並按 NEW；`noSubmit` 連 action 都加好（延測：Query → 選列 → ADD）但不按 SUBMIT，
+   截圖回報讓你確認 Create NC Action 的列；`full` 才會 SUBMIT。目前預設 `noSubmit`，確認沒問題後改成 `full`。
 5. 先用 DryRun 試跑一筆（只開畫面、找控制項、填表，不按 SUBMIT）：
    雙擊 `DryRun-NpwWorker.cmd`（等同 `powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -DryRun -Once`）。
    在網頁作業區勾一格送出「延測」，看工具的輸出與 `logs\<id>.txt`，哪個欄位找不到就回頭改設定。
@@ -53,7 +52,7 @@ NPW iAUTO 背景工具（個人版）1.0
 |---|---|---|
 | 第一頁 | Start Date / End Date / NC Type（一次性延遲測機 / 時間性延遲測機）/ PURPOSE / AREA / EQPTYPE | Start Date / End Date / NC Type（一次性測機 / 多次性測機）/ PURPOSE / ADHOC TYPE / AREA / EQPTYPE / OPERATION MODE |
 | NEW | 填完第一頁後按 NEW（`newButton` 可改） | 同左 |
-| ADD ACTION | 直接在 Create NC Action 表格新增一列：EQPID、SUBEQPID、ISBYEQP、MONITOR NAME、COMMENT、SCH_STARTDATE、SCH_STARTTIME | 開第二頁：選 **ADD** → EQPID、CHILD EQPID、MONITOR NAME、CHECK EQP STATUS → **APPLY**（右半邊載入）→ SCH_MODIFY、SCH_TYPE、SCH_INTERVAL、SCH_SUBITEM、SCH_STARTDATE、SCH_STARTTIME、「起始時間與NextRunTime相同」、NEW MONITOR NAME、COMMENT → **CONFIRM** 回第一頁 |
+| ADD ACTION | 下方 Query NPW Monitor 區：EQPID 填機台 → QUERY → 在結果表格選 MONITOR NAME 相符的列（空白且只有一列時自動選）→ ADD → 等出現在 Create NC Action 表格 | 開第二頁：選 **ADD** → EQPID、CHILD EQPID、MONITOR NAME、CHECK EQP STATUS → **APPLY**（右半邊載入）→ SCH_MODIFY、SCH_TYPE、SCH_INTERVAL、SCH_SUBITEM、SCH_STARTDATE、SCH_STARTTIME、「起始時間與NextRunTime相同」、NEW MONITOR NAME、COMMENT → **CONFIRM** 回第一頁 |
 | 最後 | SUBMIT | SUBMIT |
 
 值為空的欄位一律略過不填（維持 iAUTO 畫面預設）。CHECK EQP STATUS 填 `Y`/`N`；「起始時間與NextRunTime相同」填 `Y` 才會按。

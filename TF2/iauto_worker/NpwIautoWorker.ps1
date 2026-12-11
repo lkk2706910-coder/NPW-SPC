@@ -277,18 +277,23 @@ function Find-ByNameRegex($root, [string]$rx, $type = $null) {
 # 標籤旁邊的輸入控制項：$dir = 'right'（同一列、標籤右側最近）或 'below'（標籤正下方最近）
 # 只找畫面上看得到的（IsOffscreen = false），所以第一頁被第二頁蓋住時不會誤抓到第一頁同名欄位。
 function Find-LabelRel($root, [string]$label, [string]$dir = 'right') {
-    $lbl = $null
+    # 同名標籤可能不只一個（表格欄位標題也叫 EQPID），逐一試到旁邊真的有輸入框為止
     foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
         try {
             if ($e.Current.IsOffscreen) { continue }
             $n = $e.Current.Name
             if ($n -eq $label -or $n -eq ($label.TrimEnd(':')) -or $n -eq ($label + ':') -or $n -eq ($label.TrimEnd(':') + ' :')) {
                 $ct = $e.Current.ControlType.ProgrammaticName
-                if ($ct -match 'Text|Label|Edit|Group|Pane') { $lbl = $e; break }
+                if ($ct -match 'Text|Label|Edit|Group|Pane') {
+                    $found = Find-InputNearLabel $root $e $dir
+                    if ($found) { return $found }
+                }
             }
         } catch { }
     }
-    if (-not $lbl) { return $null }
+    return $null
+}
+function Find-InputNearLabel($root, $lbl, [string]$dir) {
     $r = $lbl.Current.BoundingRectangle
     $best = $null; $bestDist = [double]::MaxValue
     foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
@@ -315,6 +320,11 @@ function Find-LabelRel($root, [string]$label, [string]$dir = 'right') {
     return $best
 }
 function Find-LabelNext($root, [string]$label) { return Find-LabelRel $root $label 'right' }
+# 控制項定義可帶 scope="<容器 AutomationId>"：先找到容器，再在容器內找（避免同名標籤互相干擾）
+function Resolve-Scope($root, $def) {
+    if ($def -and $def.scope) { $c = Find-ById $root $def.scope; if ($c) { return $c } }
+    return $root
+}
 function Get-ControlDef([string]$field) {
     foreach ($c in $App.controls.control) { if ($c.field -eq $field) { return $c } }
     return $null
@@ -333,9 +343,10 @@ function Find-Control($root, [string]$field) {
     $def = Get-ControlDef $field
     if (-not $def) { throw "設定檔沒有欄位 $field 的控制項定義" }
     if ($def.by -eq 'radio') { return $null }
-    $el = Find-ByMethod $root $def.by $def.value
+    $r = Resolve-Scope $root $def
+    $el = Find-ByMethod $r $def.by $def.value
     # 備用找法（by2 / value2）：主要找法找不到時使用，例如延測頁的 AutomationId 不同時改用標籤
-    if (-not $el -and $def.by2) { $el = Find-ByMethod $root $def.by2 $def.value2 }
+    if (-not $el -and $def.by2) { $el = Find-ByMethod $r $def.by2 $def.value2 }
     return $el
 }
 # 依設定的 type 把值填進控制項（空值一律略過）；$F 為欄位值表
@@ -639,6 +650,139 @@ function Wait-ResultDialog($win, [int]$seconds = -1) {
     return @{ Ok = $true; Message = ''; None = $true }
 }
 
+# ---------- DataGrid 工具 ----------
+function Get-GridPattern($grid) {
+    $gp = $null
+    if ($grid -and $grid.TryGetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern, [ref]$gp)) { return $gp }
+    return $null
+}
+function Get-GridRowCount($grid) { $gp = Get-GridPattern $grid; if ($gp) { return [int]$gp.Current.RowCount }; return -1 }
+function Get-GridHeaders($grid) {
+    $names = @()
+    $tp = $null
+    if ($grid.TryGetCurrentPattern([System.Windows.Automation.TablePattern]::Pattern, [ref]$tp)) {
+        foreach ($h in $tp.Current.GetColumnHeaders()) { try { $names += [string]$h.Current.Name } catch { $names += '' } }
+    }
+    return ,$names
+}
+function Get-CellText($cell) {
+    if (-not $cell) { return '' }
+    $p = $null
+    try { if ($cell.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $v = [string]$p.Current.Value; if ($v) { return $v } } } catch { }
+    try { $n = [string]$cell.Current.Name; if ($n -and $n -notmatch '^System\.') { return $n } } catch { }
+    $texts = @()
+    try { foreach ($t in $cell.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { try { $tn = [string]$t.Current.Name; if ($tn -and $tn -notmatch '^System\.') { $texts += $tn } } catch { } } } catch { }
+    return ($texts -join ' ')
+}
+function Get-GridRows($grid) {
+    # 回傳 @( @{ Index; Cells=@(文字...); First=第一格元素 } ... )
+    $rows = @()
+    $gp = Get-GridPattern $grid
+    if (-not $gp) { return ,$rows }
+    for ($r = 0; $r -lt $gp.Current.RowCount; $r++) {
+        $cells = @(); $first = $null
+        for ($c = 0; $c -lt $gp.Current.ColumnCount; $c++) {
+            $cell = $null; try { $cell = $gp.GetItem($r, $c) } catch { }
+            if ($c -eq 0) { $first = $cell }
+            $cells += (Get-CellText $cell)
+        }
+        $rows += ,@{ Index = $r; Cells = $cells; First = $first }
+    }
+    return ,$rows
+}
+function Select-GridRow($grid, $row) {
+    $cell = $row.First
+    if (-not $cell) { $gp = Get-GridPattern $grid; $cell = $gp.GetItem($row.Index, 0) }
+    if (-not $cell) { throw "找不到第 $($row.Index + 1) 列的儲存格" }
+    $si = $null
+    try { $sp = $null; if ($cell.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sp)) { $sp.ScrollIntoView(); Start-Sleep -Milliseconds 200 } } catch { }
+    # 往上找到整列（DataItem）用 SelectionItem 選取；不行就點第一格
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $node = $cell
+    for ($i = 0; $i -lt 4 -and $node; $i++) {
+        try { if ($node.Current.ControlType.ProgrammaticName -eq 'ControlType.DataItem') { break } } catch { }
+        $node = $walker.GetParent($node)
+    }
+    if ($node -and $node.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$si)) { $si.Select(); Start-Sleep -Milliseconds 300 }
+    $pt = Get-Center $cell
+    if ($pt) { [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse; Start-Sleep -Milliseconds 300 }
+}
+function Wait-GridRows($grid, [int]$minRows, [int]$seconds) {
+    $until = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $until) {
+        $n = Get-GridRowCount $grid
+        if ($n -ge $minRows) { return $n }
+        Start-Sleep -Milliseconds 400
+    }
+    return (Get-GridRowCount $grid)
+}
+
+# 延測：Query NPW Monitor 區 → EQPID 填機台 → QUERY → 在結果表格選該測項 → ADD → 等出現在 Create NC Action
+function Fill-QueryAdd($scope, $a) {
+    $q = $App.query
+    $wait = [int]$q.waitSeconds
+    $eqp = [string]$a['EQPID']; $mon = [string]$a['MONITOR_NAME']
+    if (-not $eqp) { throw 'ADD ACTION 缺少 EQPID（機台）' }
+    $resGrid = Find-Control $scope 'QUERY_GRID'; if (-not $resGrid) { throw '找不到查詢結果表格 QUERY_GRID' }
+    $tgtGrid = Find-Control $scope 'ACTION_GRID'; if (-not $tgtGrid) { throw '找不到 Create NC Action 表格 ACTION_GRID' }
+    $qbtn = Find-Control $scope 'BTN_QUERY'; if (-not $qbtn) { throw '找不到 QUERY 按鈕' }
+    $abtn = Find-Control $scope 'BTN_QADD'; if (-not $abtn) { throw '找不到 Query 區的 ADD 按鈕' }
+    if ($DryRun) {
+        $e = Find-Control $scope 'Q_EQPID'
+        Log ("[DryRun] Query EQPID 控制項：" + $(if ($e) { '找到' } else { '找不到' }) + "；QUERY / ADD / 兩個表格都找到；不查詢不新增") $(if ($e) { 'Gray' } else { 'Yellow' })
+        return
+    }
+    Set-ComboVerified $scope 'Q_EQPID' $eqp
+    if ($mon -and $q.fillMonitorName -eq 'true') { Set-FieldValue $scope 'Q_MONITOR_NAME' $mon }
+    $before = Get-GridRowCount $tgtGrid
+    Log 'QUERY'
+    Invoke-Element $qbtn
+    Start-Sleep -Milliseconds 800
+    $dlg = Wait-ResultDialog $scope 1
+    if (-not $dlg.None) { Log "QUERY 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "QUERY 失敗：$($dlg.Message)" } }
+    $n = Wait-GridRows $resGrid 1 $wait
+    if ($n -le 0) { throw "QUERY 之後結果表格沒有資料（EQPID=$eqp）" }
+    $headers = Get-GridHeaders $resGrid
+    $rows = Get-GridRows $resGrid
+    $col = -1
+    for ($i = 0; $i -lt $headers.Count; $i++) { if ($headers[$i] -eq $q.matchColumn) { $col = $i; break } }
+    Log ("查詢結果 " + $rows.Count + " 列；欄位：" + ($headers -join ' | '))
+    foreach ($r in $rows) { Log ("  第 " + ($r.Index + 1) + " 列：" + ($r.Cells -join ' | ')) }
+    $pick = $null
+    if ($mon) {
+        if ($col -ge 0) {
+            foreach ($r in $rows) { if ($r.Cells[$col].Trim() -eq $mon.Trim()) { $pick = $r; break } }
+            if (-not $pick) { foreach ($r in $rows) { if ($r.Cells[$col] -match [regex]::Escape($mon)) { $pick = $r; break } } }
+        } else {
+            foreach ($r in $rows) { if (($r.Cells -join ' | ') -match [regex]::Escape($mon)) { $pick = $r; break } }
+        }
+    }
+    if (-not $pick -and $rows.Count -eq 1 -and $q.selectIfSingle -eq 'true') { $pick = $rows[0]; Log '只有一列，直接選取' }
+    if (-not $pick) { throw "查詢結果沒有符合 MONITOR NAME「$mon」的列（請對照上面的查詢結果，調整網頁對照設定 items 的 MONITOR_NAME）" }
+    Log ("選取第 " + ($pick.Index + 1) + " 列：" + ($pick.Cells -join ' | '))
+    Select-GridRow $resGrid $pick
+    Log 'ADD'
+    Invoke-Element $abtn
+    Start-Sleep -Milliseconds 800
+    $dlg = Wait-ResultDialog $scope 1
+    if (-not $dlg.None) { Log "ADD 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "ADD 失敗：$($dlg.Message)" } }
+    $after = Wait-GridRows $tgtGrid ($before + 1) $wait
+    if ($after -lt $before + 1) { throw "ADD 之後 Create NC Action 表格沒有新增列（之前 $before 列，現在 $after 列）" }
+    $trows = Get-GridRows $tgtGrid
+    foreach ($r in $trows) { Log ("  Create NC Action 第 " + ($r.Index + 1) + " 列：" + ($r.Cells -join ' | ')) }
+}
+# 可編輯下拉：填完讀回驗證，沒留住就強制用清單方式再填一次
+function Set-ComboVerified($scope, [string]$fld, [string]$v) {
+    if (-not $v) { return }
+    Set-FieldValue $scope $fld $v
+    $el = Find-Control $scope $fld; if (-not $el) { return }
+    $now = [string](Get-ElementValue $el)
+    if ($now.Trim() -eq $v.Trim()) { return }
+    Log "欄位 $fld 沒有留住（畫面值 '$now'），改用清單方式重填" 'Yellow'
+    $script:ComboStrategy = 'list'
+    Set-FieldValue $scope $fld $v
+}
+
 # 加測第二頁：ADD → EQPID / MONITOR NAME … → APPLY → ScheduleTask / COMMENT … → CONFIRM
 function Fill-SubForm($scope, $a) {
     $sf = $App.subForm
@@ -749,8 +893,14 @@ function Run-Job($claim) {
     $cols = (if ($action -eq 'adhoc') { $App.actionGrid.adhoc } else { $App.actionGrid.extend }).Split(',')
     foreach ($a in $acts) {
         Update-Job $id 'running' 'ADD ACTION 並填入機台 / 測項' ''
-        $add = Find-Control $scope 'BTN_ADD_ACTION'
-        if (-not $add) { throw '找不到 ADD ACTION 按鈕' }
+        $add = $null
+        if ($mode -ne 'query') { $add = Find-Control $scope 'BTN_ADD_ACTION'; if (-not $add) { throw '找不到 ADD ACTION 按鈕' } }
+        if ($mode -eq 'query') {
+            Update-Job $id 'running' 'Query NPW Monitor → 選測項 → ADD' ''
+            Log ('Query / ADD：' + (($a.Keys | ForEach-Object { "$_=$($a[$_])" }) -join ' | '))
+            Fill-QueryAdd $scope $a
+            continue
+        }
         if ($mode -eq 'subForm') {
             Log ('ADD ACTION（第二頁）：' + (($a.Keys | ForEach-Object { "$_=$($a[$_])" }) -join ' | '))
             Invoke-Element $add; Start-Sleep -Milliseconds 700
@@ -791,6 +941,12 @@ function Run-Job($claim) {
 
     $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
     if ($DryRun) { Save-Screenshot $win $shot; Log '[DryRun] 不按 SUBMIT' 'Yellow'; return @{ Ok = $true; Message = 'DryRun：已填表（未送出）' } }
+    if ($App.stage -eq 'noSubmit') {
+        Start-Sleep -Milliseconds 500
+        Save-Screenshot $win $shot
+        Log '階段 noSubmit：已加入 action，停在這裡（未 SUBMIT）' 'Yellow'
+        return @{ Ok = $true; Message = '階段 noSubmit：已填表並加入 action（未 SUBMIT），請看截圖確認 Create NC Action 的列' }
+    }
 
     Update-Job $id 'running' 'SUBMIT' ''
     $submit = Find-Control $scope 'BTN_SUBMIT'
