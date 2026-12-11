@@ -18,7 +18,8 @@
                 by2/value2         備用找法，主要找法找不到時才用
               type：edit / combo / radio / date / time / check / button / grid
                     check  值 Y/N 打勾/取消；button 值 Y 才會按
-  stage     : firstPage = 只做第一頁（填欄位 + NEW）就回報完成；full = 完整流程。先用 firstPage 確認第一頁沒問題再改 full。
+  stage     : firstPage = 只做第一頁（填欄位 + NEW）就回報完成；noSubmit = 加好 action 不送出；full = 完整流程。
+              可整體一個值，或 extend / adhoc 分開設（<stage extend="full" adhoc="firstPage" />）。
   newButton : 什麼時候按 NEW：afterHead = 填完 AREA/EQPTYPE/PURPOSE/Life Time/NC Type 之後再按（加測畫面是這個順序）；
               first = 開表單就先按；none = 不按
   actionMode: ADD ACTION 之後怎麼填。grid = 直接在 Create NC Action 表格新增一列（延測）；
@@ -50,8 +51,8 @@
       <adhoc>NPW CUSTOMIZATION 加測</adhoc>
     </formTitleRegex>
     <!-- 做到哪一步：firstPage = 只填第一頁並按 NEW 就停；noSubmit = 連 action 都加好但不按 SUBMIT（截圖確認用）；
-         full = 完整流程（含 SUBMIT） -->
-    <stage>full</stage>
+         full = 完整流程（含 SUBMIT）。可以延測 / 加測分開設（也可以寫成 <stage>full</stage> 兩者相同） -->
+    <stage extend="full" adhoc="firstPage" />
     <!-- 什麼時候按 NEW（見上方說明）。加測：填完 AREA / EQPTYPE / PURPOSE / Life Time 後按 NEW，再按 ADD ACTION。 -->
     <newButton extend="afterHead" adhoc="afterHead" />
     <!-- 延測：query = 下方 Query NPW Monitor 區填 EQPID → QUERY → 選測項列 → ADD；grid = ADD ACTION 直接在表格打字；

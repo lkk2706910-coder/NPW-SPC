@@ -1095,6 +1095,12 @@ function Run-Job($claim) {
     if ((Get-UserIdleMs) -lt 3000) { Log '使用者正在操作電腦，等停下 3 秒再開始（最多等 60 秒）…' 'Yellow'; Wait-UserIdle 3000 60 }
     Bring-ToFront $win
 
+    # stage 可以整體一個值（<stage>full</stage>）或分別設定（<stage extend="full" adhoc="firstPage" />）
+    $stageNode = $App.stage
+    $stage = ''
+    if ($stageNode -is [string]) { $stage = $stageNode } elseif ($stageNode) { $stage = [string]$stageNode.$action; if (-not $stage) { $stage = [string]$stageNode.InnerText } }
+    $stage = $stage.Trim(); if (-not $stage) { $stage = 'full' }
+    Log "階段設定：$stage" 'Gray'
     $menuPath = if ($action -eq 'adhoc') { $App.menu.adhoc } else { $App.menu.extend }
     $formRx = if ($action -eq 'adhoc') { $App.formTitleRegex.adhoc } else { $App.formTitleRegex.extend }
     Update-Job $id 'running' "開啟功能表 $menuPath" ''
@@ -1159,7 +1165,7 @@ function Run-Job($claim) {
     if ($newWhen -eq 'afterHead') { Click-New }
 
     # 階段性測試：stage = firstPage 時只做到第一頁（不 ADD ACTION、不 SUBMIT）
-    if ($App.stage -eq 'firstPage') {
+    if ($stage -eq 'firstPage') {
         $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
         Start-Sleep -Milliseconds 500
         Save-Screenshot $win $shot
@@ -1220,7 +1226,7 @@ function Run-Job($claim) {
 
     $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
     if ($DryRun) { Save-Screenshot $win $shot; Log '[DryRun] 不按 SUBMIT' 'Yellow'; return @{ Ok = $true; Message = 'DryRun：已填表（未送出）' } }
-    if ($App.stage -eq 'noSubmit') {
+    if ($stage -eq 'noSubmit') {
         Start-Sleep -Milliseconds 500
         Save-Screenshot $win $shot
         Log '階段 noSubmit：已加入 action，停在這裡（未 SUBMIT）' 'Yellow'
