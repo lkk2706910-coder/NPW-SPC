@@ -19,6 +19,7 @@ NPW iAUTO 背景工具（個人版）1.0
 |---|---|
 | `NpwIautoWorker.ps1` | 背景工具本體（PowerShell 5.1，UI Automation） |
 | `Start-NpwWorker.cmd` | 雙擊啟動（自動帶 `-STA`） |
+| `DryRun-NpwWorker.cmd` | 雙擊做 DryRun：只找控制項、不輸入不送出，處理一筆就結束 |
 | `Inspect-IautoUi.ps1` / `.cmd` | 把 iAUTO 畫面所有控制項列成清單，用來填對應設定 |
 | `iauto.config.xml` | 佇列路徑、使用者名稱、功能表路徑、各欄位控制項對應 |
 
@@ -36,9 +37,7 @@ NPW iAUTO 背景工具（個人版）1.0
    加測多 ADHOC TYPE）、按 NEW，然後截圖回報「完成」，**不會** ADD ACTION 也不會 SUBMIT。
    第一頁確認都正確後，再把 `stage` 改成 `full`。
 5. 先用 DryRun 試跑一筆（只開畫面、找控制項、填表，不按 SUBMIT）：
-   ```
-   powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -DryRun -Once
-   ```
+   雙擊 `DryRun-NpwWorker.cmd`（等同 `powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -DryRun -Once`）。
    在網頁作業區勾一格送出「延測」，看工具的輸出與 `logs\<id>.txt`，哪個欄位找不到就回頭改設定。
 6. 正式啟動：雙擊 `Start-NpwWorker.cmd`，視窗保持開著。網頁作業區上方會顯示「iAUTO 背景工具：在線」。
 
