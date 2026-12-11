@@ -1169,6 +1169,25 @@ function Run-Job($claim) {
         $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
         Start-Sleep -Milliseconds 500
         Save-Screenshot $win $shot
+        $modeFp = if ($action -eq 'adhoc') { $App.actionMode.adhoc } else { $App.actionMode.extend }
+        if ($modeFp -eq 'subForm' -and -not $DryRun) {
+            # 加測：第一頁填完後按 ADD ACTION 看第二頁有沒有開（截圖），再按第二頁的取消回來，不填任何東西
+            $add = Find-Control $scope 'BTN_ADD_ACTION'
+            if (-not $add) { throw '找不到 ADD ACTION 按鈕' }
+            Log 'ADD ACTION（只開第二頁看看，不填）'
+            Invoke-Element $add; Start-Sleep -Milliseconds 700
+            $ready = Wait-Control $scope 'BTN_APPLY' ([int]$App.subForm.waitSeconds)
+            if ($ready) {
+                Log '第二頁已開啟' 'Green'
+                Start-Sleep -Milliseconds 500
+                Save-Screenshot $win $shot
+                $cancel = Find-Control $scope 'BTN_SF_CANCEL'
+                if ($cancel) { Log '按第二頁的取消回到第一頁'; Invoke-Element $cancel; Start-Sleep -Milliseconds 500 } else { Log '找不到第二頁的取消按鈕，第二頁留在畫面上' 'Yellow' }
+                return @{ Ok = $true; Message = '階段 firstPage：第一頁已填完並按 NEW，ADD ACTION 已開出第二頁（已取消，未填、未 SUBMIT），請看截圖' }
+            }
+            Log '按 ADD ACTION 之後等不到第二頁（找不到 APPLY 按鈕）' 'Yellow'
+            return @{ Ok = $true; Message = '階段 firstPage：第一頁已填完並按 NEW，但 ADD ACTION 之後沒偵測到第二頁，請看截圖' }
+        }
         Log '階段 firstPage：第一頁已填完，停在這裡（未 ADD ACTION / 未 SUBMIT）' 'Yellow'
         return @{ Ok = $true; Message = '階段 firstPage：第一頁已填完（未 ADD ACTION、未 SUBMIT），請看截圖確認欄位' }
     }

@@ -1080,10 +1080,10 @@
                     const r=document.getElementById('iautoChRule');if(r)r.textContent='→ '+(iautoExpandChambers(monRule,_iautoCtx.chambers)||'（沒有勾選 chamber）');};
                 fieldsBox.querySelectorAll('#iautoChambers input[data-ch]').forEach(i=>i.addEventListener('change',upd));upd();
             }
-            // 延測欄位固定，預設只顯示摘要；要改例外再展開
-            if(action==='extend'&&!_iautoShowFields){
+            // 欄位固定（延測 / 加測都一樣），預設只顯示摘要；要改例外再展開
+            if(!_iautoShowFields){
                 common.style.display='none';
-                const sum=[['AREA',g('AREA')],['EQPTYPE',g('EQPTYPE')],['PURPOSE',g('PURPOSE')],['Life Time',fmtYMDDash(ds)+' ~ '+fmtYMDDash(de)],['NC Type',nc.value],['EQPID',actVal('EQPID')],['MONITOR NAME 規則',monRule||'（未設定：只有一列時自動選）']];
+                const sum=F.head.map(h=>[h,g(h)||'（空白）']).concat([['PURPOSE',g('PURPOSE')],['Life Time',fmtYMDDash(ds)+' ~ '+fmtYMDDash(de)],['NC Type',nc.value],['EQPID',actVal('EQPID')],['MONITOR NAME 規則',monRule||'（未設定：只有一列時自動選）']]);
                 fieldsBox.querySelectorAll('table,div:not(#iautoChambers),.iauto-form').forEach(e=>{if(!e.closest('#iautoChambers'))e.style.display='none';});
                 fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoSummary" style="margin-top:6px;line-height:1.7;">'+sum.map(p=>'<span style="display:inline-block;margin-right:14px;"><span class="hint">'+esc(p[0])+'</span> <b>'+esc(p[1])+'</b></span>').join('')+'<div><button type="button" class="iauto-sbtn" id="iautoEditFields">修改欄位</button></div></div>');
                 document.getElementById('iautoEditFields').addEventListener('click',()=>{_iautoShowFields=true;iautoFillForm();});
