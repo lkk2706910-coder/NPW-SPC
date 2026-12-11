@@ -690,22 +690,40 @@ function Get-GridRows($grid) {
     }
     return ,$rows
 }
-function Select-GridRow($grid, $row) {
+function Select-GridRow($grid, $row, [int]$clickCol = 0, [bool]$clickOnly = $false) {
     $cell = $row.First
-    if (-not $cell) { $gp = Get-GridPattern $grid; $cell = $gp.GetItem($row.Index, 0) }
+    $gp = Get-GridPattern $grid
+    if (-not $cell -and $gp) { $cell = $gp.GetItem($row.Index, 0) }
     if (-not $cell) { throw "找不到第 $($row.Index + 1) 列的儲存格" }
-    $si = $null
-    try { $sp = $null; if ($cell.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sp)) { $sp.ScrollIntoView(); Start-Sleep -Milliseconds 200 } } catch { }
-    # 往上找到整列（DataItem）用 SelectionItem 選取；不行就點第一格
-    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-    $node = $cell
-    for ($i = 0; $i -lt 4 -and $node; $i++) {
-        try { if ($node.Current.ControlType.ProgrammaticName -eq 'ControlType.DataItem') { break } } catch { }
-        $node = $walker.GetParent($node)
+    # 要點的格子：預設第一格；指定欄（例如 MONITOR NAME）就點那一格，比較不會在畫面外
+    $target = $cell
+    if ($clickCol -gt 0 -and $gp) { try { $t = $gp.GetItem($row.Index, $clickCol); if ($t) { $target = $t } } catch { } }
+    try { $sp = $null; if ($target.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sp)) { $sp.ScrollIntoView(); Start-Sleep -Milliseconds 200 } } catch { }
+    if (-not $clickOnly) {
+        # 往上找到整列（DataItem）用 SelectionItem 選取
+        $si = $null
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        $node = $cell
+        for ($i = 0; $i -lt 4 -and $node; $i++) {
+            try { if ($node.Current.ControlType.ProgrammaticName -eq 'ControlType.DataItem') { break } } catch { }
+            $node = $walker.GetParent($node)
+        }
+        if ($node -and $node.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$si)) { try { $si.Select(); Start-Sleep -Milliseconds 300 } catch { } }
     }
-    if ($node -and $node.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$si)) { $si.Select(); Start-Sleep -Milliseconds 300 }
-    $pt = Get-Center $cell
+    # 再用滑鼠點一下（有些表格只認滑鼠事件）
+    $pt = Get-Center $target
+    if (-not $pt) { $pt = Get-Center $cell }
     if ($pt) { [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse; Start-Sleep -Milliseconds 300 }
+}
+# 目前表格選取的列文字（用來驗證有沒有選到想要的那一列）；讀不到回 ''
+function Get-GridSelectionText($grid) {
+    $sp = $null
+    try {
+        if (-not $grid.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern, [ref]$sp)) { return '' }
+        $texts = @()
+        foreach ($s in $sp.Current.GetSelection()) { $t = Get-CellText $s; if ($t) { $texts += $t } }
+        return ($texts -join ' / ')
+    } catch { return '' }
 }
 function Wait-GridRows($grid, [int]$minRows, [int]$seconds) {
     $until = (Get-Date).AddSeconds($seconds)
@@ -769,23 +787,56 @@ function Fill-QueryAdd($scope, $a) {
     if ($picks.Count -eq 0) { throw "查詢結果沒有符合 MONITOR NAME「$mon」的列（請對照上面的查詢結果，調整網頁對照設定 items 的 MONITOR_NAME，可用 * 萬用字元、; 分隔多個）" }
     Log ("符合 " + $picks.Count + " 列：" + (($picks | ForEach-Object { $_.Cells[[Math]::Max($col, 0)] }) -join ' / '))
     $added = 0
+    $keyRx = { param($k) [regex]::Escape($k) }
     foreach ($pick in $picks) {
         $key = if ($col -ge 0) { $pick.Cells[$col] } else { $pick.Cells -join ' | ' }
-        # 每次重新讀表格（ADD 後列可能變動），依文字找回那一列
-        $cur = $null
-        foreach ($r in (Get-GridRows $resGrid)) { $k2 = if ($col -ge 0) { $r.Cells[$col] } else { $r.Cells -join ' | ' }; if ($k2 -eq $key) { $cur = $r; break } }
-        if (-not $cur) { Log "  找不到列「$key」（可能已加入），略過" 'Yellow'; continue }
-        Log ("選取第 " + ($cur.Index + 1) + " 列：" + ($cur.Cells -join ' | '))
-        Select-GridRow $resGrid $cur
-        $before = Get-GridRowCount $tgtGrid
-        Log 'ADD'
-        Invoke-Element $abtn
-        Start-Sleep -Milliseconds 800
-        $dlg = Wait-ResultDialog $scope 1
-        if (-not $dlg.None) { Log "ADD 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "ADD 失敗：$($dlg.Message)" } }
-        $after = Wait-GridRows $tgtGrid ($before + 1) $wait
-        if ($after -lt $before + 1) { throw "ADD 之後 Create NC Action 表格沒有新增列（之前 $before 列，現在 $after 列）" }
-        $added++
+        # 已經在 Create NC Action 裡（例如上一輪加過）就不再加
+        $already = $false
+        foreach ($r in (Get-GridRows $tgtGrid)) { if (($r.Cells -join ' | ') -match (& $keyRx $key)) { $already = $true; break } }
+        if ($already) { Log "  「$key」已在 Create NC Action，略過" 'Yellow'; $added++; continue }
+        $done = $false
+        for ($try = 1; $try -le 2 -and -not $done; $try++) {
+            # 每次重新讀表格（ADD 後列可能變動），依文字找回那一列
+            $cur = $null
+            foreach ($r in (Get-GridRows $resGrid)) { $k2 = if ($col -ge 0) { $r.Cells[$col] } else { $r.Cells -join ' | ' }; if ($k2 -eq $key) { $cur = $r; break } }
+            if (-not $cur) { Log "  找不到列「$key」（可能已加入），略過" 'Yellow'; break }
+            Log ("選取第 " + ($cur.Index + 1) + " 列：" + ($cur.Cells -join ' | '))
+            Select-GridRow $resGrid $cur ([Math]::Max($col, 0)) ($try -gt 1)
+            $sel = Get-GridSelectionText $resGrid
+            if ($sel -and $sel -notmatch (& $keyRx $key)) {
+                Log "  選到的不是這一列（目前選取：$sel），改用滑鼠點名稱格重選" 'Yellow'
+                Select-GridRow $resGrid $cur ([Math]::Max($col, 0)) $true
+                $sel = Get-GridSelectionText $resGrid
+            }
+            if ($sel) { Log "  目前選取：$sel" } else { Log '  （讀不到表格選取狀態）' }
+            $before = Get-GridRowCount $tgtGrid
+            Log "ADD（Create NC Action 目前 $before 列）"
+            Invoke-Element $abtn
+            Start-Sleep -Milliseconds 800
+            $dlg = Wait-ResultDialog $scope 1
+            if (-not $dlg.None) { Log "ADD 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "ADD 失敗：$($dlg.Message)" } }
+            $after = Wait-GridRows $tgtGrid ($before + 1) $wait
+            $trows = Get-GridRows $tgtGrid
+            if ($after -ge $before + 1) {
+                $done = $true; $added++
+                $last = $trows[$trows.Count - 1]
+                if ($last) { Log ("  已加入 → Create NC Action 第 " + ($last.Index + 1) + " 列：" + ($last.Cells -join ' | ')) }
+                continue
+            }
+            # 列數沒變：先看是不是其實已經在表格裡
+            $hit = $false
+            foreach ($r in $trows) { if (($r.Cells -join ' | ') -match (& $keyRx $key)) { $hit = $true; break } }
+            if ($hit) { Log "  列數沒變，但 Create NC Action 已有「$key」，視為已加入" 'Yellow'; $done = $true; $added++; continue }
+            $dlg2 = Wait-ResultDialog $scope 2
+            $extra = ''
+            if (-not $dlg2.None) { $extra = "；訊息視窗：$($dlg2.Message)" }
+            $cur2 = (($trows | ForEach-Object { $_.Cells -join ' | ' }) -join ' ‖ ')
+            if ($try -lt 2) {
+                Log "  ADD 後 Create NC Action 沒有新增列（之前 $before 列，現在 $after 列）$extra，重選一次再 ADD" 'Yellow'
+            } else {
+                throw ("ADD 之後 Create NC Action 表格沒有新增列（之前 $before 列，現在 $after 列）" + $extra + "；目前內容：" + $cur2)
+            }
+        }
     }
     if ($added -eq 0) { throw '沒有任何列被加入 Create NC Action' }
     $trows = Get-GridRows $tgtGrid
