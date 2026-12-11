@@ -965,28 +965,34 @@
         // 內建預設（延測固定值）：儲存的對照設定只需要寫例外，沒寫的 key 一律用這裡的
         const IAUTO_BUILTIN={
             defaults:{AREA:'TF1',PURPOSE:'DOWN MONITOR',NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',ADHOC_TYPE:'UD_MONITOR',
-                LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:0,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:0},
+                LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:0,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:0,
+                CHAMBERS:'A,B,C'},   // MONITOR NAME 規則裡的 {CH} 會展開成這些 chamber（確認視窗可臨時取消勾選）
             typeItems:{
-                'NISACVD|HTSIN130_11':{MONITOR_NAME:'%_DAILY_%_PA_130'},
-                'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_%_PA_PEOX'},
+                'NISACVD|HTSIN130_11':{MONITOR_NAME:'%_DAILY_{CH}_PA_130'},
+                'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_{CH}_PA_PEOX'},
                 'NISACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER-PORT%'},
-                'NISACVD|Weekly PA':{MONITOR_NAME:'%Weekly_%_PA'},
+                'NISACVD|Weekly PA':{MONITOR_NAME:'%Weekly_{CH}_PA'},
                 'NISACVD|FSPA':{MONITOR_NAME:'%DAILY_FSPUMP_%_PA'},
                 'NISACVD|DAILY_PA':{MONITOR_NAME:'%DAILY_%_PA'}
             }
         };
+        // {CH} 展開：'%_DAILY_{CH}_PA_130' + ['A','B'] → '%_DAILY_A_PA_130;%_DAILY_B_PA_130'（工具以 ; 分隔多個規則）
+        function iautoExpandChambers(rule,chs){
+            rule=String(rule||'');if(rule.indexOf('{CH}')<0)return rule;
+            return (chs||[]).map(c=>rule.split('{CH}').join(c)).join(';');
+        }
         const IAUTO_EXAMPLE={
             defaults:{AREA:'',EQPTYPE:'',PURPOSE:'NPW down chart',ISBYEQP:'N',ADHOC_TYPE:'UD_MONITOR',OPERATION_MODE:'',COMMENT:'',SCH_STARTTIME:'08:00',
                 CHILD_EQPID:'',CHECK_EQP_STATUS:'',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'',NEW_MONITOR_NAME:'',
                 NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',
-                LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:0,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:0},
+                LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:0,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:0,CHAMBERS:'A,B,C'},
             machines:{'SACVD-B10':{AREA:'',EQPTYPE:'SACVD',EQPID:'SACVD-B10',SUBEQPID:''},'NISACVD-B01':{AREA:'',EQPTYPE:'NISACVD',EQPID:'NISACVD-B01',SUBEQPID:''}},
             items:{'XFER':{MONITOR_NAME:''},'5.5K':{MONITOR_NAME:''},'DAILY_PA':{MONITOR_NAME:''}},
             typeItems:{
-                'NISACVD|HTSIN130_11':{MONITOR_NAME:'*_DAILY_*_PA_130'},
-                'NISACVD|PEOX50A':{MONITOR_NAME:'*_DAILY_*_PA_PEOX'},
+                'NISACVD|HTSIN130_11':{MONITOR_NAME:'%_DAILY_{CH}_PA_130'},
+                'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_{CH}_PA_PEOX'},
                 'NISACVD|XFER':{MONITOR_NAME:'*_DAILY_XFER-PORT*'},
-                'NISACVD|Weekly PA':{MONITOR_NAME:'*Weekly_*_PA'},
+                'NISACVD|Weekly PA':{MONITOR_NAME:'%Weekly_{CH}_PA'},
                 'NISACVD|FSPA':{MONITOR_NAME:'*DAILY_FSPUMP_*_PA'},
                 'NISACVD|DAILY_PA':{MONITOR_NAME:'*DAILY_*_PA'}
             },
@@ -1063,11 +1069,22 @@
                     +F.act.map(h=>'<td><input type="text" data-act="'+esc(h)+'" value="'+esc(actVal(h))+'"></td>').join('')+'</tr></table>';
             }
             fieldsBox.innerHTML=html;
+            // Chamber：MONITOR NAME 規則含 {CH} 時可以勾選要延測的 chamber（預設全選）
+            const monRule=actVal('MONITOR_NAME');
+            const chAll=String(g('CHAMBERS')||'A,B,C').split(',').map(s=>s.trim()).filter(Boolean);
+            if(!_iautoCtx.chambers)_iautoCtx.chambers=chAll.slice();
+            const hasCh=/\{CH\}/.test(monRule);
+            if(hasCh){
+                fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoChambers" style="margin-top:6px;"><span class="hint">Chamber</span> '+chAll.map(c=>'<label style="margin-right:10px;cursor:pointer;"><input type="checkbox" data-ch="'+esc(c)+'"'+(_iautoCtx.chambers.indexOf(c)>=0?' checked':'')+'> CH'+esc(c)+'</label>').join('')+'<span class="hint" id="iautoChRule"></span></div>');
+                const upd=()=>{_iautoCtx.chambers=Array.from(fieldsBox.querySelectorAll('#iautoChambers input[data-ch]:checked')).map(i=>i.getAttribute('data-ch'));
+                    const r=document.getElementById('iautoChRule');if(r)r.textContent='→ '+(iautoExpandChambers(monRule,_iautoCtx.chambers)||'（沒有勾選 chamber）');};
+                fieldsBox.querySelectorAll('#iautoChambers input[data-ch]').forEach(i=>i.addEventListener('change',upd));upd();
+            }
             // 延測欄位固定，預設只顯示摘要；要改例外再展開
             if(action==='extend'&&!_iautoShowFields){
                 common.style.display='none';
-                const sum=[['AREA',g('AREA')],['EQPTYPE',g('EQPTYPE')],['PURPOSE',g('PURPOSE')],['Life Time',fmtYMDDash(ds)+' ~ '+fmtYMDDash(de)],['NC Type',nc.value],['EQPID',actVal('EQPID')],['MONITOR NAME 規則',actVal('MONITOR_NAME')||'（未設定：只有一列時自動選）']];
-                fieldsBox.querySelectorAll('table,div,.iauto-form').forEach(e=>{e.style.display='none';});
+                const sum=[['AREA',g('AREA')],['EQPTYPE',g('EQPTYPE')],['PURPOSE',g('PURPOSE')],['Life Time',fmtYMDDash(ds)+' ~ '+fmtYMDDash(de)],['NC Type',nc.value],['EQPID',actVal('EQPID')],['MONITOR NAME 規則',monRule||'（未設定：只有一列時自動選）']];
+                fieldsBox.querySelectorAll('table,div:not(#iautoChambers),.iauto-form').forEach(e=>{if(!e.closest('#iautoChambers'))e.style.display='none';});
                 fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoSummary" style="margin-top:6px;line-height:1.7;">'+sum.map(p=>'<span style="display:inline-block;margin-right:14px;"><span class="hint">'+esc(p[0])+'</span> <b>'+esc(p[1])+'</b></span>').join('')+'<div><button type="button" class="iauto-sbtn" id="iautoEditFields">修改欄位</button></div></div>');
                 document.getElementById('iautoEditFields').addEventListener('click',()=>{_iautoShowFields=true;iautoFillForm();});
             }
@@ -1085,13 +1102,20 @@
             const ctx=_iautoCtx;const action=(document.querySelector('input[name=iautoAct]:checked')||{}).value||'extend';
             const err=document.getElementById('iautoErr');err.textContent='';
             const by=iautoUserName();if(!by){err.textContent='請先輸入你的名字';return;}
+            if(action!=='none'&&document.getElementById('iautoChambers')&&!(ctx.chambers||[]).length){err.textContent='請至少勾選一個 chamber';return;}
             // 先記錄勾選（與原本行為相同）
             schedChecks[ctx.k]=1;ctx.cb.checked=true;await saveSchedCheck(ctx.k,true);
             if(action==='none'){iautoCloseConfirm();return;}
             const fields={START_DATE:document.getElementById('iautoStart').value,END_DATE:document.getElementById('iautoEnd').value,NC_TYPE:document.getElementById('iautoNc').value,PURPOSE:document.getElementById('iautoPurpose').value};
             document.querySelectorAll('#iautoFields input[data-head]').forEach(i=>{fields[i.getAttribute('data-head')]=i.value.trim();});
             const act={};document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{act[i.getAttribute('data-act')]=i.value.trim();});
-            const payload={user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions:[act]};
+            // {CH} → 勾選的 chamber 展開成多個規則（以 ; 分隔）
+            if(/\{CH\}/.test(act.MONITOR_NAME||'')){
+                const chs=ctx.chambers||[];
+                if(!chs.length){err.textContent='請至少勾選一個 chamber';return;}
+                act.MONITOR_NAME=iautoExpandChambers(act.MONITOR_NAME,chs);
+            }
+            const payload={user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions:[act],chambers:ctx.chambers||[]};
             const btn=document.getElementById('iautoSubmit');btn.disabled=true;
             try{
                 const r=await fetch(PAGE+'?op=iautocreate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
