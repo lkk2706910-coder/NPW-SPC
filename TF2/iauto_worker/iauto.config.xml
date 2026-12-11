@@ -30,7 +30,7 @@
   result    : SUBMIT 後跳出的訊息視窗，成功判定的 Regex；waitSeconds 等待上限。
 -->
 <config>
-  <queueRoot>\\umcesidb02\TF\TF2\NPW\iauto_queue</queueRoot>
+  <queueRoot>\\umcesidb02\TF\TF2\EQ1\AMAT\NPW\test\iauto_queue</queueRoot>
   <userName></userName>
   <pollSeconds>2</pollSeconds>
   <heartbeatSeconds>5</heartbeatSeconds>
