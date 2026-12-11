@@ -1,16 +1,14 @@
-﻿<#
-  NPW iAUTO 背景工具（個人版）
-  ---------------------------
-  在使用者自己的電腦上執行：監看共用佇列中自己的工作，於已登入的 iAUTO User Interface 視窗
-  用 UI Automation 開啟 Full Auto → NPW Customization 延測 / 加測、填表、SUBMIT、擷取畫面、回寫結果。
-
-  用法（必須 STA）：
-    powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1
-    powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -DryRun     # 只找控制項、不輸入不送出
-    powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -Once       # 處理一筆就結束
-
-  設定：同資料夾 iauto.config.xml。控制項對應請先用 Inspect-IautoUi.ps1 取得。
-#>
+﻿#   NPW iAUTO 背景工具（個人版）
+#   ---------------------------
+#   在使用者自己的電腦上執行：監看共用佇列中自己的工作，於已登入的 iAUTO User Interface 視窗
+#   用 UI Automation 開啟 Full Auto → NPW Customization 延測 / 加測、填表、SUBMIT、擷取畫面、回寫結果。
+#
+#   用法（必須 STA）：
+#     powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1
+#     powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -DryRun     # 只找控制項、不輸入不送出
+#     powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1 -Once       # 處理一筆就結束
+#
+#   設定：同資料夾 iauto.config.xml。控制項對應請先用 Inspect-IautoUi.ps1 取得。
 [CmdletBinding()]
 param(
     [string]$ConfigPath = '',

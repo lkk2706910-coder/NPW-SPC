@@ -1,11 +1,9 @@
-﻿<#
-  列出 iAUTO User Interface 視窗內所有控制項（ControlType / Name / AutomationId / ClassName / 位置 / 支援的 Pattern），
-  輸出到 iauto_ui_dump.txt，用來填 iauto.config.xml 的 controls 對應。
-
-  用法：先在 iAUTO 開到要對應的畫面（例如 Full Auto → NPW Customization 延測），再執行
-    powershell -STA -ExecutionPolicy Bypass -File Inspect-IautoUi.ps1
-    powershell -STA -ExecutionPolicy Bypass -File Inspect-IautoUi.ps1 -TitleRegex "^iAUTO" -Out C:\temp\dump.txt
-#>
+﻿#   列出 iAUTO User Interface 視窗內所有控制項（ControlType / Name / AutomationId / ClassName / 位置 / 支援的 Pattern），
+#   輸出到 iauto_ui_dump.txt，用來填 iauto.config.xml 的 controls 對應。
+#
+#   用法：先在 iAUTO 開到要對應的畫面（例如 Full Auto → NPW Customization 延測），再執行
+#     powershell -STA -ExecutionPolicy Bypass -File Inspect-IautoUi.ps1
+#     powershell -STA -ExecutionPolicy Bypass -File Inspect-IautoUi.ps1 -TitleRegex "^iAUTO" -Out C:\temp\dump.txt
 param(
     [string]$TitleRegex = '^iAUTO User Interface',
     [string]$Out = ''
