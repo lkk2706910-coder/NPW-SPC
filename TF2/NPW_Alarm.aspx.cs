@@ -227,7 +227,7 @@ public partial class NPW_Alarm : Page
         {
             // Windows auth gives DOMAIN\name; the worker uses the bare account name (%USERNAME%)
             string n = Context.User.Identity.Name ?? "";
-            int bs = n.LastIndexOf('\'); if (bs >= 0) n = n.Substring(bs + 1);
+            int bs = n.LastIndexOf('\\'); if (bs >= 0) n = n.Substring(bs + 1);
             int at = n.IndexOf('@'); if (at > 0) n = n.Substring(0, at);
             if (n.Trim().Length > 0) return n.Trim();
         }
