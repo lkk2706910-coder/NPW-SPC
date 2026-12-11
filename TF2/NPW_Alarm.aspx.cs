@@ -224,7 +224,13 @@ public partial class NPW_Alarm : Page
     private string IautoUserName(string fromRequest)
     {
         if (Context != null && Context.User != null && Context.User.Identity != null && Context.User.Identity.IsAuthenticated)
-            return Context.User.Identity.Name;
+        {
+            // Windows auth gives DOMAIN\name; the worker uses the bare account name (%USERNAME%)
+            string n = Context.User.Identity.Name ?? "";
+            int bs = n.LastIndexOf('\'); if (bs >= 0) n = n.Substring(bs + 1);
+            int at = n.IndexOf('@'); if (at > 0) n = n.Substring(0, at);
+            if (n.Trim().Length > 0) return n.Trim();
+        }
         string u = (fromRequest ?? "").Trim();
         if (u.Length > 60) u = u.Substring(0, 60);
         return u;
@@ -401,18 +407,31 @@ public partial class NPW_Alarm : Page
         if (user.Length == 0) { Response.Write("{\"ok\":true,\"online\":false,\"error\":\"user required\"}"); return; }
         string root = IautoUserRoot(user, false);
         var info = new Dictionary<string, object> { { "ok", true }, { "online", IautoWorkerOnline(root) }, { "user", user }, { "queueRoot", IautoQueueRoot() } };
+        info["authenticated"] = Context != null && Context.User != null && Context.User.Identity != null && Context.User.Identity.IsAuthenticated;
+        info["requestUser"] = Request.QueryString["user"] ?? "";
+        info["userRoot"] = root;
+        info["userRootExists"] = Directory.Exists(root);
+        info["serverUtc"] = DateTime.UtcNow.ToString("o");
         try
         {
             string hb = Path.Combine(root, "heartbeat.xml");
+            info["heartbeatExists"] = File.Exists(hb);
             if (File.Exists(hb))
             {
                 var doc = new System.Xml.XmlDocument();
                 using (var fs = new FileStream(hb, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
                 info["machine"] = XmlText(doc.DocumentElement, "machine"); info["toolVersion"] = XmlText(doc.DocumentElement, "toolVersion");
                 info["state"] = XmlText(doc.DocumentElement, "state"); info["updatedUtc"] = XmlText(doc.DocumentElement, "updatedUtc");
+                info["heartbeatUser"] = XmlText(doc.DocumentElement, "userName");
+                try
+                {
+                    DateTime t = DateTime.Parse(XmlText(doc.DocumentElement, "updatedUtc"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
+                    info["ageSeconds"] = Math.Round((DateTime.UtcNow - t.ToUniversalTime()).TotalSeconds, 1);
+                }
+                catch { }
             }
         }
-        catch { }
+        catch (Exception ex) { info["error"] = ex.Message; }
         Response.Write(new JavaScriptSerializer().Serialize(info));
     }
 
