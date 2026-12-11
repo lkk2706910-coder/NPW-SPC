@@ -962,6 +962,19 @@
         let _iautoMap={};            // 對照設定（iauto_map.json）
         let _iautoJobs={};           // 'machine|date|item' -> 最新一筆 job（含 id/state）
         let _iautoPoll=null;
+        // 內建預設（延測固定值）：儲存的對照設定只需要寫例外，沒寫的 key 一律用這裡的
+        const IAUTO_BUILTIN={
+            defaults:{AREA:'TF1',PURPOSE:'DOWN MONITOR',NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',ADHOC_TYPE:'UD_MONITOR',
+                LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:0,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:0},
+            typeItems:{
+                'NISACVD|HTSIN130_11':{MONITOR_NAME:'%_DAILY_%_PA_130'},
+                'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_%_PA_PEOX'},
+                'NISACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER-PORT%'},
+                'NISACVD|Weekly PA':{MONITOR_NAME:'%Weekly_%_PA'},
+                'NISACVD|FSPA':{MONITOR_NAME:'%DAILY_FSPUMP_%_PA'},
+                'NISACVD|DAILY_PA':{MONITOR_NAME:'%DAILY_%_PA'}
+            }
+        };
         const IAUTO_EXAMPLE={
             defaults:{AREA:'',EQPTYPE:'',PURPOSE:'NPW down chart',ISBYEQP:'N',ADHOC_TYPE:'UD_MONITOR',OPERATION_MODE:'',COMMENT:'',SCH_STARTTIME:'08:00',
                 CHILD_EQPID:'',CHECK_EQP_STATUS:'',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'',NEW_MONITOR_NAME:'',
@@ -993,10 +1006,13 @@
             catch(e){st.textContent='儲存失敗：'+e.message;st.style.color='#c00';}
         }
         function iautoLookup(machine,item,action){
-            const m=_iautoMap||{},d=m.defaults||{},mach=(m.machines||{})[machine]||{},it=(m.items||{})[item]||{},mi=(m.machineItems||{})[machine+'|'+item]||{};
-            const eqpType=String(machine||'').split('-')[0];const ti=(m.typeItems||{})[eqpType+'|'+item]||{};
+            const m=_iautoMap||{},b=IAUTO_BUILTIN,eqpType=String(machine||'').split('-')[0];
+            const pick=(sec,key)=>Object.assign({},(b[sec]||{})[key]||{},(m[sec]||{})[key]||{});   // 儲存的設定覆蓋內建
+            const d=Object.assign({},b.defaults,m.defaults||{}),mach=pick('machines',machine),it=pick('items',item),ti=pick('typeItems',eqpType+'|'+item),mi=pick('machineItems',machine+'|'+item);
             const has=(o,k)=>o[k]!=null&&o[k]!=='';
-            const g=k=>has(mi,k)?mi[k]:has(ti,k)?ti[k]:has(it,k)?it[k]:has(mach,k)?mach[k]:(d[k]!=null?d[k]:'');
+            // 機台相關的自動值：EQPTYPE = 機台名稱 - 前的字、EQPID = 機台
+            const auto={EQPTYPE:eqpType,EQPID:machine};
+            const g=k=>has(mi,k)?mi[k]:has(ti,k)?ti[k]:has(it,k)?it[k]:has(mach,k)?mach[k]:has(d,k)?d[k]:(auto[k]||'');
             return {g, defaults:d};
         }
         // 兩種表單的欄位定義（名稱與 iAUTO 畫面一致，工具用這些 name 對應控制項）
@@ -1012,7 +1028,7 @@
         function iautoOpenConfirm(k,cb){
             const parts=k.split('|');const machine=parts[0],date=parts[1],item=parts.slice(2).join('|');
             let shift='日';SCHEDULE.forEach(g=>g.rows.forEach(r=>{if(r.name===machine&&r.shift)shift=r.shift;}));
-            _iautoCtx={k,cb,machine,item,date,shift};
+            _iautoCtx={k,cb,machine,item,date,shift};_iautoShowFields=false;
             document.getElementById('iautoInfo').textContent='機台 '+machine+'（'+shift+'）　測項 '+item+'　日期 '+date+'　（使用者：'+(schedUser||'未設定')+'）';
             document.getElementById('iautoErr').textContent='';
             const act=document.querySelector('input[name=iautoAct][value=extend]');act.checked=true;
@@ -1047,7 +1063,16 @@
                     +F.act.map(h=>'<td><input type="text" data-act="'+esc(h)+'" value="'+esc(actVal(h))+'"></td>').join('')+'</tr></table>';
             }
             fieldsBox.innerHTML=html;
+            // 延測欄位固定，預設只顯示摘要；要改例外再展開
+            if(action==='extend'&&!_iautoShowFields){
+                common.style.display='none';
+                const sum=[['AREA',g('AREA')],['EQPTYPE',g('EQPTYPE')],['PURPOSE',g('PURPOSE')],['Life Time',fmtYMDDash(ds)+' ~ '+fmtYMDDash(de)],['NC Type',nc.value],['EQPID',actVal('EQPID')],['MONITOR NAME 規則',actVal('MONITOR_NAME')||'（未設定：只有一列時自動選）']];
+                fieldsBox.querySelectorAll('table,div,.iauto-form').forEach(e=>{e.style.display='none';});
+                fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoSummary" style="margin-top:6px;line-height:1.7;">'+sum.map(p=>'<span style="display:inline-block;margin-right:14px;"><span class="hint">'+esc(p[0])+'</span> <b>'+esc(p[1])+'</b></span>').join('')+'<div><button type="button" class="iauto-sbtn" id="iautoEditFields">修改欄位</button></div></div>');
+                document.getElementById('iautoEditFields').addEventListener('click',()=>{_iautoShowFields=true;iautoFillForm();});
+            }
         }
+        let _iautoShowFields=false;
         async function iautoRefreshWorkerHint(){
             const h=document.getElementById('iautoWorkerHint');if(!h)return;
             try{const r=await fetch(PAGE+'?op=iautohealth&user='+encodeURIComponent(schedUser||''),{cache:'no-store'});const d=await r.json();
