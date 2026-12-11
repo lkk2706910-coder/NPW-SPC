@@ -426,13 +426,15 @@ function Set-ComboValue($el, [string]$value, $root = $null) {
         if ($script:ComboStrategy) { $strategies = @($script:ComboStrategy) + @($strategies | Where-Object { $_ -ne $script:ComboStrategy }) }
         foreach ($st in $strategies) {
             try {
+                # 注意：PowerShell 的 continue 在 switch 內只會跳出 switch，所以用 $skip 旗標
+                $skip = $false
                 switch ($st) {
                     'list' {
                         $btn = Find-RowButton $root $el
-                        if (-not $btn) { Log '  沒有下拉鈕，略過 list 方式'; continue }
+                        if (-not $btn) { Log '  沒有下拉鈕，略過 list 方式'; $skip = $true; break }
                         Click-At $btn; Start-Sleep -Milliseconds 700
                         $item = Find-PopupItem $root $value 2500 $el
-                        if (-not $item) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 200; continue }
+                        if (-not $item) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 200; $skip = $true; break }
                         $pt = Get-Center $item
                         if ($pt) { [System.Windows.Forms.Cursor]::Position = $pt; Click-Mouse } else { Invoke-Element $item }
                         Start-Sleep -Milliseconds 400
@@ -454,9 +456,10 @@ function Set-ComboValue($el, [string]$value, $root = $null) {
                     }
                     'value' {
                         $p = $null
-                        if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) { $p.SetValue($value); Start-Sleep -Milliseconds 300 } else { continue }
+                        if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) { $p.SetValue($value); Start-Sleep -Milliseconds 300 } else { $skip = $true }
                     }
                 }
+                if ($skip) { continue }
                 # 焦點離開，讓控制項做它的驗證 / 選取，再讀回
                 [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 600
                 $now = [string](Get-ElementValue $el)
