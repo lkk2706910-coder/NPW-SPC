@@ -91,6 +91,10 @@
         .iauto-box table.fields th, .iauto-box table.fields td { border: 1px solid #cfd6e0; padding: 3px 6px; font-size: 12px; }
         .iauto-box table.fields th { background: #eef3fb; text-align: left; white-space: nowrap; }
         .iauto-box table.fields input { width: 100%; box-sizing: border-box; }
+        .iauto-box .iauto-form { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 10px; margin-top: 6px; }
+        .iauto-box .iauto-form label { display: flex; flex-direction: column; font-size: 11px; color: #374151; gap: 2px; }
+        .iauto-box .iauto-form label span { font-weight: 600; white-space: nowrap; }
+        .iauto-box .iauto-form input { width: 100%; box-sizing: border-box; font-size: 12px; }
         .iauto-box .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
         .iauto-box .btn { padding: 6px 14px; border: 0; border-radius: 6px; background: #1976d2; color: #fff; cursor: pointer; font-weight: 700; }
         .iauto-box .btn.ghost { background: #fff; color: #1976d2; border: 1px solid #1976d2; }
@@ -960,6 +964,7 @@
         let _iautoPoll=null;
         const IAUTO_EXAMPLE={
             defaults:{AREA:'',EQPTYPE:'',PURPOSE:'NPW down chart',ISBYEQP:'N',ADHOC_TYPE:'UD_MONITOR',OPERATION_MODE:'',COMMENT:'',SCH_STARTTIME:'08:00',
+                CHILD_EQPID:'',CHECK_EQP_STATUS:'',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'',NEW_MONITOR_NAME:'',
                 NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',END_DAYS:1},
             machines:{'SACVD-B10':{AREA:'',EQPTYPE:'SACVD',EQPID:'SACVD-B10',SUBEQPID:''},'NISACVD-B01':{AREA:'',EQPTYPE:'NISACVD',EQPID:'NISACVD-B01',SUBEQPID:''}},
             items:{'5.5K':{MONITOR_NAME:'',NEW_MONITOR_NAME:''},'XFER':{MONITOR_NAME:'',NEW_MONITOR_NAME:''},'Weekly PA':{MONITOR_NAME:'',NEW_MONITOR_NAME:''}},
@@ -988,7 +993,8 @@
             extend:{ title:'延測（NPW Customization 延測）', head:['AREA','EQPTYPE'], ncTypes:['一次性延遲測機','時間性延遲測機'],
                      act:['EQPID','SUBEQPID','ISBYEQP','MONITOR_NAME','COMMENT','SCH_STARTDATE','SCH_STARTTIME'] },
             adhoc:{ title:'加測備控片（NPW Customization 加測）', head:['ADHOC_TYPE','AREA','EQPTYPE','OPERATION_MODE'], ncTypes:['一次性測機','多次性測機'],
-                    act:['EQPID','SUBEQPID','MONITOR_NAME','NEW_MONITOR_NAME','COMMENT','SCH_STARTDATE','SCH_STARTTIME'] }
+                    actTitle:'ADD ACTION 第二頁（ADD → EQPID / MONITOR NAME → APPLY → ScheduleTask → CONFIRM；空白欄位會略過不填）', actLayout:'form',
+                    act:['EQPID','CHILD_EQPID','MONITOR_NAME','CHECK_EQP_STATUS','SCH_MODIFY','SCH_TYPE','SCH_INTERVAL','SCH_SUBITEM','SCH_STARTDATE','SCH_STARTTIME','SAME_AS_NEXTRUN','NEW_MONITOR_NAME','COMMENT'] }
         };
         let _iautoCtx=null;   // {k, cb, machine, item, date}
         function iautoOpenConfirm(k,cb){
@@ -1016,9 +1022,14 @@
             const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
             let html='<div class="hint" style="margin-top:6px;"><b>'+esc(F.title)+'</b>　表單欄位（可修改；空白會原樣送出）</div><table class="fields"><tr>'+F.head.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr><tr>'
                 +F.head.map(h=>'<td><input type="text" data-head="'+esc(h)+'" value="'+esc(g(h))+'"></td>').join('')+'</tr></table>';
-            html+='<div class="hint" style="margin-top:8px;">ADD ACTION 列（Create NC Action）</div><table class="fields"><tr>'+F.act.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr><tr>'
-                +F.act.map(h=>{let v=g(h);if(h==='EQPID'&&!v)v=_iautoCtx.machine;if(h==='SCH_STARTDATE'&&!v)v=_iautoCtx.date;if(h==='MONITOR_NAME'&&!v)v=_iautoCtx.item;
-                    return '<td><input type="text" data-act="'+esc(h)+'" value="'+esc(v)+'"></td>';}).join('')+'</tr></table>';
+            const actVal=h=>{let v=g(h);if(h==='EQPID'&&!v)v=_iautoCtx.machine;if(h==='SCH_STARTDATE'&&!v)v=_iautoCtx.date;if(h==='MONITOR_NAME'&&!v)v=_iautoCtx.item;return v;};
+            html+='<div class="hint" style="margin-top:8px;">'+esc(F.actTitle||'ADD ACTION 列（Create NC Action）')+'</div>';
+            if(F.actLayout==='form'){
+                html+='<div class="iauto-form">'+F.act.map(h=>'<label><span>'+esc(h)+'</span><input type="text" data-act="'+esc(h)+'" value="'+esc(actVal(h))+'"></label>').join('')+'</div>';
+            }else{
+                html+='<table class="fields"><tr>'+F.act.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr><tr>'
+                    +F.act.map(h=>'<td><input type="text" data-act="'+esc(h)+'" value="'+esc(actVal(h))+'"></td>').join('')+'</tr></table>';
+            }
             fieldsBox.innerHTML=html;
         }
         async function iautoRefreshWorkerHint(){

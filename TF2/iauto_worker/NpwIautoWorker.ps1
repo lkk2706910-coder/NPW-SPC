@@ -153,11 +153,13 @@ function Find-ByNameRegex($root, [string]$rx, $type = $null) {
     }
     return $null
 }
-# 標籤右側（同一列、最近）的輸入控制項
-function Find-LabelNext($root, [string]$label) {
+# 標籤旁邊的輸入控制項：$dir = 'right'（同一列、標籤右側最近）或 'below'（標籤正下方最近）
+# 只找畫面上看得到的（IsOffscreen = false），所以第一頁被第二頁蓋住時不會誤抓到第一頁同名欄位。
+function Find-LabelRel($root, [string]$label, [string]$dir = 'right') {
     $lbl = $null
     foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
         try {
+            if ($e.Current.IsOffscreen) { continue }
             $n = $e.Current.Name
             if ($n -eq $label -or $n -eq ($label.TrimEnd(':')) -or $n -eq ($label + ':') -or $n -eq ($label.TrimEnd(':') + ' :')) {
                 $ct = $e.Current.ControlType.ProgrammaticName
@@ -170,19 +172,28 @@ function Find-LabelNext($root, [string]$label) {
     $best = $null; $bestDist = [double]::MaxValue
     foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
         try {
+            if ($e -eq $lbl) { continue }
             $ct = $e.Current.ControlType.ProgrammaticName
-            if ($ct -notmatch 'Edit|ComboBox|Document|Custom|Pane|DataGrid') { continue }
+            if ($ct -notmatch 'Edit|ComboBox|Document|Custom|Pane|DataGrid|CheckBox|Spinner|Button') { continue }
             if ($e.Current.IsOffscreen) { continue }
             $b = $e.Current.BoundingRectangle
             if ($b.Width -le 0) { continue }
-            $sameRow = [Math]::Abs(($b.Top + $b.Height / 2) - ($r.Top + $r.Height / 2)) -lt [Math]::Max(18, $r.Height)
-            if (-not $sameRow -or $b.Left -lt $r.Right - 4) { continue }
-            $dist = $b.Left - $r.Right
+            if ($dir -eq 'below') {
+                $overlap = ($b.Right -gt $r.Left) -and ($b.Left -lt $r.Right + 40)
+                if (-not $overlap -or $b.Top -lt $r.Bottom - 4) { continue }
+                $dist = $b.Top - $r.Bottom
+                if ($dist -gt 60) { continue }
+            } else {
+                $sameRow = [Math]::Abs(($b.Top + $b.Height / 2) - ($r.Top + $r.Height / 2)) -lt [Math]::Max(18, $r.Height)
+                if (-not $sameRow -or $b.Left -lt $r.Right - 4) { continue }
+                $dist = $b.Left - $r.Right
+            }
             if ($dist -lt $bestDist) { $bestDist = $dist; $best = $e }
         } catch { }
     }
     return $best
 }
+function Find-LabelNext($root, [string]$label) { return Find-LabelRel $root $label 'right' }
 function Get-ControlDef([string]$field) {
     foreach ($c in $App.controls.control) { if ($c.field -eq $field) { return $c } }
     return $null
@@ -193,8 +204,29 @@ function Find-Control($root, [string]$field) {
     switch ($def.by) {
         'automationId' { if ($def.value) { return Find-ById $root $def.value } else { return $null } }
         'name'         { return Find-ByName $root $def.value }
-        'labelNext'    { return Find-LabelNext $root $def.value }
+        'labelNext'    { return Find-LabelRel $root $def.value 'right' }
+        'labelBelow'   { return Find-LabelRel $root $def.value 'below' }
+        'radio'        { return $null }
         default        { return $null }
+    }
+}
+# 依設定的 type 把值填進控制項（空值一律略過）；$F 為欄位值表
+function Set-FieldValue($scope, [string]$fld, [string]$v) {
+    if ($null -eq $v -or $v -eq '') { return }
+    $def = Get-ControlDef $fld
+    if (-not $def) { Log "設定檔沒有欄位 $fld，略過（值 $v）" 'Yellow'; return }
+    if ($def.by -eq 'radio' -or $def.type -eq 'radio') { Log "選取 $fld = $v"; if (-not $DryRun) { Select-Radio $scope $v }; return }
+    $el = Find-Control $scope $fld
+    if (-not $el) { Log "找不到欄位 $fld 的控制項（值 $v）" 'Yellow'; return }
+    Log "設定 $fld = $v"
+    if ($DryRun) { return }
+    switch ($def.type) {
+        'combo'  { Set-ComboValue $el $v }
+        'date'   { Set-DateValue $el $v }
+        'time'   { Set-TimeValue $el $v }
+        'check'  { Set-CheckValue $el $v }
+        'button' { if ($v -match '^(Y|1|true|yes)$') { Invoke-Element $el; Start-Sleep -Milliseconds 400 } }
+        default  { Set-EditValue $el $v }
     }
 }
 function Invoke-Element($el) {
@@ -269,12 +301,54 @@ function Set-DateValue($el, [string]$ymd) {
     [System.Windows.Forms.SendKeys]::SendWait('{LEFT}{LEFT}{LEFT}')
     Send-Text ($d.ToString('yyyy') + $d.ToString('MM') + $d.ToString('dd'))
 }
+function Set-TimeValue($el, [string]$hm) {
+    # 時間欄（DateTimePicker HH:mm）：接受 HH:mm 或 HHmm
+    if (-not $hm) { return }
+    $t = [DateTime]::ParseExact(($hm -replace '[^0-9]', '').PadLeft(4, '0'), 'HHmm', $null)
+    $p = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
+        try { $p.SetValue($t.ToString('HH:mm')); Start-Sleep -Milliseconds 150; return } catch { }
+    }
+    Focus-Element $el
+    [System.Windows.Forms.SendKeys]::SendWait('{LEFT}{LEFT}{LEFT}')
+    Send-Text ($t.ToString('HH') + $t.ToString('mm'))
+}
+function Set-CheckValue($el, [string]$v) {
+    # Y/1/true 打勾，N/0/false 取消；其他值略過
+    $want = $null
+    if ($v -match '^(Y|1|true|yes)$') { $want = 'On' } elseif ($v -match '^(N|0|false|no)$') { $want = 'Off' } else { return }
+    $tp = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$tp)) {
+        if ($tp.Current.ToggleState.ToString() -ne $want) { $tp.Toggle(); Start-Sleep -Milliseconds 200 }
+        return
+    }
+    Invoke-Element $el
+}
 function Select-Radio($root, [string]$name) {
     if (-not $name) { return }
-    $el = Find-ByNameRegex $root ('^' + [regex]::Escape($name) + '$') 'ControlType.RadioButton'
-    if (-not $el) { $el = Find-ByNameRegex $root ([regex]::Escape($name)) 'ControlType.RadioButton' }
-    if (-not $el) { throw "找不到 NC Type 選項：$name" }
+    $el = $null
+    foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            if ($e.Current.ControlType.ProgrammaticName -ne 'ControlType.RadioButton' -or $e.Current.IsOffscreen) { continue }
+            if ($e.Current.Name -eq $name) { $el = $e; break }
+            if (-not $el -and $e.Current.Name -match [regex]::Escape($name)) { $el = $e }
+        } catch { }
+    }
+    if (-not $el) { throw "找不到選項（RadioButton）：$name" }
     Invoke-Element $el
+    Start-Sleep -Milliseconds 300
+}
+# 等某個控制項出現在畫面上（第二頁開啟 / 關閉用）
+function Wait-Control($scope, [string]$field, [int]$seconds, [bool]$present = $true) {
+    $until = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $until) {
+        $el = $null
+        try { $el = Find-Control $scope $field; if ($el -and $el.Current.IsOffscreen) { $el = $null } } catch { $el = $null }
+        if ($present -and $el) { return $el }
+        if (-not $present -and -not $el) { return $true }
+        Start-Sleep -Milliseconds 400
+    }
+    return $null
 }
 function Open-Menu($win, [string]$path) {
     $parts = $path.Split('|')
@@ -316,10 +390,11 @@ function Save-Screenshot($win, [string]$path) {
         Log "已存截圖 $path"
     } catch { Log "截圖失敗：$($_.Exception.Message)" 'Yellow' }
 }
-# SUBMIT 之後的訊息視窗：讀文字、判定、按確定
-function Wait-ResultDialog($win) {
+# SUBMIT / CONFIRM 之後的訊息視窗：讀文字、判定、按確定
+function Wait-ResultDialog($win, [int]$seconds = -1) {
     $r = $App.result
-    $until = (Get-Date).AddSeconds([int]$r.waitSeconds)
+    if ($seconds -lt 0) { $seconds = [int]$r.waitSeconds }
+    $until = (Get-Date).AddSeconds($seconds)
     $pid = $win.Current.ProcessId
     while ((Get-Date) -lt $until) {
         foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
@@ -339,7 +414,42 @@ function Wait-ResultDialog($win) {
         }
         Start-Sleep -Milliseconds 500
     }
-    return @{ Ok = $true; Message = '（SUBMIT 後沒有出現訊息視窗，依畫面截圖判斷）' }
+    return @{ Ok = $true; Message = ''; None = $true }
+}
+
+# 加測第二頁：ADD → EQPID / MONITOR NAME … → APPLY → ScheduleTask / COMMENT … → CONFIRM
+function Fill-SubForm($scope, $a) {
+    $sf = $App.subForm
+    $wait = [int]$sf.waitSeconds
+    $ready = Wait-Control $scope 'BTN_APPLY' $wait
+    if (-not $ready) { throw 'ADD ACTION 之後等不到第二頁（找不到 APPLY 按鈕）' }
+    Log '第二頁已開啟'
+    if ($sf.radio) { Log "選取第二頁模式 = $($sf.radio)"; if (-not $DryRun) { Select-Radio $scope $sf.radio } }
+    foreach ($fld in $sf.beforeApply.Split(',')) { $fld = $fld.Trim(); if ($fld) { Set-FieldValue $scope $fld ([string]$a[$fld]) } }
+    $apply = Find-Control $scope 'BTN_APPLY'
+    if (-not $apply) { throw '找不到 APPLY 按鈕' }
+    if ($DryRun) {
+        foreach ($fld in $sf.afterApply.Split(',')) { $fld = $fld.Trim(); if (-not $fld -or -not $a[$fld]) { continue }; $el = Find-Control $scope $fld; Log ("[DryRun] 欄位 $fld = $($a[$fld]) → " + $(if ($el) { '找到控制項' } else { '找不到控制項' })) $(if ($el) { 'Gray' } else { 'Yellow' }) }
+        $cancel = Find-Control $scope 'BTN_SF_CANCEL'
+        if ($cancel) { Log '[DryRun] 第二頁 CANCEL' 'Yellow'; Invoke-Element $cancel; Start-Sleep -Milliseconds 600 } else { Log '[DryRun] 找不到第二頁 CANCEL，請手動關閉' 'Yellow' }
+        return
+    }
+    Log 'APPLY'
+    Invoke-Element $apply
+    Start-Sleep -Milliseconds ([int]$sf.applyWaitMs)
+    $dlg = Wait-ResultDialog $scope 1
+    if (-not $dlg.None) { Log "APPLY 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "APPLY 失敗：$($dlg.Message)" } }
+    foreach ($fld in $sf.afterApply.Split(',')) { $fld = $fld.Trim(); if ($fld) { Set-FieldValue $scope $fld ([string]$a[$fld]) } }
+    $confirm = Find-Control $scope 'BTN_CONFIRM'
+    if (-not $confirm) { throw '找不到第二頁 CONFIRM 按鈕' }
+    Log 'CONFIRM'
+    Invoke-Element $confirm
+    Start-Sleep -Milliseconds 600
+    $dlg = Wait-ResultDialog $scope 2
+    if (-not $dlg.None) { Log "CONFIRM 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "CONFIRM 失敗：$($dlg.Message)" } }
+    $back = Wait-Control $scope 'BTN_ADD_ACTION' $wait
+    if (-not $back) { throw 'CONFIRM 之後沒有回到第一頁（找不到 ADD ACTION 按鈕）' }
+    Log '已回到第一頁'
 }
 
 # ---------- 執行一筆工作 ----------
@@ -365,37 +475,32 @@ function Run-Job($claim) {
     Log "表單已開啟：$($form.Current.Name)"
     $scope = $win
 
-    if ($App.clickNewFirst -eq 'true') {
+    $newWhen = if ($action -eq 'adhoc') { $App.newButton.adhoc } else { $App.newButton.extend }
+    function Click-New {
         $btn = Find-Control $scope 'BTN_NEW'
-        if ($btn) { if ($DryRun) { Log '[DryRun] NEW' } else { Invoke-Element $btn; Start-Sleep -Milliseconds 600 } } else { Log '找不到 NEW 按鈕，略過' 'Yellow' }
+        if ($btn) { Log 'NEW'; if (-not $DryRun) { Invoke-Element $btn; Start-Sleep -Milliseconds 800 } } else { Log '找不到 NEW 按鈕，略過' 'Yellow' }
     }
+    if ($newWhen -eq 'first') { Click-New }
 
     Update-Job $id 'running' '填寫表單欄位' ''
-    $head = if ($action -eq 'adhoc') { @('ADHOC_TYPE', 'AREA', 'EQPTYPE', 'OPERATION_MODE') } else { @('AREA', 'EQPTYPE') }
-    foreach ($fld in $head + @('PURPOSE')) {
-        $v = $F[$fld]; if (-not $v) { continue }
-        $el = Find-Control $scope $fld
-        if (-not $el) { Log "找不到欄位 $fld 的控制項（值 $v）" 'Yellow'; continue }
-        Log "設定 $fld = $v"
-        if ($DryRun) { continue }
-        $def = Get-ControlDef $fld
-        if ($def.type -eq 'combo') { Set-ComboValue $el $v } else { Set-EditValue $el $v }
-    }
-    foreach ($pair in @(@('START_DATE', $F['START_DATE']), @('END_DATE', $F['END_DATE']))) {
-        if (-not $pair[1]) { continue }
-        $el = Find-Control $scope $pair[0]
-        if (-not $el) { Log "找不到 $($pair[0]) 控制項" 'Yellow'; continue }
-        Log "設定 $($pair[0]) = $($pair[1])"
-        if (-not $DryRun) { Set-DateValue $el $pair[1] }
-    }
-    if ($F['NC_TYPE']) { Log "NC Type = $($F['NC_TYPE'])"; if (-not $DryRun) { Select-Radio $scope $F['NC_TYPE'] } }
+    $head = if ($action -eq 'adhoc') { @('ADHOC_TYPE', 'AREA', 'EQPTYPE', 'PURPOSE', 'START_DATE', 'END_DATE', 'NC_TYPE', 'OPERATION_MODE') } else { @('AREA', 'EQPTYPE', 'PURPOSE', 'START_DATE', 'END_DATE', 'NC_TYPE') }
+    foreach ($fld in $head) { Set-FieldValue $scope $fld ([string]$F[$fld]) }
 
-    # Create NC Action 列
+    if ($newWhen -eq 'afterHead') { Click-New }
+
+    # Create NC Action：延測 = 直接在表格新增一列；加測 = ADD ACTION 開第二頁
+    $mode = if ($action -eq 'adhoc') { $App.actionMode.adhoc } else { $App.actionMode.extend }
     $cols = (if ($action -eq 'adhoc') { $App.actionGrid.adhoc } else { $App.actionGrid.extend }).Split(',')
     foreach ($a in $acts) {
         Update-Job $id 'running' 'ADD ACTION 並填入機台 / 測項' ''
         $add = Find-Control $scope 'BTN_ADD_ACTION'
         if (-not $add) { throw '找不到 ADD ACTION 按鈕' }
+        if ($mode -eq 'subForm') {
+            Log ('ADD ACTION（第二頁）：' + (($a.Keys | ForEach-Object { "$_=$($a[$_])" }) -join ' | '))
+            Invoke-Element $add; Start-Sleep -Milliseconds 700
+            Fill-SubForm $scope $a
+            continue
+        }
         $vals = @(); foreach ($c in $cols) { $vals += [string]$a[$c.Trim()] }
         Log ('ADD ACTION：' + (($cols | ForEach-Object { $_ }) -join ',') + ' = ' + ($vals -join ' | '))
         if ($DryRun) { continue }
@@ -437,6 +542,7 @@ function Run-Job($claim) {
     Invoke-Element $submit
     Start-Sleep -Milliseconds 800
     $result = Wait-ResultDialog $win
+    if ($result.None) { $result.Message = '（SUBMIT 後沒有出現訊息視窗，依畫面截圖判斷）' }
     Start-Sleep -Milliseconds 400
     Save-Screenshot $win $shot
     return $result

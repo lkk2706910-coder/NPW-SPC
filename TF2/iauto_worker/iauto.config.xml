@@ -12,10 +12,19 @@
               再把 automationId 或 name 填進來。
                 by="automationId"  value=控制項 AutomationId（最穩）
                 by="name"          value=控制項 Name
-                by="labelNext"     value=畫面上的標籤文字（例如 AREA），工具會找標籤右邊最近的輸入框
-              type：edit / combo / radio / date / button / grid
-  actionGrid: ADD ACTION 之後怎麼填表格列。mode="typeTab" = 點第一格後依 columns 順序用 Tab 逐格輸入；
+                by="labelNext"     value=畫面上的標籤文字（例如 AREA），工具會找標籤「右邊」最近的輸入框
+                by="labelBelow"    value=標籤文字，工具會找標籤「正下方」最近的輸入框（第二頁的 SCH_STARTDATE、COMMENT 這種）
+                by="radio"         值本身就是 RadioButton 的文字（NC Type）
+              type：edit / combo / radio / date / time / check / button / grid
+                    check  值 Y/N 打勾/取消；button 值 Y 才會按
+  newButton : 什麼時候按 NEW：afterHead = 填完 AREA/EQPTYPE/PURPOSE/Life Time/NC Type 之後再按（加測畫面是這個順序）；
+              first = 開表單就先按；none = 不按
+  actionMode: ADD ACTION 之後怎麼填。grid = 直接在 Create NC Action 表格新增一列（延測）；
+              subForm = 會開第二頁（加測備控片：ADD → EQPID / MONITOR NAME → APPLY → ScheduleTask → CONFIRM）
+  actionGrid: grid 模式用。mode="typeTab" = 點第一格後依 columns 順序用 Tab 逐格輸入；
               mode="cells" = 以 UI Automation 逐格找 (需要 grid 支援 GridPattern)。
+  subForm   : subForm 模式用。radio = 第二頁上方要選的選項（ADD）；beforeApply = 按 APPLY 前要填的欄位；
+              afterApply = 按 APPLY 後要填的欄位（依順序）；值為空的欄位一律略過。
   result    : SUBMIT 後跳出的訊息視窗，成功判定的 Regex；waitSeconds 等待上限。
 -->
 <config>
@@ -38,11 +47,13 @@
       <extend>NPW CUSTOMIZATION 延測</extend>
       <adhoc>NPW CUSTOMIZATION 加測</adhoc>
     </formTitleRegex>
-    <!-- 開啟表單後是否先按 NEW 產生 NC No -->
-    <clickNewFirst>true</clickNewFirst>
+    <!-- 什麼時候按 NEW（見上方說明）。加測：填完 AREA / EQPTYPE / PURPOSE / Life Time 後按 NEW，再按 ADD ACTION。 -->
+    <newButton extend="afterHead" adhoc="afterHead" />
+    <!-- 延測：ADD ACTION 直接在表格新增一列；加測：ADD ACTION 會開第二頁 -->
+    <actionMode extend="grid" adhoc="subForm" />
 
     <controls>
-      <!-- 共用 -->
+      <!-- 第一頁共用 -->
       <control field="BTN_NEW"        by="name" value="NEW"         type="button" />
       <control field="BTN_RESET"      by="name" value="RESET"       type="button" />
       <control field="BTN_SUBMIT"     by="name" value="SUBMIT"      type="button" />
@@ -53,17 +64,40 @@
       <control field="PURPOSE"        by="labelNext" value="PURPOSE"     type="edit" />
       <control field="AREA"           by="labelNext" value="AREA"        type="combo" />
       <control field="EQPTYPE"        by="labelNext" value="EQPTYPE"     type="combo" />
-      <!-- 加測專用 -->
+      <!-- 第一頁加測專用 -->
       <control field="ADHOC_TYPE"     by="labelNext" value="ADHOC TYPE"     type="combo" />
       <control field="OPERATION_MODE" by="labelNext" value="OPERATION MODE" type="combo" />
-      <!-- Create NC Action 表格 -->
+      <!-- 延測：Create NC Action 表格 -->
       <control field="ACTION_GRID"    by="automationId" value=""  type="grid" />
+      <!-- 加測第二頁 -->
+      <control field="BTN_APPLY"        by="name" value="APPLY"   type="button" />
+      <control field="BTN_CONFIRM"      by="name" value="CONFIRM" type="button" />
+      <control field="BTN_SF_CANCEL"    by="name" value="CANCEL"  type="button" />
+      <control field="EQPID"            by="labelNext"  value="EQPID"            type="combo" />
+      <control field="CHILD_EQPID"      by="labelNext"  value="CHILD EQPID"      type="combo" />
+      <control field="MONITOR_NAME"     by="labelNext"  value="MONITOR NAME"     type="combo" />
+      <control field="CHECK_EQP_STATUS" by="labelNext"  value="CHECK EQP STATUS" type="check" />
+      <control field="SCH_MODIFY"       by="labelNext"  value="SCH_MODIFY"       type="combo" />
+      <control field="SCH_TYPE"         by="labelNext"  value="SCH_TYPE"         type="combo" />
+      <control field="SCH_INTERVAL"     by="labelNext"  value="SCH_INTERVAL"     type="combo" />
+      <control field="SCH_SUBITEM"      by="labelNext"  value="SCH_SUBITEM"      type="edit" />
+      <control field="SCH_STARTDATE"    by="labelBelow" value="SCH_STARTDATE"    type="date" />
+      <control field="SCH_STARTTIME"    by="labelBelow" value="SCH_STARTTIME"    type="time" />
+      <control field="SAME_AS_NEXTRUN"  by="name"       value="起始時間與NextRunTime相同" type="button" />
+      <control field="NEW_MONITOR_NAME" by="labelBelow" value="NEW MONITOR NAME" type="edit" />
+      <control field="COMMENT"          by="labelBelow" value="COMMENT"          type="edit" />
     </controls>
 
     <actionGrid mode="typeTab">
       <extend>EQPID,SUBEQPID,ISBYEQP,MONITOR_NAME,COMMENT,SCH_STARTDATE,SCH_STARTTIME</extend>
       <adhoc>EQPID,SUBEQPID,MONITOR_NAME,NEW_MONITOR_NAME,COMMENT,SCH_STARTDATE,SCH_STARTTIME</adhoc>
     </actionGrid>
+
+    <!-- 加測第二頁流程：ADD → beforeApply 欄位 → APPLY（等 applyWaitMs 讓右半邊載入）→ afterApply 欄位 → CONFIRM -->
+    <subForm radio="ADD"
+             beforeApply="EQPID,CHILD_EQPID,MONITOR_NAME,CHECK_EQP_STATUS"
+             afterApply="SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
+             applyWaitMs="1500" waitSeconds="15" />
 
     <result successRegex="成功|Success|SUCCESS|OK|完成" failRegex="失敗|Fail|FAIL|Error|錯誤" waitSeconds="30" closeButtonNames="確定,OK,Yes,是" />
   </app>

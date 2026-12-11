@@ -29,7 +29,7 @@ NPW iAUTO 背景工具（個人版）1.0
    - `queueRoot`：網站 `web.config` 的 `IautoQueueRoot`，填從你電腦看得到的 UNC 路徑（需有讀寫權限）。
    - `userName`：和網頁作業區「使用者」顯示的名字**完全相同**（網頁右上「更改」可看）。留空 = Windows 帳號。
 3. 開啟 iAUTO 並登入，切到 Full Auto → NPW Customization 延測 的畫面，執行 `Inspect-IautoUi.cmd`，
-   會產生 `iauto_ui_dump.txt`。對照裡面的 Name / AutomationId，把 `iauto.config.xml` 的 `<controls>` 填好
+   會產生 `iauto_ui_dump.txt`（加測請在第一頁和「ADD ACTION 之後的第二頁」各做一次）。對照裡面的 Name / AutomationId，把 `iauto.config.xml` 的 `<controls>` 填好
    （有 AutomationId 優先用 `by="automationId"`；沒有就用 `by="name"` 或 `by="labelNext"`）。加測畫面同樣做一次。
 4. 先用 DryRun 試跑一筆（只開畫面、找控制項、填表，不按 SUBMIT）：
    ```
@@ -46,11 +46,14 @@ NPW iAUTO 背景工具（個人版）1.0
 
 工作內容（網頁送出的欄位）
 --------------------------
-| 延測 | 加測備控片 |
-|---|---|
-| Start Date / End Date / NC Type（一次性延遲測機 / 時間性延遲測機）/ PURPOSE / AREA / EQPTYPE | Start Date / End Date / NC Type（一次性測機 / 多次性測機）/ PURPOSE / ADHOC TYPE / AREA / EQPTYPE / OPERATION MODE |
-| ADD ACTION：EQPID、SUBEQPID、ISBYEQP、MONITOR NAME、COMMENT、SCH_STARTDATE、SCH_STARTTIME | ADD ACTION：EQPID、SUBEQPID、MONITOR NAME、NEW MONITOR NAME、COMMENT、SCH_STARTDATE、SCH_STARTTIME |
+| | 延測 | 加測備控片 |
+|---|---|---|
+| 第一頁 | Start Date / End Date / NC Type（一次性延遲測機 / 時間性延遲測機）/ PURPOSE / AREA / EQPTYPE | Start Date / End Date / NC Type（一次性測機 / 多次性測機）/ PURPOSE / ADHOC TYPE / AREA / EQPTYPE / OPERATION MODE |
+| NEW | 填完第一頁後按 NEW（`newButton` 可改） | 同左 |
+| ADD ACTION | 直接在 Create NC Action 表格新增一列：EQPID、SUBEQPID、ISBYEQP、MONITOR NAME、COMMENT、SCH_STARTDATE、SCH_STARTTIME | 開第二頁：選 **ADD** → EQPID、CHILD EQPID、MONITOR NAME、CHECK EQP STATUS → **APPLY**（右半邊載入）→ SCH_MODIFY、SCH_TYPE、SCH_INTERVAL、SCH_SUBITEM、SCH_STARTDATE、SCH_STARTTIME、「起始時間與NextRunTime相同」、NEW MONITOR NAME、COMMENT → **CONFIRM** 回第一頁 |
+| 最後 | SUBMIT | SUBMIT |
 
+值為空的欄位一律略過不填（維持 iAUTO 畫面預設）。CHECK EQP STATUS 填 `Y`/`N`；「起始時間與NextRunTime相同」填 `Y` 才會按。
 預設值來自網頁「iAUTO 表單欄位對照設定」（`iauto_map.json`），送出前視窗內可逐格修改。
 
 狀態與結果
