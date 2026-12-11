@@ -1,10 +1,10 @@
-<%@ Page Language="C#" AutoEventWireup="true" Inherits="NPW_Alarm" CodeFile="EQ_NPW_all_dashboard.aspx.cs" EnableSessionState="false" %>
+<%@ Page Language="C#" AutoEventWireup="true" Inherits="NPW_Alarm" CodeFile="NPW_Alarm.aspx.cs" EnableSessionState="false" %>
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TF2/T_EQ1 AMAT daily all NPW alarm dashboard</title>
+    <title>TF2 NPW Alarm 週報</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.3.0/dist/chart.umd.min.js"></script>
     <style>
         :root {
@@ -159,8 +159,10 @@
 </head>
 <body>
     <div class="topbar">
-        <h1>TF2/T_EQ1 AMAT daily all NPW alarm dashboard</h1>
+        <h1>TF2 NPW</h1>
         <div class="seg-tabs">
+            <button type="button" class="seg-btn active" data-sec="weekly">NPW Alarm 週報</button>
+            <button type="button" class="seg-btn" data-sec="downchart">down chart 作業區</button>
         </div>
         <span id="saveStatus" class="save-status"></span>
     </div>
@@ -176,21 +178,7 @@
         .npw-report-card #calBtn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid #999;border-radius:4px;background:#fff;color:#1976d2;cursor:pointer;}
         .npw-report-card #calBtn:hover{background:#eef4ff;border-color:#1976d2;}
         .npw-report-card #reloadBtn{padding:6px 14px;border:0;border-radius:6px;background:#1976d2;color:#fff;cursor:pointer;}
-        /* Entity 篩選（全部 / NISACVD / SACVD） */
-        .npw-report-card .npw-ent-filter{display:inline-flex;border:1px solid #1976d2;border-radius:6px;overflow:hidden;}
-        .npw-report-card .npw-ent-filter button{padding:5px 12px;border:0;background:#fff;color:#1976d2;cursor:pointer;font-weight:700;font-size:13px;}
-        .npw-report-card .npw-ent-filter button+button{border-left:1px solid #1976d2;}
-        .npw-report-card .npw-ent-filter button.on{background:#1976d2;color:#fff;}
-        .npw-report-card .chart-detail tr.ent-empty td{color:#888;text-align:center;padding:10px;}
-        /* 排序（Tool_name / Alarm 時間）：工具列下拉 + 表頭可點 */
-        .npw-report-card .npw-sort{display:inline-flex;align-items:center;gap:4px;font-size:13px;}
-        .npw-report-card .npw-sort select{padding:4px 6px;border:1px solid #1976d2;border-radius:6px;color:#1976d2;font-weight:700;background:#fff;}
-        .npw-report-card .npw-sort button{padding:4px 8px;border:1px solid #1976d2;border-radius:6px;background:#fff;color:#1976d2;cursor:pointer;font-weight:700;}
-        .npw-report-card .chart-detail th.sortable{cursor:pointer;user-select:none;}
-        .npw-report-card .chart-detail th.sortable:hover{background:#e8f0fb;}
-        .npw-report-card .chart-detail th.sortable .sort-ind{margin-left:4px;color:#1976d2;}
         .npw-report-card .npw-week-hint{color:#0f4aa8;font-weight:700;}
-        .npw-report-card .npw-port-meta{color:#6b7280;font-size:12px;}
         .npw-report-card .npw-status{color:#555;font-size:12px;}
         .npw-report-card .npw-error{color:#c00;font-size:12px;white-space:pre-line;margin-bottom:8px;}
         .npw-report-card .report-scroll{overflow:auto;}
@@ -214,14 +202,10 @@
         .npw-report-card .alarm-over-target{background-color:#ffd1e6!important;}
         .npw-report-card .total-green-over-yellow{background-color:#ffd1e6!important;}
         .npw-report-card #adderChartDetail,.npw-report-card #nonAdderChartDetail{overflow-x:auto;}
-        /* 浮動橫向捲軸：固定在視窗底部，與目前看得到的表格容器同步捲動，不必拉到表格最下面 */
-        #hscrollFloat{position:fixed;bottom:0;height:16px;overflow-x:auto;overflow-y:hidden;background:rgba(255,255,255,.95);border-top:1px solid #bbb;box-shadow:0 -2px 6px rgba(0,0,0,.12);z-index:900;display:none;}
-        #hscrollFloat>div{height:1px;}
         .npw-report-card .chart-detail{width:100%;border-collapse:collapse;background:#fff;border:2px solid #222;margin:-6px 0 18px;}
-        /* 表格內文字一律不換行；表格過寬時由外層容器（overflow-x:auto）水平捲動 */
-        .npw-report-card .chart-detail th,.npw-report-card .chart-detail td{border:1px solid #222;font-size:12px;padding:4px 6px;line-height:1.2;vertical-align:middle;color:#111;text-align:left;white-space:nowrap;word-break:normal;}
-        .npw-report-card .chart-detail th{background:#f5f5f5;font-weight:700;}
-        .npw-report-card .chart-detail .cn-col{min-width:260px;}
+        .npw-report-card .chart-detail th,.npw-report-card .chart-detail td{border:1px solid #222;font-size:12px;padding:4px 6px;line-height:1.2;vertical-align:middle;color:#111;text-align:left;word-break:break-all;}
+        .npw-report-card .chart-detail th{background:#f5f5f5;font-weight:700;white-space:nowrap;}
+        .npw-report-card .chart-detail .cn-col{min-width:260px;white-space:normal;word-break:break-word;}
         .npw-report-card .chart-detail a{color:#1d4ed8;}
         .npw-report-card .npw-mini-btn{font-size:11px;padding:2px 6px;border:1px solid #1976d2;border-radius:4px;background:#fff;color:#1976d2;cursor:pointer;}
         .npw-report-card .npw-mini-btn:hover{background:#1976d2;color:#fff;}
@@ -230,126 +214,6 @@
         .npw-report-card .npw-spark canvas{display:block;width:100%!important;height:100%!important;}
         .npw-report-card .npw-cell-map{text-align:center;padding:2px!important;}
         .npw-report-card .adder-map-thumb{width:184px;max-width:184px;height:auto;border:1px solid #bbb;background:#fafafa;object-fit:contain;display:block;margin:0 auto;cursor:zoom-in;}
-        .emst-btn{padding:4px 12px;border:1px solid #1976d2;border-radius:6px;background:#fff;color:#1976d2;font-size:12px;font-weight:700;cursor:pointer;}
-        .emst-btn:hover{background:#1976d2;color:#fff;}
-        /* ===== EMST 明細（照抄 OCAP.aspx 的 CSS，全部限定在 #detail-modal，避免與本頁 .card/.status 衝突）===== */
-        #detail-modal[hidden], #detail-modal [hidden] { display: none !important; }
-        #detail-modal .card { margin: 0; }
-#detail-modal button.ghost {
-  background: #fff;
-  color: #1e88e5;
-  border: 1px solid #cfd7e3;
-  padding: 6px 12px;
-}
-#detail-modal button.ghost:hover { background: #f0f6fd; }
-
-/* ===== 狀態訊息 ===== */
-#detail-modal .status { font-size: 13px; color: #6b7684; }
-#detail-modal .status.error { color: #c62828; }
-#detail-modal .status.ok { color: #2e7d32; }
-#detail-modal .status.warn { color: #b26a00; }
-#detail-modal {
-  position: fixed; inset: 0; z-index: 1000;
-  background: rgba(15, 23, 42, .55);
-  display: flex; align-items: flex-start; justify-content: center;
-  padding: 24px 16px; overflow: auto;
-}
-#detail-modal .modal {
-  background: #fff; border-radius: 12px; width: 100%; max-width: 1400px;
-  box-shadow: 0 24px 64px rgba(2, 6, 23, .35);
-  overflow: hidden;
-}
-#detail-modal .modal-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 12px 18px; background: linear-gradient(135deg, #1e88e5, #1565c0); color: #fff;
-}
-#detail-modal .modal-head h3 { margin: 0; font-size: 16px; font-weight: 600; word-break: break-all; }
-#detail-modal .modal-head .sub { font-size: 12px; opacity: .9; }
-#detail-modal .modal-head .block {
-  display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .5px;
-  padding: 1px 8px; border-radius: 999px; margin-right: 8px; vertical-align: middle;
-  background: rgba(255,255,255,.22); color: #fff;
-}
-#detail-modal .modal-head .block.non-adder { background: #ffd54f; color: #4a3200; }
-#detail-modal .modal-close {
-  background: transparent; border: 0; color: #fff; font-size: 26px; line-height: 1;
-  padding: 0 4px; cursor: pointer;
-}
-#detail-modal .modal-close:hover { background: rgba(255,255,255,.15); }
-#detail-modal .modal-body { padding: 16px 18px 20px; }
-
-#detail-modal .info-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 10px 18px; margin-bottom: 16px;
-}
-#detail-modal .info-grid .k { font-size: 11px; color: #6b7684; letter-spacing: .3px; }
-#detail-modal .info-grid .v { font-size: 13px; color: #26303d; word-break: break-all; min-height: 20px; }
-#detail-modal .info-grid .v.pending { color: #98a2b3; }
-#detail-modal .info-grid .wide { grid-column: span 2; }
-#detail-modal .wc-line { display: flex; gap: 8px; align-items: baseline; font-size: 12px; white-space: nowrap; }
-#detail-modal .wc-line .wc-eq { font-family: Consolas, "Courier New", monospace; color: #45505f; min-width: 128px; }
-#detail-modal .wc-line .wc-meter { color: #6b7684; min-width: 120px; }
-#detail-modal .wc-line .wc-val { font-weight: 600; }
-#detail-modal .wc-line .wc-spec { color: #6b7684; }
-#detail-modal .wc-line.hit .wc-eq { color: #1565c0; font-weight: 600; }   /* 該筆 chart 經過的 chamber */
-#detail-modal .wc-line.over .wc-val { color: #c62828; }                    /* 已達或超過 SPEC */
-#detail-modal .wc-note { font-size: 11px; color: #98a2b3; margin-top: 4px; }
-
-#detail-modal .detail-grid {
-  display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: 14px;
-}
-#detail-modal .detail-grid.non-adder { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
-/* 有對位置卡片時多一欄 */
-#detail-modal .detail-grid.with-wm { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
-#detail-modal .detail-grid.non-adder.with-wm { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }
-@media (max-width: 1100px) { #detail-modal .detail-grid.with-wm, #detail-modal .detail-grid.non-adder.with-wm { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 960px) { #detail-modal .detail-grid, #detail-modal .detail-grid.non-adder, #detail-modal .detail-grid.with-wm, #detail-modal .detail-grid.non-adder.with-wm { grid-template-columns: 1fr; } }
-
-/* 內嵌的對位置圖：WaferMatch.html?embed=1，畫面是 600x850 直式 */
-#detail-modal .wm-inline { width: 100%; aspect-ratio: 600 / 850; border: 1px solid #e3e8ef; border-radius: 8px; background: #fafbfd; display: block; }
-#detail-modal .wm-inline.blank { display: none; }
-#detail-modal .card {
-  border: 1px solid #e3e8ef; border-radius: 10px; padding: 12px; background: #fff;
-  display: flex; flex-direction: column; min-width: 0;
-}
-#detail-modal .card h4 {
-  margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #45505f;
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-}
-#detail-modal .card h4 small { font-weight: 400; color: #98a2b3; font-size: 11px; }
-#detail-modal .spark { position: relative; width: 100%; height: 260px; }
-#detail-modal .spark-title { font-size: 12px; font-weight: 700; color: #0f4aa8; margin: 6px 0 2px; }
-#detail-modal .spark-title .cn { color: #555; font-weight: 400; margin-left: 6px; }
-#detail-modal .spark-title .me { color: #c00; margin-left: 6px; }
-#detail-modal .spark canvas { display: block; width: 100% !important; height: 100% !important; }
-#detail-modal .map-box {
-  display: flex; align-items: center; justify-content: center;
-  min-height: 320px; background: #fafbfd; border: 1px dashed #dfe5ee; border-radius: 8px;
-  color: #98a2b3; font-size: 13px; text-align: center; padding: 8px;
-}
-#detail-modal .map-box img {
-  max-width: 100%; max-height: 420px; display: block; border: 1px solid #cfd7e3; background: #fff;
-}
-#detail-modal .map-box a { display: block; }
-#detail-modal .map-box a.zoom img { cursor: zoom-in; }
-#detail-modal .map-box a.wm img { cursor: crosshair; }
-#detail-modal .map-hint { font-size: 11px; color: #98a2b3; margin-top: 6px; text-align: center; }
-/* EMST 填寫區塊 */
-#detail-modal .emst { margin-top: 14px; }
-#detail-modal .emst-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
-@media (max-width: 960px) { #detail-modal .emst-grid { grid-template-columns: 1fr; } }
-#detail-modal .emst-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #6b7684; }
-#detail-modal .emst-grid label.full { grid-column: 1 / -1; }
-#detail-modal .emst-grid input, #detail-modal .emst-grid textarea {
-  font: inherit; font-size: 13px; padding: 7px 10px;
-  border: 1px solid #cfd7e3; border-radius: 6px; color: #26303d; background: #fff;
-}
-#detail-modal .emst-grid textarea { resize: vertical; min-height: 64px; }
-#detail-modal .emst-grid input:focus, #detail-modal .emst-grid textarea:focus { outline: none; border-color: #1e88e5; box-shadow: 0 0 0 3px rgba(30,136,229,.12); }
-#detail-modal .emst-actions { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
-#detail-modal .emst-actions .status { margin-left: auto; }
-        #detail-modal .emst { margin-top: 14px; }
         .npw-report-card .dup-chart{background:#ffe19a!important;}
         .npw-report-card .dim-row{background:#d9d9d9!important;}
         .npw-report-card .inline-empty{padding:8px 10px;color:#666;font-size:12px;background:#fff;border:1px dashed #999;}
@@ -357,7 +221,7 @@
         <section id="sec-weekly">
         <div class="card npw-report-card">
             <div class="npw-toolbar">
-                <h2 style="margin:0;">TF2/T_EQ1 AMAT daily all NPW alarm dashboard</h2>
+                <h2 style="margin:0;">NPW Alarm 週報</h2>
                 <label for="pickDate">選擇日期</label>
                 <span class="npw-date-wrap">
                     <input id="pickDate" type="date" />
@@ -371,47 +235,170 @@
                     </button>
                 </span>
                 <span class="npw-week-hint" id="weekHint"></span>
-                <span class="npw-ent-filter" id="entFilter" title="只顯示指定 Entity 的 alarm">
-                    <button type="button" data-ent="" class="on">全部</button>
-                    <button type="button" data-ent="NISACVD">NISACVD</button>
-                    <button type="button" data-ent="SACVD">SACVD</button>
-                </span>
-                <span class="npw-sort" id="sortBox" title="表格排序（也可直接點表頭 Tool_name / ALARM 日期）">
-                    排序
-                    <select id="sortKey">
-                        <option value="">預設（次數多→少）</option>
-                        <option value="tool">Tool_name</option>
-                        <option value="ts">Alarm 時間</option>
-                    </select>
-                    <button type="button" id="sortDir" title="切換升冪 / 降冪">▲ 升冪</button>
-                </span>
                 <button id="reloadBtn" type="button">重新整理</button>
                 <span id="status" class="npw-status">資料載入中...</span>
-                <span id="portMeta" class="npw-port-meta" title="Port 對應結果由伺服器快取，按「重新整理」會強制重新查詢"></span>
             </div>
             <div id="error" class="npw-error" style="display:none;"></div>
 
+            <!-- ========== ADDER ========== -->
+            <div class="report-scroll">
+            <table class="report" id="tblAdder">
+                <colgroup>
+                    <col class="entity">
+                    <col class="date"><col class="date"><col class="date"><col class="date"><col class="date"><col class="date"><col class="date">
+                    <col class="statS"><col class="statM"><col class="statS"><col class="statS">
+                    <col class="statS"><col class="statS"><col class="statM">
+                </colgroup>
+                <thead>
+                    <tr><th class="section-title" colspan="15">ADDER</th></tr>
+                    <tr>
+                        <th class="h-green">Entity</th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-amber">Alarm<br/>Counts</th>
+                        <th class="h-amber">Over Weekly to<br/>Day Count</th>
+                        <th class="h-amber">Weekly to<br/>Day Target</th>
+                        <th class="h-amber">Weekly<br/>Target Count</th>
+                        <th class="h-amber">Alarm<br/>rate</th>
+                        <th class="h-amber">Weekly<br/>Target Rate</th>
+                        <th class="h-amber">Total Monitor<br/>Count</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr data-entity="NISACVD">
+                        <td class="left entity-cell">NISACVD</td>
+                        <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                        <td>0</td>
+                        <td class="barcell"><span class="bar"></span><span class="txt">0</span></td>
+                        <td>0</td><td>0</td>
+                        <td>0%</td><td>0%</td><td>0</td>
+                    </tr>
+                    <tr data-entity="SACVD">
+                        <td class="left entity-cell">SACVD</td>
+                        <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                        <td>0</td>
+                        <td class="barcell"><span class="bar"></span><span class="txt">0</span></td>
+                        <td>0</td><td>0</td>
+                        <td>0%</td><td>0%</td><td>0</td>
+                    </tr>
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td class="total-label" colspan="8">Total Alarm</td>
+                        <td id="adderTotalAlarm">0</td>
+                        <td class="total-good" colspan="2" id="adderTotalAlarmRate">0%</td>
+                        <td></td><td></td>
+                        <td class="total-warn" colspan="2" id="adderTotalWeeklyTargetRate">0%</td>
+                    </tr>
+                </tfoot>
+            </table>
+            </div>
             <div id="adderChartDetail"></div>
 
+            <!-- ========== NON-ADDER ========== -->
+            <div class="report-scroll">
+            <table class="report" id="tblNonAdder">
+                <colgroup>
+                    <col class="entity">
+                    <col class="date"><col class="date"><col class="date"><col class="date"><col class="date"><col class="date"><col class="date">
+                    <col class="statS"><col class="statM"><col class="statS"><col class="statS">
+                    <col class="statS"><col class="statS"><col class="statM">
+                </colgroup>
+                <thead>
+                    <tr><th class="section-title" colspan="15">NON-ADDER</th></tr>
+                    <tr>
+                        <th class="h-green">Entity</th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-green date-head"></th>
+                        <th class="h-amber">Alarm<br/>Counts</th>
+                        <th class="h-amber">Over Weekly to<br/>Day Count</th>
+                        <th class="h-amber">Weekly to<br/>Day Target</th>
+                        <th class="h-amber">Weekly<br/>Target Count</th>
+                        <th class="h-amber">Alarm<br/>rate</th>
+                        <th class="h-amber">Weekly<br/>Target Rate</th>
+                        <th class="h-amber">Total Monitor<br/>Count</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr data-entity="NISACVD">
+                        <td class="left entity-cell">NISACVD</td>
+                        <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                        <td>0</td>
+                        <td class="barcell"><span class="bar"></span><span class="txt">0</span></td>
+                        <td>0</td><td>0</td>
+                        <td>0%</td><td>0%</td><td>0</td>
+                    </tr>
+                    <tr data-entity="SACVD">
+                        <td class="left entity-cell">SACVD</td>
+                        <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                        <td>0</td>
+                        <td class="barcell"><span class="bar"></span><span class="txt">0</span></td>
+                        <td>0</td><td>0</td>
+                        <td>0%</td><td>0%</td><td>0</td>
+                    </tr>
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td class="total-label" colspan="8">Total Alarm</td>
+                        <td id="nonAdderTotalAlarm">0</td>
+                        <td class="total-good" colspan="2" id="nonAdderTotalAlarmRate">0%</td>
+                        <td></td><td></td>
+                        <td class="total-warn" colspan="2" id="nonAdderTotalWeeklyTargetRate">0%</td>
+                    </tr>
+                </tfoot>
+            </table>
+            </div>
             <div id="nonAdderChartDetail"></div>
         </div>
+        </section>
+
+        <section id="sec-downchart" hidden>
+            <div class="dc-toolbar">
+                <button id="dcPrev" type="button">◀ 上週</button>
+                <input id="dcDate" type="date" />
+                <button id="dcNext" type="button">下週 ▶</button>
+                <span id="dcWeek" class="npw-week-hint"></span>
+            </div>
+            <div id="downAdderSummary" style="display:flex;gap:24px;flex-wrap:wrap;margin:8px 0 16px;"></div>
+            <div id="downSchedule"></div>
         </section>
     </div>
 
     <script>
+    // 上方區塊切換：NPW Alarm 週報 / down chart 作業區
+    (function(){
+        const btns=[...document.querySelectorAll('.seg-btn')];
+        const secs={weekly:document.getElementById('sec-weekly'),downchart:document.getElementById('sec-downchart')};
+        function show(name){
+            for(const k in secs){if(secs[k])secs[k].hidden=(k!==name);}
+            btns.forEach(b=>b.classList.toggle('active',b.getAttribute('data-sec')===name));
+        }
+        btns.forEach(b=>b.addEventListener('click',()=>show(b.getAttribute('data-sec'))));
+    })();
+    </script>
+
+    <script>
     // NPW Alarm 週報：沿用原工具(TF2_NPW.html)的判讀邏輯，資料來源改為
-    // EQ_NPW_all_dashboard.aspx?op=alarm（DB: GPTDB_USPC.dbo.TF2_NPW_CHART）。
+    // NPW_Alarm.aspx?op=alarm（DB: GPTDB_USPC.dbo.TF2_NPW_CHART）。
     (function () {
-        // 自我參照目前頁面（EQ_NPW_all_dashboard.aspx；TF1 版為 NPW_Alarm_TF1.aspx），讓 TF1/TF2 各自打自己的後端
-        const PAGE = location.pathname.split('/').pop() || 'EQ_NPW_all_dashboard.aspx';
+        // 自我參照目前頁面（NPW_Alarm.aspx 或 NPW_Alarm_TF1.aspx），讓 TF1/TF2 各自打自己的後端
+        const PAGE = location.pathname.split('/').pop() || 'NPW_Alarm.aspx';
         // ===== 日期工具 =====
         function toISODateLocal(d){const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),dd=String(d.getDate()).padStart(2,'0');return `${y}-${m}-${dd}`;}
         function fmtYMD(d){const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),dd=String(d.getDate()).padStart(2,'0');return `${y}/${m}/${dd}`;}
         function fmtYMDDash(d){const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),dd=String(d.getDate()).padStart(2,'0');return `${y}-${m}-${dd}`;}
         // 以「選擇日往前的禮拜二」為第一天
-        // 資料區間改為「每日」：起點即所選日期本身（原為該週的週二）。
-        // 後端 op=alarm / op=port 也改為單日範圍，其餘沿用週版的迴圈皆無害。
-        function startTuesdayFor(sel){return new Date(sel.getFullYear(),sel.getMonth(),sel.getDate());}
+        function startTuesdayFor(sel){const d=new Date(sel.getFullYear(),sel.getMonth(),sel.getDate());const diff=((d.getDay()-2)+7)%7;d.setDate(d.getDate()-diff);return d;}
         function getWeekNumber(d){const date=new Date(d.getFullYear(),d.getMonth(),d.getDate());const dayNr=(date.getDay()+6)%7;date.setDate(date.getDate()-dayNr+3);const ft=new Date(date.getFullYear(),0,4);const fd=(ft.getDay()+6)%7;ft.setDate(ft.getDate()-fd+3);return 1+Math.round((date-ft)/(7*24*3600*1000));}
 
         function setHeadersByPickedDate(picked){
@@ -437,12 +424,9 @@
         let chartAlarmSeq={};  // key|chartKey -> Set(CHART_SEQ)
         let chartProcUnit={};  // key|chartKey -> PROCESSUNIT
         let chartPort={};      // key|chartKey -> Set(PORTID)（來自 ews_lothist，背景載入）
-        let chartMon={};       // key|chartKey -> Set(MONITOR_TYPE)（欄位顯示用）
         let chartAlarmMean={}; // key|chartKey -> MEAN_VALUE (代表 alarm 點，與 CHART_SEQ 同一筆)
         let chartAlarmWafer={};// key|chartKey -> WAFER (同一筆代表 alarm 點)
         let chartParameter={}; // key|chartKey -> PARAMETER (profile myParaList 用)
-        let chartAlarmTotal={};// key -> { CHART_ID||CHART_NAME -> 當天該 chart 的 alarm 筆數 }（表格列已拆到 CHART_SEQ，次數仍顯示整張 chart 的合計）
-        let chartAlarmTs={};   // key|chartKey -> UPDATE_TIME 完整時間 yyyy-MM-dd HH:mm:ss（排序與顯示用）
         function setStatus(t,c){const s=document.getElementById('status');s.textContent=t||'';if(c)s.style.color=c;}
         function showError(t){const e=document.getElementById('error');e.textContent=t||'';e.style.display=t?'block':'none';}
 
@@ -473,7 +457,7 @@
             const days=[];
             for(let i=0;i<7;i++){const d=new Date(start.getFullYear(),start.getMonth(),start.getDate());d.setDate(start.getDate()+i);days.push(fmtYMDDash(d));}
             const stats={};
-            chartAlarmStats={};chartAlarmDateStats={};chartMeasurePu={};chartAlarmSeq={};chartProcUnit={};chartAlarmMean={};chartAlarmWafer={};chartParameter={};chartPort={};chartMon={};chartAlarmTotal={};chartAlarmTs={};
+            chartAlarmStats={};chartAlarmDateStats={};chartMeasurePu={};chartAlarmSeq={};chartProcUnit={};chartAlarmMean={};chartAlarmWafer={};chartParameter={};chartPort={};
             function entOf(pu){if(!pu)return null;const s=String(pu).toUpperCase();const i=s.indexOf('-');return i===-1?s:s.substring(0,i);}
 
             for(const row of rawData){
@@ -490,7 +474,7 @@
                 const CT=String(row.CHART_TYPE||'').trim().toUpperCase();
                 const CN=row.CHART_NAME||'';
                 const CID=row.CHART_ID||'';
-                // CHART_DESC = Engineering 的 chart 一律列入（ADDER / NON-ADDER 都不排除）
+                const isEng=String(row.CHART_DESC||'').trim().toUpperCase()==='ENGINEERING';
                 const alarmCnt=Number(row.ALARM_COUNT)||0;
 
                 if(!stats[entity])stats[entity]={daily:{},sum:{alarmAdder:0,alarmNonAdder:0,totalMonAdder:0,totalMonNonAdder:0}};
@@ -500,15 +484,16 @@
 
                 const MON=1; // DB 無 MON_CNT，一列算 1（同原工具預設）
 
-                // Total Monitor Count（MONITOR_TYPE=NORMAL/PM）
-                if(MT==='NORMAL'||MT==='PM'){
+                // Total Monitor Count（MONITOR_TYPE=NORMAL/PM 且非 Engineering）
+                if((MT==='NORMAL'||MT==='PM')&&!isEng){
                     if(CT==='C-C'){ds.totalMonAdder+=MON;es.sum.totalMonAdder+=MON;}
                     else if(CT==='XBAR'){ds.totalMonNonAdder+=MON;es.sum.totalMonNonAdder+=MON;}
                 }
 
-                // Alarm 條件（MONITOR_TYPE 改為 all，不再篩選；型別另以欄位顯示）
-                // DOWN 紀錄的 ALARM_COUNT 多為 0，但仍要列出：DOWN 一律視為要顯示的列
-                if(!(alarmCnt>=1)&&MT!=='DOWN')continue;
+                // Alarm 條件
+                if(MT!=='NORMAL'&&MT!=='PM')continue;
+                if(!(alarmCnt>=1))continue;
+                if(isEng)continue;
 
                 let isAdder;
                 if(CT==='C-C'){isAdder=true;ds.alarmAdder+=1;es.sum.alarmAdder+=1;}
@@ -518,16 +503,11 @@
                 // Chart 層級 alarm 統計
                 const key=fmtYMDDash(start)+'|'+entity+'|'+(isAdder?'ADDER':'NON_ADDER');
                 if(!chartAlarmStats[key])chartAlarmStats[key]={};
-                // 同一張 chart 當天可能 alarm 多次（不同 CHART_SEQ）：每一筆各自一列，key 含 CHART_SEQ
-                const SEQ=String(row.CHART_SEQ==null?'':row.CHART_SEQ).trim();
-                const ck=CID+'||'+CN+'||'+SEQ;
+                const ck=CID+'||'+CN;
                 chartAlarmStats[key][ck]=(chartAlarmStats[key][ck]||0)+1;
-                {if(!chartAlarmTotal[key])chartAlarmTotal[key]={};const tk=CID+'||'+CN;chartAlarmTotal[key][tk]=(chartAlarmTotal[key][tk]||0)+1;}
                 if(!chartAlarmDateStats[key])chartAlarmDateStats[key]={};
                 if(!chartAlarmDateStats[key][ck])chartAlarmDateStats[key][ck]=new Set();
                 chartAlarmDateStats[key][ck].add(ut);
-                {const ts=String(row.UPDATE_TS||'').replace('T',' ');if(ts&&(!chartAlarmTs[key+'|'+ck]||ts>chartAlarmTs[key+'|'+ck]))chartAlarmTs[key+'|'+ck]=ts;}
-                {const mk=key+'|'+ck;if(!chartMon[mk])chartMon[mk]=new Set();if(MT)chartMon[mk].add(MT);}
                 if(row.MEASUREPU!=null&&String(row.MEASUREPU).trim()!=='')chartMeasurePu[key+'|'+ck]=String(row.MEASUREPU);
                 if(row.PROCESSUNIT!=null)chartProcUnit[key+'|'+ck]=String(row.PROCESSUNIT);
                 {const plk=_portLookup[String(row.LOT||'')+'|'+ut+'|'+(isAdder?'A':'N')];if(plk&&plk.size){const pk=key+'|'+ck;if(!chartPort[pk])chartPort[pk]=new Set();plk.forEach(p=>chartPort[pk].add(p));}}
@@ -543,7 +523,6 @@
 
         function updateTableByStats(tableId,stats,days,isAdder,picked){
             const tbl=document.getElementById(tableId);
-            if(!tbl)return;  // 計數表格已移除，安全略過
             const tbody=tbl.querySelector('tbody');
             const rows=tbody.querySelectorAll('tr[data-entity]');
 
@@ -648,25 +627,14 @@
         let _portLookup={};      // 'LOT|yyyy-mm-dd' -> Set(PORTID)
         let _portsLoading=false;
         let _portSeq=0;          // 防止換週後舊回應覆蓋新資料
-        // 伺服器端有快取（cache/port/<日期>.json）：第一個人查完，其他人直接拿；
-        // force=true（按「重新整理」）帶 nocache=1 強制重查 DB 並更新快取
-        function setPortMeta(data){
-            const el=document.getElementById('portMeta');if(!el)return;
-            if(!data){el.textContent='';return;}
-            const t=String(data.cachedAt||'').substring(11,16);
-            el.textContent='Port：'+(data.cached?'快取 '+t+(data.stale?'（背景更新中）':''):'即時查詢 '+t);
-        }
-        async function loadPorts(picked,force){
+        async function loadPorts(picked){
             const seq=++_portSeq;
             _portLookup={};_portsLoading=true;
-            setPortMeta(null);
             try{
                 const qs=new URLSearchParams({op:'port',date:toISODateLocal(picked)});
-                if(force)qs.set('nocache','1');
                 const res=await fetch(PAGE+'?'+qs.toString(),{cache:'no-store'});
                 const data=await res.json();
                 if(seq!==_portSeq)return;
-                if(data.ok)setPortMeta(data);
                 if(data.ok)for(const r of (data.rows||[])){
                     // key 含 BLK（A=ADDER/N=NON-ADDER）：NON-ADDER 只用 LOTID+日期對應
                     //（不比 RECIPE/PPID），同一 LOT 同日兩區塊的 port 集合可能不同
@@ -692,12 +660,15 @@
                 let ut=row.UPDATE_TIME;if(!ut)continue;
                 if(typeof ut==='string'){ut=ut.substring(0,10);}else{const j=new Date(ut);if(isNaN(j.getTime()))continue;ut=fmtYMDDash(j);}
                 if(!days.includes(ut))continue;
-                if(!(Number(row.ALARM_COUNT)>=1)&&String(row.MONITOR_TYPE||'').toUpperCase()!=='DOWN')continue;
+                const MT=String(row.MONITOR_TYPE||'').toUpperCase();
+                if(MT!=='NORMAL'&&MT!=='PM')continue;
+                if(!(Number(row.ALARM_COUNT)>=1))continue;
+                if(String(row.CHART_DESC||'').trim().toUpperCase()==='ENGINEERING')continue;
                 const CT=String(row.CHART_TYPE||'').trim().toUpperCase();
                 let isAdder;if(CT==='C-C')isAdder=true;else if(CT==='XBAR')isAdder=false;else continue;
                 const plk=_portLookup[String(row.LOT||'')+'|'+ut+'|'+(isAdder?'A':'N')];
                 if(!plk||!plk.size)continue;
-                const pk=fmtYMDDash(start)+'|'+entity+'|'+(isAdder?'ADDER':'NON_ADDER')+'|'+(row.CHART_ID||'')+'||'+(row.CHART_NAME||'')+'||'+String(row.CHART_SEQ==null?'':row.CHART_SEQ).trim();
+                const pk=fmtYMDDash(start)+'|'+entity+'|'+(isAdder?'ADDER':'NON_ADDER')+'|'+(row.CHART_ID||'')+'||'+(row.CHART_NAME||'');
                 if(!chartPort[pk])chartPort[pk]=new Set();
                 plk.forEach(p=>chartPort[pk].add(p));
             }
@@ -726,18 +697,16 @@
         // ev: 週期事件 {items:'A+B', every:N天, from:'YYYY-MM-DD' 基準日}；
         //     某天若 (該天-基準日) 為 every 的整數倍即命中，連續跨週推算。
         // cells: 尚未提供週期規則者，暫用固定週樣板(鍵=週內第幾天,0=週二)。
-        const ITEM_ORDER=['HTSIN130_11','PEOX50A','5.5K','USG50','CHC 2K','DAILY2_PA','DAILY4_PA','D2_PA','D4_PA','DAILY_PA','FSPA','XFER','Weekly PA'];
+        const ITEM_ORDER=['HTSIN130_11','PEOX50A','5.5K','USG50','2K','CHC 2K','DAILY2_PA','DAILY4_PA','D2_PA','D4_PA','DAILY_PA','FSPA','XFER','Weekly PA'];
         function itemRank(t){const i=ITEM_ORDER.indexOf(t);return i<0?ITEM_ORDER.length-0.5:i;}
         const SCHEDULE=[
-            { title:'NISACVD', rows:[
+            { title:'NISA_SIN (HTSIN130_11 + PEOX50A)', rows:[
                 { name:'NISACVD-B01', shift:'日', ev:[ {items:'Weekly PA',every:7,from:'2026-06-17'}, {items:'XFER',every:2,from:'2026-06-17'}, {items:'HTSIN130_11+PEOX50A',every:3,from:'2026-06-17'} ] },
                 { name:'NISACVD-B06', shift:'日', ev:[ {items:'HTSIN130_11+PEOX50A+XFER',every:3,from:'2026-06-16'}, {items:'Weekly PA',every:7,from:'2026-06-16'} ] },
                 { name:'NISACVD-B07', shift:'日', ev:[ {items:'HTSIN130_11+PEOX50A+XFER',every:3,from:'2026-06-16'}, {items:'Weekly PA',every:7,from:'2026-06-18'} ] },
-                { name:'NISACVD-B08', shift:'夜', ev:[ {items:'HTSIN130_11+PEOX50A+XFER',every:3,from:'2026-06-17'}, {items:'Weekly PA',every:7,from:'2026-06-21'} ] },
-                { name:'NISACVD-B03', shift:'夜', ev:[ {items:'XFER',every:3,from:'2026-06-16'}, {items:'DAILY_PA',every:3,from:'2026-06-17'} ] },
-                { name:'NISACVD-B12', shift:'日', ev:[ {items:'XFER',every:3,from:'2026-06-17'}, {items:'DAILY_PA',every:3,from:'2026-06-17'} ] },
-                { name:'NISACVD-B13', shift:'夜', ev:[ {items:'XFER',every:3,from:'2026-06-16'}, {items:'DAILY_PA',every:3,from:'2026-06-16'} ] },
-                { name:'NISACVD-B14', shift:'日', ev:[ {items:'XFER',every:3,from:'2026-06-16'}, {items:'DAILY_PA',every:3,from:'2026-06-16'} ] },
+                { name:'NISACVD-B08', shift:'夜', ev:[ {items:'HTSIN130_11+PEOX50A+XFER',every:3,from:'2026-06-17'}, {items:'Weekly PA',every:7,from:'2026-06-21'} ] }
+            ]},
+            { title:'NISA_SIN4D4C (FSPA)', rows:[
                 { name:'NISACVD-B02', shift:'夜', ev:[ {items:'XFER',every:3,from:'2026-08-17'}, {items:'FSPA',every:3,from:'2026-08-18'}, {items:'Weekly PA',every:7,from:'2026-08-14'} ] },
                 { name:'NISACVD-B04', shift:'夜', ev:[ {items:'XFER',every:3,from:'2026-08-15'}, {items:'FSPA',every:3,from:'2026-08-17'}, {items:'Weekly PA',every:7,from:'2026-08-17'} ] },
                 { name:'NISACVD-B05', shift:'日', ev:[ {items:'XFER',every:3,from:'2026-08-18'}, {items:'FSPA',every:3,from:'2026-08-18'}, {items:'Weekly PA',every:7,from:'2026-08-17'} ] },
@@ -745,20 +714,27 @@
                 { name:'NISACVD-B10', shift:'日', ev:[ {items:'XFER',every:3,from:'2026-08-19'}, {items:'FSPA',every:3,from:'2026-08-19'}, {items:'Weekly PA',every:7,from:'2026-08-17'} ] },
                 { name:'NISACVD-B11', shift:'日', ev:[ {items:'XFER',every:3,from:'2026-08-17'}, {items:'FSPA',every:3,from:'2026-08-17'}, {items:'Weekly PA',every:7,from:'2026-08-18'} ] }
             ]},
-            { title:'SACVD (5.5K)', rows:[
+            { title:'NISA_USG (DAILY_PA)', rows:[
+                { name:'NISACVD-B03', shift:'夜', ev:[ {items:'XFER',every:3,from:'2026-06-16'}, {items:'DAILY_PA',every:3,from:'2026-06-17'} ] },
+                { name:'NISACVD-B12', shift:'日', ev:[ {items:'XFER',every:3,from:'2026-06-17'}, {items:'DAILY_PA',every:3,from:'2026-06-17'} ] },
+                { name:'NISACVD-B13', shift:'夜', ev:[ {items:'XFER',every:3,from:'2026-06-16'}, {items:'DAILY_PA',every:3,from:'2026-06-16'} ] },
+                { name:'NISACVD-B14', shift:'日', ev:[ {items:'XFER',every:3,from:'2026-06-16'}, {items:'DAILY_PA',every:3,from:'2026-06-16'} ] }
+            ]},
+            { title:'SACVD_HARP (5.5K)', rows:[
                 { name:'SACVD-B01', shift:'日', ev:[ {items:'5.5K',every:3,from:'2026-06-17'}, {items:'XFER',every:3,from:'2026-06-17'} ] },
                 { name:'SACVD-B04', shift:'夜', ev:[ {items:'5.5K',every:3,from:'2026-06-18'}, {items:'XFER',every:3,from:'2026-06-18'} ] },
                 { name:'SACVD-B06', shift:'夜', ev:[ {items:'5.5K',every:3,from:'2026-06-16'}, {items:'XFER',every:3,from:'2026-06-16'} ] },
                 { name:'SACVD-B08', shift:'日', ev:[ {items:'5.5K',every:3,from:'2026-06-18'}, {items:'XFER',every:3,from:'2026-06-18'} ] },
                 { name:'SACVD-B09', shift:'日', ev:[ {items:'5.5K',every:3,from:'2026-06-16'}, {items:'XFER',every:3,from:'2026-06-16'} ] },
-                { name:'SACVD-B10', shift:'日', ev:[ {items:'5.5K',every:3,from:'2026-06-16'}, {items:'XFER',every:3,from:'2026-06-16'} ] }
+                { name:'SACVD-B10', shift:'日', ev:[ {items:'5.5K',every:3,from:'2026-10-06'}, {items:'XFER',every:3,from:'2026-10-06'} ] }
             ]},
-            { title:'SACVD (USG50)', rows:[
+            { title:'SACVD_SA (USG50 / 2K)', rows:[
                 { name:'SACVD-B02', shift:'夜', ev:[ {items:'USG50',every:2,from:'2026-06-17'}, {items:'XFER',every:3,from:'2026-06-18'}, {items:'CHC 2K',every:3,from:'2026-06-18'} ] },
                 { name:'SACVD-B11', shift:'日', ev:[ {items:'USG50',every:2,from:'2026-06-16'}, {items:'XFER',every:3,from:'2026-06-17'} ] },
-                { name:'SACVD-B12', shift:'夜', ev:[ {items:'USG50',every:2,from:'2026-06-16'}, {items:'XFER',every:3,from:'2026-06-16'} ] }
+                { name:'SACVD-B12', shift:'夜', ev:[ {items:'USG50',every:2,from:'2026-06-16'}, {items:'XFER',every:3,from:'2026-06-16'} ] },
+                { name:'SACVD-B81', shift:'日', ev:[ {items:'XFER',every:3,from:'2026-10-02'}, {items:'2K',every:3,from:'2026-10-02'} ] }
             ]},
-            { title:'SACVD-B03B / B03C / B07A 只測 SABOX110 PA', rows:[
+            { title:'SACVD_SMT（B03B / B03C / B07A 只測 SABOX110 PA）', rows:[
                 { name:'SACVD-B03', shift:'日', ev:[ {items:'XFER',every:3,from:'2026-06-18'}, {items:'DAILY2_PA',every:2,from:'2026-06-16'}, {items:'DAILY4_PA',every:4,from:'2026-06-16'} ] },
                 { name:'SACVD-B05', shift:'夜', ev:[ {items:'XFER',every:3,from:'2026-06-16'}, {items:'D2_PA',every:2,from:'2026-06-17'}, {items:'D4_PA',every:4,from:'2026-06-19'} ] },
                 { name:'SACVD-B07', shift:'夜', ev:[ {items:'XFER',every:3,from:'2026-06-17'}, {items:'D2_PA',every:2,from:'2026-06-16'}, {items:'D4_PA',every:4,from:'2026-06-18'} ] }
@@ -900,7 +876,7 @@
                             out+='  '+ent+': Alarm '+ac+' / Monitor '+mon+'（rate '+rate+'），Weekly Target '+getWeeklyTargetCount(ent,isA)+'\n';
                             const key=fmtYMDDash(start)+'|'+ent+'|'+(isA?'ADDER':'NON_ADDER');
                             const cm=chartAlarmStats[key]||{},dm=chartAlarmDateStats[key]||{};
-                            Object.keys(cm).forEach(function(ck){const a=ck.split('||');const ds=dm[ck]?Array.from(dm[ck]).sort().join(','):'';out+='    - '+a[1]+'（ID '+a[0]+(a[2]?' SEQ '+a[2]:'')+'）次數'+cm[ck]+' 日期'+ds+'\n';});
+                            Object.keys(cm).forEach(function(ck){const a=ck.split('||');const ds=dm[ck]?Array.from(dm[ck]).sort().join(','):'';out+='    - '+a[1]+'（ID '+a[0]+'）次數'+cm[ck]+' 日期'+ds+'\n';});
                         });
                     });
                 }
@@ -951,41 +927,34 @@
             const start=startTuesdayFor(picked);
             const blockLabel=isAdder?'ADDER':'NON-ADDER';
             const entities=['NISACVD','SACVD'];
-            const chartNameIds={};   // CHART_NAME -> Set(CHART_ID)：同名不同 ID 才算重複 chart
+            const chartNameFreq={};
             const allRows=[];
 
             for(const entity of entities){
-                const key=fmtYMDDash(start)+'|'+entity+'|'+(isAdder?'ADDER':'NON_ADDER');
                 const chartMap=getChartAlarmDetail(start,entity,isAdder)||{};
                 const dateMap=getChartAlarmDateDetail(start,entity,isAdder)||{};
-                const totalMap=chartAlarmTotal[key]||{};
                 for(const ck in chartMap){
-                    // ck = CHART_ID||CHART_NAME||CHART_SEQ：同一 chart 當天多次 alarm 各自一列
-                    const [chartId,chartName,seqOfKey]=ck.split('||');
-                    const cnt=totalMap[chartId+'||'+chartName]||chartMap[ck];   // 次數 = 該 chart 當天合計
+                    const cnt=chartMap[ck];
+                    const [chartId,chartName]=ck.split('||');
                     const nameKey=(chartName||'').toString().trim().toUpperCase();
-                    if(nameKey){if(!chartNameIds[nameKey])chartNameIds[nameKey]=new Set();chartNameIds[nameKey].add(String(chartId||''));}
+                    if(nameKey)chartNameFreq[nameKey]=(chartNameFreq[nameKey]||0)+1;
                     const dateSet=dateMap[ck];
                     const dates=dateSet?Array.from(dateSet).sort():[];
-                    const mkey=key+'|'+ck;
+                    const mkey=fmtYMDDash(start)+'|'+entity+'|'+(isAdder?'ADDER':'NON_ADDER')+'|'+ck;
                     const measurePu=chartMeasurePu[mkey]||'';
                     const processUnit=chartProcUnit[mkey]||'';
                     const portSet=chartPort[mkey];
                     const ports=portSet?Array.from(portSet).sort().join(', '):'';
                     const seqSet=chartAlarmSeq[mkey];
-                    const chartSeq=seqOfKey||((seqSet&&seqSet.size)?Array.from(seqSet)[0]:'');
+                    const chartSeq=(seqSet&&seqSet.size)?Array.from(seqSet)[0]:'';
                     const pointValue=chartAlarmMean[mkey];
                     const wafer=chartAlarmWafer[mkey];
                     const parameter=chartParameter[mkey];
-                    const monTypes=chartMon[mkey]?Array.from(chartMon[mkey]).sort():[];
-                    const ts=chartAlarmTs[mkey]||'';
-                    allRows.push({entity,chartId,chartName,cnt,nameKey,dates,ports,monTypes,mkey,measurePu,processUnit,chartSeq,pointValue,wafer,parameter,ts});
+                    allRows.push({entity,chartId,chartName,cnt,nameKey,dates,ports,mkey,measurePu,processUnit,chartSeq,pointValue,wafer,parameter});
                 }
             }
 
-            // NON-ADDER 只保留 CHART_NAME 含 U% 或 RANGE 的 chart，其餘不列出
-            if(!isAdder)for(let i=allRows.length-1;i>=0;i--){if(!/RANGE|U%/i.test(String(allRows[i].chartName||'')))allRows.splice(i,1);}
-            if(allRows.length===0)return `<div class="inline-empty">${blockLabel}：本日 NISACVD / SACVD 無 Alarm 記錄。</div>`;
+            if(allRows.length===0)return `<div class="inline-empty">${blockLabel}：本週 NISACVD / SACVD 無 Alarm 記錄。</div>`;
 
             function entityOrder(e){if(e==='NISACVD')return 0;if(e==='SACVD')return 1;return 99;}
             allRows.sort((a,b)=>{
@@ -997,28 +966,25 @@
                 const ea=entityOrder(a.entity),eb=entityOrder(b.entity);
                 if(ea!==eb)return ea-eb;
                 if(b.cnt!==a.cnt)return b.cnt-a.cnt;
-                const nc=String(a.chartName||'').localeCompare(String(b.chartName||''));
-                if(nc!==0)return nc;
-                return (Number(a.chartSeq)||0)-(Number(b.chartSeq)||0);   // 同一 chart 多筆 alarm 依 CHART_SEQ 排
+                return String(a.chartName||'').localeCompare(String(b.chartName||''));
             });
 
-            const colCount=12;   // ADDER：…Trend/ADDER_Map/Measure/EMST；NON-ADDER：…Trend/Profile/Measure/EMST
-            let head=`<tr><th colspan="${colCount}">${blockLabel} - Chart Alarm Detail (${fmtYMDDash(start)})</th></tr>
-                <tr><th style="width:80px;">Entity</th><th style="width:110px;" class="sortable" data-sort="tool" title="點擊依 Tool_name 排序">Tool_name<span class="sort-ind"></span></th><th style="width:80px;">CHART_ID</th><th class="cn-col">CHART_NAME</th>
-                <th style="width:90px;text-align:center;">Monitor type</th><th style="width:70px;text-align:center;">Alarm 次數</th><th style="width:160px;" class="sortable" data-sort="ts" title="點擊依 Alarm 時間排序">ALARM 日期<span class="sort-ind"></span></th><th style="width:90px;">Port</th>`;
-            if(isAdder)head+=`<th style="width:380px;text-align:center;">Trend_Chart</th><th style="width:200px;text-align:center;">ADDER_Map</th><th style="width:110px;">Measure_Tool</th><th style="width:70px;text-align:center;">EMST 填寫</th>`;
-            else head+=`<th style="width:380px;text-align:center;">Trend_Chart</th><th style="width:200px;text-align:center;">Profile</th><th style="width:110px;">Measure_Tool</th><th style="width:70px;text-align:center;">EMST 填寫</th>`;
+            const colCount=isAdder?11:10;
+            let head=`<tr><th colspan="${colCount}">${blockLabel} - Chart Alarm Detail (W${getWeekNumber(start)})</th></tr>
+                <tr><th style="width:80px;">Entity</th><th style="width:110px;">Tool_name</th><th style="width:80px;">CHART_ID</th><th class="cn-col">CHART_NAME</th>
+                <th style="width:70px;text-align:center;">Alarm 次數</th><th style="width:160px;">ALARM 日期</th><th style="width:90px;">Port</th>`;
+            if(isAdder)head+=`<th style="width:380px;text-align:center;">Trend_Chart</th><th style="width:200px;text-align:center;">PRE_Map</th><th style="width:200px;text-align:center;">ADDER_Map</th><th style="width:110px;">Measure_Tool</th>`;
+            else head+=`<th style="width:380px;text-align:center;">Trend_Chart</th><th style="width:200px;text-align:center;">Profile</th><th style="width:110px;">Measure_Tool</th>`;
             head+=`</tr>`;
 
             let html=`<table class="chart-detail"><thead>${head}</thead><tbody>`;
             for(const r of allRows){
                 const url=buildChartUrl(r.chartId);
                 const nameHtml=url?`<a href="${url}" target="_blank" rel="noopener noreferrer">${escapeHtml(r.chartName||'')}</a>`:escapeHtml(r.chartName||'');
-                const dupByName=r.nameKey&&chartNameIds[r.nameKey]&&(chartNameIds[r.nameKey].size>=2);
+                const dupByName=r.nameKey&&(chartNameFreq[r.nameKey]>=2);
                 const dupByMultiDay=Array.isArray(r.dates)&&r.dates.length>=2;
                 const isDup=dupByName||dupByMultiDay;
-                // ALARM 日期：有完整時間就顯示到秒（每列已是單筆 alarm），否則只顯示日期
-                const datesText=r.ts?r.ts:((r.dates&&r.dates.length)?r.dates.join(', '):'');
+                const datesText=(r.dates&&r.dates.length)?r.dates.join(', '):'';
                 const nonAdderDim=(!isAdder)&&!/RANGE|U%/i.test(String(r.chartName||''));
                 const rowClass=isDup?'dup-chart':(nonAdderDim?'dim-row':'');
                 const cid=escapeHtml(r.chartId||''),cname=escapeHtml(r.chartName||'');
@@ -1032,28 +998,18 @@
                 const puInit=escapeHtml(parseMeasurePu(r.measurePu));
                 const previewCell=`<td class="npw-cell-preview"><div class="npw-spark" data-cid="${cid}" data-block="${isAdder?'A':'N'}"><canvas></canvas></div></td>`;
                 const measureCell=`<td><span class="map-info" ${da}>${puInit||'<span style="color:#999;">...</span>'}</span></td>`;
-                // EMST 填寫區：每筆 alarm 一顆按鈕，點擊以彈窗開 OCAP 明細頁（OCAP/OCAP.aspx 深連結）
-                const emstCell=`<td style="text-align:center;"><button type="button" class="emst-btn" data-pk="${escapeHtml(r.mkey)}" onclick="emstOpen(this)">EMST</button></td>`;
                 let extra='';
                 if(isAdder){
-                    // 主頁不顯示 PRE_Map（明細彈窗內仍有）
                     extra=previewCell+
+                          `<td class="npw-cell-map"><span class="pre-map" ${da} style="color:#999;">...</span></td>`+
                           `<td class="npw-cell-map"><span class="adder-map" ${da} ${wmAttr} style="color:#999;">...</span></td>`+
-                          measureCell+emstCell;
+                          measureCell;
                 }else{
                     const waferAttr=`data-wafer="${escapeHtml(r.wafer==null?'':String(r.wafer))}"`;
                     const profileCell=`<td class="npw-cell-map"><span class="profile-img" data-site="${site}" data-cid="${cid}" data-seq="${seq}" data-pv="${pv}" ${waferAttr} ${wmAttr} style="color:#999;">...</span></td>`;
-                    extra=previewCell+profileCell+measureCell+emstCell;
+                    extra=previewCell+profileCell+measureCell;
                 }
-                _emstRows[r.mkey]=Object.assign({isAdder},r);  // 供 EMST 明細彈窗取用該列資料
-                // Monitor type：PM/NORMAL 藍色、DOWN（及其他）黑色
-                const mtHtml=(r.monTypes||[]).map(t=>{
-                    const up=String(t).toUpperCase();
-                    const col=(up==='PM'||up==='NORMAL')?'#1976d2':'#111';
-                    return `<span style="color:${col};font-weight:700;">${escapeHtml(t)}</span>`;
-                }).join(', ');
-                html+=`<tr class="${rowClass}" data-entity="${escapeHtml(r.entity)}" data-tool="${escapeHtml(r.processUnit||'')}" data-ts="${escapeHtml(r.ts||(r.dates&&r.dates[0])||'')}" data-order="${allRows.indexOf(r)}"><td>${escapeHtml(r.entity)}</td><td>${escapeHtml(r.processUnit||'')}</td><td>${cid}</td><td class="cn-col">${nameHtml}</td>
-                    <td style="text-align:center;">${mtHtml}</td>
+                html+=`<tr class="${rowClass}"><td>${escapeHtml(r.entity)}</td><td>${escapeHtml(r.processUnit||'')}</td><td>${cid}</td><td class="cn-col">${nameHtml}</td>
                     <td style="text-align:center;">${escapeHtml(r.cnt)}</td><td>${escapeHtml(datesText)}</td><td class="port-cell" data-pk="${escapeHtml(r.mkey)}">${escapeHtml(r.ports||(_portsLoading?'...':''))}</td>${extra}</tr>`;
             }
             html+='</tbody></table>';
@@ -1063,9 +1019,7 @@
         // ===== Preview 趨勢圖（Chart.js）+ PRE/ADDER MAP / MeasurePU（沿用 refer.html proxy）=====
         let sparkInstances=[];
         // Map / MeasurePU 代理（與 refer.html 相同）。路徑相對於本頁，視部署位置調整。
-        // PRE/ADDER map + MeasurePU 改走本頁 op=mapinfo（同 SpcMapInfoProxy.ashx 的解析，
-        // 但結果在伺服器端快取：第一個人抓到後，其他人/重新整理都不再打 SPC）
-        const MAP_PROXY = PAGE + '?op=mapinfo';
+        const MAP_PROXY = 'TF2api/SpcMapInfoProxy.ashx';
 
         // NON-ADDER profile 單張 RAW 圖：由後端 op=profileimg 抓 contour 頁、擷取單張圖網址。
 
@@ -1215,8 +1169,7 @@
         // ===== Map/Profile：捲到才載入 + 去重 + 快取 + 限流 =====
         const MAP_CONC = 3;                 // 對目標伺服器的最大同時請求數
         let _mapActive = 0; const _mapQueue = [];
-        // front=true：插隊（明細彈窗要的圖優先於表格背景載入）
-        function _mapSchedule(fn,front){ return new Promise(res=>{ if(front)_mapQueue.unshift({fn,res}); else _mapQueue.push({fn,res}); _mapPump(); }); }
+        function _mapSchedule(fn){ return new Promise(res=>{ _mapQueue.push({fn,res}); _mapPump(); }); }
         function _mapPump(){
             while(_mapActive<MAP_CONC && _mapQueue.length){
                 const job=_mapQueue.shift(); _mapActive++;
@@ -1226,19 +1179,18 @@
         const _enc=encodeURIComponent;
         const _proxyCache={};   // SpcMapInfoProxy 結果（PRE/ADDER/MeasurePU 共用）
         const _profileCache={}; // op=profileimg 結果
-        // 表格與明細彈窗共用：同一張圖只向伺服器要一次（伺服器端另有跨使用者快取）
-        function fetchProxy(site,uchartId,chartSeq,pv,front){
+        function fetchProxy(site,uchartId,chartSeq,pv){
             const key=site+'|'+uchartId+'|'+chartSeq+'|'+pv;
             if(_proxyCache[key])return _proxyCache[key];
-            const url=MAP_PROXY+`&site=${_enc(site)}&uchart_id=${_enc(uchartId)}&chart_seq=${_enc(chartSeq)}&PointValue=${_enc(pv!==''?pv:'10')}`;
-            _proxyCache[key]=_mapSchedule(()=>fetch(url,{credentials:'include'}).then(r=>r.ok?r.json():null).catch(()=>null),front);
+            const url=MAP_PROXY+`?site=${_enc(site)}&uchart_id=${_enc(uchartId)}&chart_seq=${_enc(chartSeq)}&PointValue=${_enc(pv!==''?pv:'10')}`;
+            _proxyCache[key]=_mapSchedule(()=>fetch(url,{credentials:'include'}).then(r=>r.ok?r.json():null).catch(()=>null));
             return _proxyCache[key];
         }
-        function fetchProfile(site,cid,seq,pv,wafer,front){
+        function fetchProfile(site,cid,seq,pv,wafer){
             const key=site+'|'+cid+'|'+seq+'|'+pv+'|'+wafer;
             if(_profileCache[key])return _profileCache[key];
             const u=PAGE+'?op=profileimg&chartId='+_enc(cid)+'&chartSeq='+_enc(seq)+'&pointValue='+_enc(pv)+'&site='+_enc(site)+'&wafer='+_enc(wafer);
-            _profileCache[key]=_mapSchedule(()=>fetch(u,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null),front);
+            _profileCache[key]=_mapSchedule(()=>fetch(u,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null));
             return _profileCache[key];
         }
 
@@ -1270,7 +1222,7 @@
         }
         let _mapObserver=null;
         function setupLazyMaps(){
-            const els=[...document.querySelectorAll('#adderChartDetail .map-info, #adderChartDetail .adder-map, #nonAdderChartDetail .map-info, #nonAdderChartDetail .profile-img')];
+            const els=[...document.querySelectorAll('#adderChartDetail .map-info, #adderChartDetail .pre-map, #adderChartDetail .adder-map, #nonAdderChartDetail .map-info, #nonAdderChartDetail .profile-img')];
             if(_mapObserver)_mapObserver.disconnect();
             if(!('IntersectionObserver' in window)){ els.forEach(hydrateOne); return; } // 後備：一次載入
             _mapObserver=new IntersectionObserver((entries)=>{
@@ -1279,919 +1231,6 @@
             els.forEach(el=>_mapObserver.observe(el));
         }
 
-        // ===== EMST 填寫明細（照抄 OCAP.aspx 的明細 JS；資料源改接本頁 op；命名避免與本頁函式衝突）=====
-        const TREND_DAYS = 60;
-        const WM_VERSION = '2';
-        const EMST_NOTE_URL = PAGE + '?op=emst';
-        function $(id) { return document.getElementById(id); }
-        function dSetStatus(el, text, kind) { el.textContent = text; el.className = 'status' + (kind ? ' ' + kind : ''); }
-        // OCAP 的 callApi(action, params) → 本頁 op；回傳形狀對齊 OCAP 的期待
-        function callApi(action, params) {
-            params = params || {};
-            var enc = encodeURIComponent, url;
-            if (action === 'detail') url = PAGE + '?op=ocapdetail&uchart_id=' + enc(params.uchart_id) + '&chart_seq=' + enc(params.chart_seq);
-            else if (action === 'port') {
-                // 本頁的 Port 是整日批次背景載入：直接用表格該列已對到的 Port
-                var t = (_currentDetail && _currentDetail.row && _currentDetail.row.__tablePorts) || '';
-                return Promise.resolve({ ports: String(t).split(',').map(function (s) { return s.trim(); }).filter(Boolean) });
-            }
-            else if (action === 'chartdata') url = PAGE + '?op=chartdata&cids=' + enc(params.cid) + '&end=' + enc(params.end) + '&days=' + enc(params.days);
-            else if (action === 'profileimg') url = PAGE + '?op=profileimg&chartId=' + enc(params.uchart_id) + '&chartSeq=' + enc(params.chart_seq) + '&pointValue=' + enc(params.pointValue) + '&site=' + enc(params.site) + '&wafer=' + enc(params.wafer);
-            else if (action === 'wafercount') url = PAGE + '?op=wafercount&tool=' + enc(params.tool) + '&scope=' + enc(params.scope);
-            else return Promise.reject(new Error('unknown action ' + action));
-            url += '&_=' + Date.now();
-            return fetch(url, { cache: 'no-store' }).then(function (res) {
-                return res.json().catch(function () { throw new Error('HTTP ' + res.status + '：回應不是 JSON'); }).then(function (data) {
-                    if (!res.ok || data.error || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
-                    if (action === 'chartdata') {
-                        var pts = (data.series && data.series[String(params.cid)]) || [];
-                        var endD = new Date(String(params.end) + 'T00:00:00'); var startD = new Date(endD); startD.setDate(endD.getDate() - Number(params.days || 60));
-                        return { series: pts, start: fmtYMDDash(startD), end: String(params.end), elapsedMs: data.elapsedMs };
-                    }
-                    return data;
-                });
-            });
-        }
-        function fmtMs(ms) {
-          if (ms == null || ms === '') return '—';
-          ms = Number(ms);
-          if (!isFinite(ms)) return '—';
-          return ms >= 1000 ? (ms / 1000).toFixed(1) + ' s' : Math.round(ms) + ' ms';
-        }
-
-
-        var _detailSeq = 0;        // 防止快速切換時舊回應蓋掉新資料
-        var _sparkInstance = null; // 目前的 Chart.js 實例（本筆 alarm 的 chart）
-        var _sparkInstance2 = null; // S1/S2 對應 chart 的 Chart.js 實例
-        function dDestroySparks() {
-          if (_sparkInstance) { try { _sparkInstance.destroy(); } catch (e) {} _sparkInstance = null; }
-          if (_sparkInstance2) { try { _sparkInstance2.destroy(); } catch (e) {} _sparkInstance2 = null; }
-        }
-        // 由 CHART_NAME 推導 side 與 S1/S2 對應 chart 名稱：
-        //   ADDER：W1 <-> W2；NON-ADDER：dash 分隔、形如 AC2/BC2/B2 的段落尾數 1 <-> 2
-        function dSideOfName(name) {
-          var s = String(name || '').toUpperCase();
-          var m = s.match(/(^|[-_])W([12])(?=[-_]|$)/);
-          if (m) return 'S' + m[2];
-          var seg = s.split('-').find(function (x) { return /^[ABC]{1,3}[12]$/.test(x); });
-          return seg ? 'S' + seg.slice(-1) : '';
-        }
-        function dSiblingName(name) {
-          var s = String(name || '');
-          var m = s.match(/(^|[-_])W([12])(?=[-_]|$)/i);
-          if (m) { var o = m[2] === '1' ? '2' : '1'; return s.substring(0, m.index + m[1].length) + 'W' + o + s.substring(m.index + m[0].length); }
-          var parts = s.split('-');
-          for (var i = 0; i < parts.length; i++) {
-            if (/^[ABC]{1,3}[12]$/i.test(parts[i])) { parts[i] = parts[i].slice(0, -1) + (parts[i].slice(-1) === '1' ? '2' : '1'); return parts.join('-'); }
-          }
-          return '';
-        }
-        // 對應 chart 的 CHART_ID：先找當天主表資料，沒有再問伺服器（op=chartid）
-        function dFindChartId(name) {
-          try {
-            for (var i = 0; i < rawData.length; i++) if (String(rawData[i].CHART_NAME || '') === name && rawData[i].CHART_ID != null) return Promise.resolve(String(rawData[i].CHART_ID));
-          } catch (e) {}
-          return fetch(PAGE + '?op=chartid&name=' + encodeURIComponent(name) + '&_=' + Date.now(), { cache: 'no-store' })
-            .then(function (r) { return r.json(); })
-            .then(function (d) { return (d && d.ok && d.chartId) ? String(d.chartId) : null; })
-            .catch(function () { return null; });
-        }
-        var _currentDetail = null; // 目前明細（含 NPW 對應欄位），對角度時要用
-
-        function setText(id, value, pendingWhenEmpty) {
-          var el = $(id);
-          var text = value == null || String(value).trim() === '' ? '' : String(value);
-          el.textContent = text || (pendingWhenEmpty ? '—' : '—');
-          el.classList.remove('pending');
-        }
-
-        // MEASUREPU 顯示用：取 ^SP5^ 後面那段（如 KLA-Tencor^SP5^CUSFSCAN-B05 → CUSFSCAN-B05）；沿用 NPW
-        function parseMeasurePuDetail(s) {
-          if (s == null) return '';
-          var str = String(s);
-          var m = str.match(/\^SP5\^([^\^\s<]+)/i);
-          if (m) return m[1];
-          var i = str.lastIndexOf('^');
-          return i >= 0 ? str.substring(i + 1) : str;
-        }
-
-        // NPW 的 NON-ADDER：CHART_NAME 含 U% 或 RANGE（與 NPW 的判定相同；後面可能還接 -[Partition Eng] 之類的尾綴）
-        function isNonAdderName(chartName) {
-          return /U%|RANGE/i.test(String(chartName || ''));
-        }
-
-        // EMST 的 Tool 名稱：
-        //   ADDER     → Tool_name 原樣
-        //   NON-ADDER → Tool_name + RECIPE 最後一個 '-' 之後的尾碼（限 1~3 個英文字母），例如 SACVD-B06 + STIUSG5.5K_6.0-A → SACVD-B06A
-        //               Tool_name 本身已有 chamber 尾碼時不再加
-        function emstToolName(tool, recipe, block) {
-          tool = String(tool || '').trim().toUpperCase();
-          if (block !== 'N' || !tool) return tool;
-          if (/^[A-Z0-9]+-[A-Z]\d{1,2}[A-Z]+$/.test(tool)) return tool;
-          var r = String(recipe || '').trim();
-          var i = r.lastIndexOf('-');
-          if (i < 0) return tool;
-          var suffix = r.substring(i + 1).trim().toUpperCase();
-          if (!/^[A-Z]{1,3}$/.test(suffix)) return tool;
-          return tool + suffix;
-        }
-
-        // Tool_name 欄位：NON-ADDER 且 EMST Tool 不同時，一併標出
-        function setToolCell(baseTool, emstTool) {
-          var el = $('d-tool');
-          el.classList.remove('pending');
-          el.textContent = baseTool || '—';
-          if (emstTool && emstTool !== String(baseTool || '').toUpperCase()) {
-            el.textContent += '（EMST / wafer count 用 ' + emstTool + '）';
-          }
-        }
-
-        // 給 EMST 公版用的 wafer count 字串：一筆就只給數字，多筆用「EQPID: 數字」分號串起
-        // EMST 公版用的 wafer count 列：NISACVD 的計數器會同時列出 A-PM 與 B-PM，公版只填 B-PM 片數；
-        // 沒有 B-PM 列（非 NISACVD 或 MF）就照原本全部列
-        function emstWaferRows(rows) {
-          var b = (rows || []).filter(function (r) { return String(r.DISP_METERTYPE || '').toUpperCase() === 'B-PM'; });
-          return b.length ? b : (rows || []);
-        }
-
-        function waferCountSummary(rows) {
-          if (!rows || !rows.length) return '';
-          if (rows.length === 1) return fmtNum(rows[0].DATA_VAL);
-          return rows.map(function (r) { return r.DISP_EQPID + ': ' + fmtNum(r.DATA_VAL); }).join('; ');
-        }
-
-        // SPC 系統 site：OXSE-A 系列在 12AP14，其餘 12AP58（沿用 NPW）
-        function siteOf(processUnit) {
-          return String(processUnit || '').trim().toUpperCase().indexOf('OXSE-A') === 0 ? '12AP14' : '12AP58';
-        }
-
-        function openDetail(row) {
-          var seq = ++_detailSeq;
-          var block = (row.__isAdder === true) ? 'A' : (row.__isAdder === false ? 'N' : (isNonAdderName(row.CHART_NAME) ? 'N' : 'A'));  // 以表格的 ADDER/NON-ADDER 為準
-          var wmEnabled = true;  // 本頁無 section 概念：一律開對位置
-          _currentDetail = { row: row, npw: null, ports: [], block: block, wm: wmEnabled };
-
-          // 不開對角度的 section 把「點擊可對角度」提示藏起來
-          var hints = document.querySelectorAll('#detail-modal .wm-hint');
-          for (var h = 0; h < hints.length; h++) hints[h].hidden = !wmEnabled;
-
-          // ADDER 顯示 PRE_Map + ADDER_Map；NON-ADDER 顯示 Profile
-          $('d-block').textContent = block === 'N' ? 'NON-ADDER' : 'ADDER';
-          $('d-block').className = 'block' + (block === 'N' ? ' non-adder' : '');
-          $('d-grid').className = 'detail-grid' + (block === 'N' ? ' non-adder' : '') + (wmEnabled ? ' with-wm' : '');
-          $('d-card-premap').hidden = block === 'N';
-          $('d-card-addermap').hidden = block === 'N';
-          $('d-card-profile').hidden = block !== 'N';
-          $('d-card-wm').hidden = !wmEnabled;
-          _currentDetail.wmImg = null;
-          wmResetInline();
-
-          // 先用清單已有的資料填，等 API 回來再補
-          $('d-title').textContent = row.CHART_NAME || '(無 CHART_NAME)';
-          $('d-subtitle').textContent = (row.OWNERDEPT || '') + ' · ' + (row.CREATE_TIME || '');
-          setText('d-tool', row.PROCESSINGUNIT);
-          setText('d-ids', row.UCHART_ID + ' / ' + row.CHART_SEQ);
-          setText('d-lot', row.LOT);
-          setText('d-recipe', row.RECIPE);
-          setText('d-parameter', row.PARAMETER);
-          setText('d-status', row.STATUS);
-          setText('d-create', row.CREATE_TIME);
-          setText('d-owner', row.CHART_OWNER);
-
-          ['d-port', 'd-measure', 'd-wafer', 'd-mean', 'd-wafercount'].forEach(function (id) {
-            $(id).textContent = '載入中…';
-            $(id).className = 'v pending';
-          });
-          var wcEnabled = true;  // 一律查 wafer count
-          _currentDetail.wc = wcEnabled;
-          if (!wcEnabled) { $('d-wafercount').textContent = '—（此 section 尚未啟用）'; }
-          $('d-premap').innerHTML = '載入中…';
-          $('d-addermap').innerHTML = '載入中…';
-          $('d-profile').innerHTML = '載入中…';
-          $('d-trend-status').textContent = '載入中…';
-          $('d-trend-range').textContent = '';
-          $('d-trend2-status').textContent = '';
-          $('d-spark-title').textContent = '';
-          $('d-spark2-title').textContent = '';
-          $('d-spark2-wrap').hidden = true;
-          emstReset(row, block);
-
-          dDestroySparks();
-
-          $('detail-modal').hidden = false;
-          document.body.style.overflow = 'hidden';
-
-          var ids = { uchart_id: row.UCHART_ID, chart_seq: row.CHART_SEQ };
-          var endDate = String(row.CREATE_TIME || '').substring(0, 10);
-
-          // 各來源耗時（伺服器端 / 含網路），用來判斷慢在哪一段
-          _currentDetail.timing = {};
-          _currentDetail.markTiming = null;
-          $('d-timing').textContent = '';
-          var tStart = Date.now();
-          function markTiming(name, data) {
-            if (seq !== _detailSeq) return;
-            _currentDetail.timing[name] = { server: data && data.elapsedMs, total: Date.now() - tStart };
-            $('d-timing').textContent = '耗時：' + Object.keys(_currentDetail.timing).map(function (k) {
-              var t = _currentDetail.timing[k];
-              return k + ' ' + fmtMs(t.server) + '/' + fmtMs(t.total);
-            }).join(' · ') + '（伺服器/含等待）';
-          }
-          _currentDetail.markTiming = markTiming;
-
-          // 從表格開啟時已知 PointValue / site / wafer（與表格縮圖相同的 key），
-          // 不等明細查詢就先載 Map / Profile：直接命中表格已抓好的結果，立即顯示
-          _currentDetail.mapsStarted = false;
-          if (row.__pv !== undefined) {
-            _currentDetail.mapsStarted = true;
-            loadMaps(seq, {
-              UCHART_ID: row.UCHART_ID, CHART_SEQ: row.CHART_SEQ,
-              MEAN_VALUE: row.__pv, WAFER: row.__wafer, PROCESSUNIT: row.PROCESSINGUNIT
-            });
-          }
-
-          // 明細（含 NPW 對應欄位）；沒有表格資料時才在這之後叫 Map 代理
-          callApi('detail', ids)
-            .then(function (data) {
-              if (seq !== _detailSeq) return;
-              markTiming('明細', data);
-              var d = data.row || {};
-              _currentDetail.npw = d;
-              // 本頁的列資料沒有 LOT/RECIPE/STATUS/OWNER，改由明細回填（OCAP 是清單列自帶）
-              row.LOT = d.LOT; row.RECIPE = d.RECIPE; row.STATUS = d.STATUS; row.CREATE_TIME = d.CREATE_TIME || d.NPW_UPDATE_TIME;
-              row.CHART_OWNER = d.CHART_OWNER; row.OWNERDEPT = d.OWNERDEPT; row.PROCESSINGUNIT = row.PROCESSINGUNIT || d.PROCESSINGUNIT || d.PROCESSUNIT;
-              setText('d-lot', row.LOT); setText('d-recipe', row.RECIPE); setText('d-parameter', d.PARAMETER || row.PARAMETER);
-              setText('d-status', data.ocapFound ? row.STATUS : '（無 OCAP 紀錄）'); setText('d-create', row.CREATE_TIME); setText('d-owner', row.CHART_OWNER);
-              $('d-subtitle').textContent = (row.OWNERDEPT || '') + ' · ' + (row.CREATE_TIME || '');
-
-              // NPW 的 PROCESSUNIT 比 OCAP 的 PROCESSINGUNIT 完整（含 chamber 字母），有就用它
-              setText('d-wafer', d.WAFER);
-              setText('d-mean', d.MEAN_VALUE);
-
-              // EMST 用的 Tool：ADDER 直接用 Tool_name；NON-ADDER 用 Tool_name + RECIPE 最後一段尾碼（SACVD-B06 + …-A → SACVD-B06A）
-              var baseTool = d.PROCESSUNIT || d.PROCESSINGUNIT || row.PROCESSINGUNIT || '';
-              var recipe = d.RECIPE || row.RECIPE || '';
-              _currentDetail.emstTool = emstToolName(baseTool, recipe, block);
-              setToolCell(baseTool, _currentDetail.emstTool);
-              emstSetTool(_currentDetail.emstTool);
-
-              // Measure_Tool：OCAP 的 MEAS_EQUIPMENT 優先，其次 NPW 的 MEASUREPU，最後等 Map 代理
-              var meas = d.MEAS_EQUIPMENT || parseMeasurePuDetail(d.MEASUREPU);
-              if (meas) setText('d-measure', meas);
-
-              if (!_currentDetail.mapsStarted) loadMaps(seq, d);
-              // wafer count 也用 EMST Tool 查（NON-ADDER 會查到 RECIPE 尾碼那個 chamber）
-              if (wcEnabled) loadWaferCount(seq, _currentDetail.emstTool, recipe);
-              emstLoadSaved(seq);
-            })
-            .catch(function (err) {
-              if (seq !== _detailSeq) return;
-              $('d-premap').textContent = '明細載入失敗：' + err.message;
-              $('d-profile').textContent = '明細載入失敗：' + err.message;
-              $('d-addermap').textContent = '—';
-              ['d-measure', 'd-wafer', 'd-mean'].forEach(function (id) { setText(id, ''); });
-              // 明細失敗時退回用清單上的 PROCESSINGUNIT / RECIPE
-              _currentDetail.emstTool = emstToolName(row.PROCESSINGUNIT || '', row.RECIPE || '', block);
-              setToolCell(row.PROCESSINGUNIT || '', _currentDetail.emstTool);
-              emstSetTool(_currentDetail.emstTool);
-              if (wcEnabled) loadWaferCount(seq, _currentDetail.emstTool, row.RECIPE);
-              emstLoadSaved(seq);
-            });
-
-          // Port（跨庫查詢較慢）與 Trend chart 不依賴明細，平行載入
-          callApi('port', ids)
-            .then(function (data) {
-              if (seq !== _detailSeq) return;
-              markTiming('Port', data);
-              _currentDetail.ports = data.ports || [];
-              setText('d-port', _currentDetail.ports.join(', '));
-              wmRefreshInline();
-            })
-            .catch(function () {
-              if (seq !== _detailSeq) return;
-              setText('d-port', '');
-            });
-
-          // Trend：本筆 alarm 的 chart（上）＋ S1/S2 對應 chart（下），同時載入
-          var mySide = dSideOfName(row.CHART_NAME);
-          var sibName = dSiblingName(row.CHART_NAME);
-          var sibSide = sibName ? dSideOfName(sibName) : '';
-          $('d-spark-title').innerHTML = (mySide ? escapeHtml(mySide) : 'Chart') + '<span class="cn">' + escapeHtml(row.CHART_NAME || '') + '</span><span class="me">（本筆 alarm）</span>';
-          var sparkOpts = { block: block, uclLclPct: block === 'A' ? 0.10 : 0.01 };
-
-          callApi('chartdata', { cid: row.UCHART_ID, end: endDate, days: TREND_DAYS })
-            .then(function (data) {
-              if (seq !== _detailSeq) return;
-              markTiming('Trend', data);
-              var pts = data.series || [];
-              $('d-trend-range').textContent = data.start + ' ~ ' + data.end + '（' + pts.length + ' 點）';
-              if (!pts.length) { $('d-trend-status').textContent = '此區間沒有趨勢資料'; return; }
-              $('d-trend-status').textContent = '';
-              _sparkInstance = drawSparkDetail($('d-spark'), pts, Object.assign({
-                alarmSeq: String(row.CHART_SEQ),
-                alarmDay: endDate
-              }, sparkOpts));
-            })
-            .catch(function (err) {
-              if (seq !== _detailSeq) return;
-              $('d-trend-status').textContent = 'Trend chart 載入失敗：' + err.message;
-            });
-
-          if (sibName) {
-            $('d-spark2-title').innerHTML = escapeHtml(sibSide) + '<span class="cn">' + escapeHtml(sibName) + '</span>';
-            $('d-spark2-wrap').hidden = false;
-            $('d-trend2-status').textContent = '載入中…';
-            dFindChartId(sibName)
-              .then(function (cid2) {
-                if (seq !== _detailSeq) return null;
-                if (!cid2) { $('d-trend2-status').textContent = '找不到對應 chart（' + sibName + '）'; $('d-spark2-wrap').hidden = true; return null; }
-                return callApi('chartdata', { cid: cid2, end: endDate, days: TREND_DAYS });
-              })
-              .then(function (data) {
-                if (!data || seq !== _detailSeq) return;
-                var pts = data.series || [];
-                if (!pts.length) { $('d-trend2-status').textContent = '此區間沒有趨勢資料'; $('d-spark2-wrap').hidden = true; return; }
-                $('d-trend2-status').textContent = '';
-                _sparkInstance2 = drawSparkDetail($('d-spark2'), pts, Object.assign({ alarmDay: endDate }, sparkOpts));
-              })
-              .catch(function (err) {
-                if (seq !== _detailSeq) return;
-                $('d-trend2-status').textContent = '對應 chart 載入失敗：' + err.message;
-              });
-          }
-        }
-
-        // ===== EMST 填寫區塊 =====
-        // 狀態：_emst.saved = 已有儲存過的內容（此時預填不覆蓋 Tool / Wafer count）；
-        //       _emst.touched = 使用者已動過的欄位（自動預填不覆蓋使用者手打的值）
-        var _emst = { saved: false, touched: {} };
-
-        function emstReset(row, block) {
-          _emst = { saved: false, touched: {} };
-          $('emst-tool').value = String(row.PROCESSINGUNIT || '').toUpperCase();
-          $('emst-wc').value = '';
-          $('emst-item').value = '';
-          $('emst-action').value = '4-1.';     // 公版 4/5 項預填編號，Enter 自動帶下一號（見 emstNumberedEnter）
-          $('emst-followup').value = '5-1.';
-          $('emst-meta').textContent = block === 'N' ? 'NON-ADDER：Tool 取 Tool_name + RECIPE 尾碼' : 'ADDER：Tool 取 Tool_name';
-          dSetStatus($('emst-status'), '');
-          $('emst-save').disabled = false;
-        }
-
-        function emstSetTool(tool) {
-          if (_emst.saved || _emst.touched.tool) return;
-          $('emst-tool').value = tool || '';
-        }
-
-        function emstSetWaferCount(text) {
-          if (_emst.saved || _emst.touched.wc) return;
-          $('emst-wc').value = text || '';
-        }
-
-        // 儲存檔以「alarm 日期」分檔（emst_data/yyyy-MM-dd EMST.json，一天所有 alarm 同一檔）
-        function emstNoteUrl(row) {
-          var d = String(row.CREATE_TIME || '').substring(0, 10);
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { var pick = document.getElementById('pickDate'); d = (pick && pick.value) || toISODateLocal(new Date()); }
-          return EMST_NOTE_URL + '&uchart_id=' + encodeURIComponent(row.UCHART_ID) + '&chart_seq=' + encodeURIComponent(row.CHART_SEQ) + '&date=' + encodeURIComponent(d);
-        }
-
-        // 讀已儲存的內容；有的話四個欄位都用儲存值
-        function emstLoadSaved(seq) {
-          var row = _currentDetail && _currentDetail.row;
-          if (!row) return;
-          var url = emstNoteUrl(row) + '&_=' + Date.now();
-          fetch(url, { method: 'GET' })
-            .then(function (res) { return res.json(); })
-            .then(function (data) {
-              if (seq !== _detailSeq) return;
-              if (!data || !data.ok) throw new Error((data && data.error) || 'HTTP 錯誤');
-              if (!data.exists || !data.note) { dSetStatus($('emst-status'), '尚未儲存'); return; }
-              var n = data.note;
-              _emst.saved = true;
-              $('emst-tool').value = n.tool || '';
-              $('emst-wc').value = n.waferCount || '';
-              $('emst-item').value = n.item || '';
-              // 舊版公版 Action/Follow up 是 3-x./4-x.，載入時改成現行的 4-x./5-x.
-              $('emst-action').value = emstRenumber(n.action, '3', '4') || '4-1.';
-              $('emst-followup').value = emstRenumber(n.followUp, '4', '5') || '5-1.';
-              dSetStatus($('emst-status'), '上次儲存：' + (n.updatedAt || ''), 'ok');
-            })
-            .catch(function (err) {
-              if (seq !== _detailSeq) return;
-              dSetStatus($('emst-status'), '讀取儲存內容失敗：' + err.message, 'error');
-            });
-        }
-
-        function emstSave() {
-          var row = _currentDetail && _currentDetail.row;
-          if (!row) return;
-          var seq = _detailSeq;
-          var payload = {
-            chart_name: row.CHART_NAME || '',
-            block: _currentDetail.block === 'N' ? 'NON-ADDER' : 'ADDER',
-            tool: $('emst-tool').value.trim(),
-            waferCount: $('emst-wc').value.trim(),
-            item: $('emst-item').value.trim(),
-            action: $('emst-action').value.trim(),
-            followUp: $('emst-followup').value.trim()
-          };
-          var url = emstNoteUrl(row);
-          $('emst-save').disabled = true;
-          dSetStatus($('emst-status'), '儲存中…');
-          fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(payload) })
-            .then(function (res) { return res.json().then(function (d) { if (!res.ok || !d.ok) throw new Error(d.error || ('HTTP ' + res.status)); return d; }); })
-            .then(function (data) {
-              if (seq !== _detailSeq) return;
-              _emst.saved = true;
-              dSetStatus($('emst-status'), '已儲存：' + (data.note && data.note.updatedAt || '') + (data.file ? '（' + data.file + '）' : ''), 'ok');
-            })
-            .catch(function (err) {
-              if (seq !== _detailSeq) return;
-              dSetStatus($('emst-status'), '儲存失敗：' + err.message, 'error');
-            })
-            .then(function () { if (seq === _detailSeq) $('emst-save').disabled = false; });
-        }
-
-        // 組成公版文字並複製到剪貼簿
-        // 4/5 項為多列內容：標題自成一列，4-1./5-1. 等每一列都放在標題下方
-        function emstBlockLines(text) {
-          var s = String(text || '').replace(/\r\n?/g, '\n').trim();
-          return s ? '\n' + s : '';
-        }
-        // 3 Item 為自由文字：單列就接在標題後面，多列則和 4/5 一樣放在標題下方
-        function emstItemText(text) {
-          var s = String(text || '').replace(/\r\n?/g, '\n').trim();
-          return s.indexOf('\n') >= 0 ? '\n' + s : (s ? ' ' + s : '');
-        }
-        // 把舊版儲存的 from-x. 列首編號改成 to-x.（如 3-1. → 4-1.）
-        function emstRenumber(text, from, to) {
-          return String(text || '').replace(new RegExp('^' + from + '-(\\d+)\\.', 'gm'), to + '-$1.');
-        }
-        function emstTemplateText() {
-          return '1.Tool: ' + $('emst-tool').value.trim()
-            + '\n2.Wafer count: ' + $('emst-wc').value.trim()
-            + '\n3.Item:' + emstItemText($('emst-item').value)
-            + '\n4.Action:' + emstBlockLines($('emst-action').value)
-            + '\n5.Follow up:' + emstBlockLines($('emst-followup').value);
-        }
-
-        function emstCopy() {
-          var text = emstTemplateText();
-          var done = function () { dSetStatus($('emst-status'), '已複製公版文字', 'ok'); };
-          var fail = function () { dSetStatus($('emst-status'), '複製失敗，請手動選取', 'error'); };
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(done, function () { legacyCopy(text) ? done() : fail(); });
-          } else {
-            legacyCopy(text) ? done() : fail();
-          }
-        }
-
-        function legacyCopy(text) {
-          try {
-            var ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.position = 'fixed'; ta.style.opacity = '0';
-            document.body.appendChild(ta);
-            ta.select();
-            var ok = document.execCommand('copy');
-            document.body.removeChild(ta);
-            return ok;
-          } catch (e) { return false; }
-        }
-
-        // PRE_Map / ADDER_Map / MeasurePU：透過本頁 op=mapinfo（伺服器端快取）抓 SPC 系統頁面
-        // NON-ADDER 只用它補 Measure_Tool，圖改走 loadProfile
-        // 走 fetchProxy / fetchProfile：與表格縮圖共用同一份 promise 快取，
-        // 表格已載過的圖在明細裡立即出現；沒載過的插隊優先抓
-        function loadMaps(seq, d) {
-          var site = siteOf(d.PROCESSUNIT || d.PROCESSINGUNIT);
-          var pv = d.MEAN_VALUE == null ? '' : String(d.MEAN_VALUE);
-          var isNonAdder = _currentDetail && _currentDetail.block === 'N';
-          if (isNonAdder) loadProfile(seq, d, site, pv);
-
-          fetchProxy(site, String(d.UCHART_ID || ''), String(d.CHART_SEQ || ''), pv, true)
-            .then(function (p) {
-              if (seq !== _detailSeq) return;
-              if (!p || !p.ok) throw new Error((p && p.error) || 'proxy 回傳失敗');
-
-              // Measure_Tool 若前面沒填到，用代理抓到的 MeasurePU
-              if ($('d-measure').classList.contains('pending') || $('d-measure').textContent === '—') {
-                setText('d-measure', p.measurePU ? parseMeasurePuDetail(p.measurePU) : '');
-              }
-
-              if (isNonAdder) return;  // NON-ADDER 沒有 PRE/ADDER Map
-
-              $('d-premap').innerHTML = p.preMapImgUrl
-                ? dMapThumbHtml(String(p.preMapImgUrl), 'PRE MAP')
-                : '無 PRE_Map';
-
-              if (p.adderMapImgUrl) {
-                if (_currentDetail.wm) {
-                  _currentDetail.wmImg = String(p.adderMapImgUrl);
-                  wmRefreshInline();
-                  $('d-addermap').innerHTML = dAdderMapThumbHtml(String(p.adderMapImgUrl));
-                  $('d-addermap').querySelector('a.wm').addEventListener('click', function () {
-                    wmOpenPopup(String(p.adderMapImgUrl));
-                  });
-                } else {
-                  $('d-addermap').innerHTML = dPlainThumbHtml(String(p.adderMapImgUrl), 'ADDER MAP');
-                }
-              } else {
-                $('d-addermap').textContent = '無 ADDER_Map';
-                wmResetInline('無 ADDER_Map，無法對位置');
-              }
-            })
-            .catch(function (err) {
-              if (seq !== _detailSeq) return;
-              if ($('d-measure').classList.contains('pending')) setText('d-measure', '');
-              if (isNonAdder) return;
-              $('d-premap').textContent = 'Map 載入失敗：' + err.message;
-              $('d-addermap').textContent = '—';
-            });
-        }
-
-        // RECIPE 含 XFER → 只看母機台（MF）；不含 → 只看 chamber
-        function waferCountScope(recipe) {
-          return /XFER/i.test(String(recipe || '')) ? 'MF' : 'CHAMBER';
-        }
-
-        // Wafer count：依 Tool_name 拆 chamber，列出累計片數 / SPEC（沿用 wafer_count 網站規則）；範圍由 RECIPE 決定
-        function loadWaferCount(seq, tool, recipe) {
-          if (!tool) { setText('d-wafercount', ''); return; }
-          var scope = waferCountScope(recipe);
-          callApi('wafercount', { tool: tool, scope: scope })
-            .then(function (data) {
-              if (seq !== _detailSeq) return;
-              if (_currentDetail.markTiming) _currentDetail.markTiming('WaferCount', data);
-              var el = $('d-wafercount');
-              el.classList.remove('pending');
-              if (!data.supported) { el.textContent = '—（無法解析 Tool_name：' + tool + '）'; return; }
-              var finalScope = data.scope || scope;   // 後端可能因為沒有 chamber 字母而改成 MF
-              var scopeText = finalScope === 'MF'
-                ? (data.noSuffixAsMf ? 'MF，Tool_name 沒有 chamber 字母' : 'MF，RECIPE 含 XFER')
-                : 'chamber';
-              if (!data.rows || !data.rows.length) {
-                el.textContent = '—（查無計數器資料，範圍：' + scopeText + '，查的是 ' + (data.mom || tool) + '）';
-                return;
-              }
-              var notes = [];
-              if (data.noSuffixAsMf) notes.push('Tool_name 沒有 chamber 字母，視為 MF');
-              el.innerHTML = renderWaferCount(data) + (notes.length ? '<div class="wc-note">' + escapeHtml(notes.join('；')) + '</div>' : '');
-              emstSetWaferCount(waferCountSummary(emstWaferRows(data.rows)));  // NISACVD 只填 B-PM 片數
-            })
-            .catch(function (err) {
-              if (seq !== _detailSeq) return;
-              var el = $('d-wafercount');
-              el.classList.remove('pending');
-              el.textContent = '載入失敗：' + err.message;
-            });
-        }
-
-        function fmtNum(v) {
-          if (v == null || v === '') return '';
-          var n = Number(String(v).replace(/,/g, ''));
-          return isFinite(n) ? n.toLocaleString() : String(v);
-        }
-
-        // 一行一個計數器：EQPID · METERTYPE  現值 / SPEC；經過的 chamber 標藍、達 SPEC 標紅
-        function renderWaferCount(data) {
-          var hit = {};
-          (data.chambers || []).forEach(function (c) { hit[c] = true; });
-          return data.rows.map(function (r) {
-            var val = Number(String(r.DATA_VAL == null ? '' : r.DATA_VAL).replace(/,/g, ''));
-            var spec = Number(String(r.SPEC_VAL == null ? '' : r.SPEC_VAL).replace(/,/g, ''));
-            var over = isFinite(val) && isFinite(spec) && r.SPEC_VAL != null && r.SPEC_VAL !== '' && val >= spec;
-            var cls = 'wc-line' + (hit[r.EQPID] ? ' hit' : '') + (over ? ' over' : '');
-            return '<div class="' + cls + '">'
-              + '<span class="wc-eq">' + escapeHtml(r.DISP_EQPID) + '</span>'
-              + '<span class="wc-meter">' + escapeHtml(r.DISP_METERTYPE) + '</span>'
-              + '<span class="wc-val">' + escapeHtml(fmtNum(r.DATA_VAL)) + '</span>'
-              + '<span class="wc-spec">/ ' + (r.SPEC_VAL == null || r.SPEC_VAL === '' ? '—' : escapeHtml(fmtNum(r.SPEC_VAL))) + '</span>'
-              + '</div>';
-          }).join('');
-        }
-
-        // NON-ADDER Profile RAW 圖：後端 profileimg 抓 SPC 的 contour 頁，優先挑該 WAFER 的圖（沿用 NPW）
-        function loadProfile(seq, d, site, pv) {
-          fetchProfile(site, String(d.UCHART_ID || ''), String(d.CHART_SEQ || ''), pv, d.WAFER == null ? '' : String(d.WAFER), true)
-            .then(function (p) {
-              if (seq !== _detailSeq) return;
-              if (!p || !p.ok) throw new Error((p && p.error) || 'profile 回傳失敗');
-              if (!p.imgUrl) { $('d-profile').textContent = '無 Profile 圖'; wmResetInline('無 Profile 圖，無法對位置'); return; }
-              if (_currentDetail.wm) {
-                _currentDetail.wmImg = String(p.imgUrl);
-                wmRefreshInline();
-                $('d-profile').innerHTML = dProfileThumbHtml(String(p.imgUrl));
-                $('d-profile').querySelector('a.wm').addEventListener('click', function () {
-                  wmOpenPopup(String(p.imgUrl));
-                });
-              } else {
-                $('d-profile').innerHTML = dPlainThumbHtml(String(p.imgUrl), 'Profile RAW');
-              }
-            })
-            .catch(function (err) {
-              if (seq !== _detailSeq) return;
-              $('d-profile').textContent = 'Profile 載入失敗：' + err.message;
-            });
-        }
-
-        // PRE_Map：點擊以 openie: 協定用 IE 開原圖（沿用 NPW 的做法，SPC 系統圖頁需要 IE）
-        function dMapThumbHtml(imgUrl, alt) {
-          return '<a class="zoom" href="openie:' + encodeURIComponent(imgUrl) + '" target="_blank" rel="noopener noreferrer" title="Open ' + escapeHtml(alt) + ' (IE)">'
-            + '<img src="' + escapeHtml(imgUrl) + '" alt="' + escapeHtml(alt) + '" loading="lazy"></a>';
-        }
-
-        // 只顯示圖、不可點（不開對角度的 section 用）
-        function dPlainThumbHtml(imgUrl, alt) {
-          return '<img src="' + escapeHtml(imgUrl) + '" alt="' + escapeHtml(alt) + '" loading="lazy">';
-        }
-
-        // ADDER_Map：點擊開 Wafer Match 對角度
-        function dAdderMapThumbHtml(imgUrl) {
-          return '<a class="wm" href="javascript:void(0)" title="點擊對角度（Wafer Match）">'
-            + '<img src="' + escapeHtml(imgUrl) + '" alt="ADDER MAP" loading="lazy"></a>';
-        }
-
-        // Profile：點擊開 Wafer Match 對角度（side / chamber / offset 由 CHART_NAME 推導）
-        function dProfileThumbHtml(imgUrl) {
-          return '<a class="wm" href="javascript:void(0)" title="點擊對角度（Wafer Match）">'
-            + '<img src="' + escapeHtml(imgUrl) + '" alt="Profile RAW" loading="lazy"></a>';
-        }
-
-        function closeDetail() {
-          _detailSeq++;
-          wmResetInline();
-          $('detail-modal').hidden = true;
-          document.body.style.overflow = '';
-          dDestroySparks();
-        }
-
-        // ===== Trend chart（Chart.js）：沿用 NPW 網站 drawSpark 的畫法 =====
-        // 代表值（取最後一個有效的 CL 值）
-        function reprValDetail(pts, key) {
-          for (var i = pts.length - 1; i >= 0; i--) {
-            var v = pts[i] && pts[i][key];
-            if (v != null && isFinite(Number(v))) return Number(v);
-          }
-          return null;
-        }
-
-        // opts: { block:'A'|'N', uclLclPct, alarmSeq, alarmDay }
-        //   ADDER(A)：MEAN_VALUE/UCL/XBAR(CL)/+1σ/+2σ，Y 軸 0 ~ UCL×(1+pct)
-        //   NON-ADDER(N)：MEAN_VALUE/UCL/±2σ/±1σ/XBAR/LCL，Y 軸 LCL×(1-pct) ~ UCL×(1+pct)
-        //   alarm 點（CHART_SEQ 相同、或當天 ALARM_COUNT>=1）標紅放大
-        function drawSparkDetail(canvas, pts, opts) {
-          if (!canvas || !window.Chart || !pts || !pts.length) return null;
-          opts = opts || {};
-
-          var yMin = null, yMax = null;
-          if (opts.uclLclPct != null) {
-            var u = reprValDetail(pts, 'ucl'), l = reprValDetail(pts, 'lcl');
-            if (u != null) yMax = u * (1 + opts.uclLclPct);
-            yMin = (opts.block === 'A') ? 0 : ((l != null) ? l * (1 - opts.uclLclPct) : 0);
-          }
-          var hasMin = yMin != null, hasMax = yMax != null;
-
-          var labels = pts.map(function (p) { return String(p.d || '').replace('T', ' '); });
-          var meanRaw = pts.map(function (p) { return p.mean == null ? null : Number(p.mean); });
-          var ucl = pts.map(function (p) { return p.ucl == null ? null : Number(p.ucl); });
-          var lcl = pts.map(function (p) { return p.lcl == null ? null : Number(p.lcl); });
-          var cl  = pts.map(function (p) { return p.xbar == null ? null : Number(p.xbar); });
-
-          var alarmPt = pts.map(function (p) {
-            var sameSeq = opts.alarmSeq && String(p.seq) === String(opts.alarmSeq);
-            var sameDay = opts.alarmDay && String(p.d || '').substring(0, 10) === opts.alarmDay && Number(p.alarm) >= 1;
-            return !!(sameSeq || sameDay);
-          });
-
-          // 超出上下界的點裁到邊界並標紅（tooltip 仍顯示真值）
-          var overTop  = meanRaw.map(function (v) { return hasMax && isFinite(v) && v !== null && v > yMax; });
-          var underBot = meanRaw.map(function (v) { return hasMin && isFinite(v) && v !== null && v < yMin; });
-          var mean = meanRaw.map(function (v, i) { return v == null ? null : (overTop[i] ? yMax : (underBot[i] ? yMin : v)); });
-          var ptColor  = alarmPt.map(function (a, i) { return (a || overTop[i] || underBot[i]) ? 'red' : '#000'; });
-          var ptRadius = alarmPt.map(function (a, i) { return (a || overTop[i] || underBot[i]) ? 5 : 3; });
-
-          var yScale = { ticks: { font: { size: 9 } } };
-          if (hasMin) yScale.min = yMin;
-          if (hasMax) yScale.max = yMax;
-          if (!hasMin && !hasMax) yScale.beginAtZero = true;
-
-          var meanDs = {
-            label: 'MEAN_VALUE', data: mean, borderColor: '#000', backgroundColor: 'rgba(0,0,0,0.1)',
-            pointStyle: 'triangle', fill: false, tension: .2, borderWidth: 1.5,
-            pointBackgroundColor: ptColor, pointBorderColor: ptColor, pointRadius: ptRadius, pointHoverRadius: 6
-          };
-          function line(label, data, color, dash, width) {
-            return { label: label, data: data, borderColor: color, borderDash: dash, fill: false, pointRadius: 0, borderWidth: width || 1.2, spanGaps: true };
-          }
-
-          var datasets;
-          if (opts.block === 'N') {
-            var avg1  = pts.map(function (p) { return p.avg1  == null ? null : Number(p.avg1); });
-            var avgn1 = pts.map(function (p) { return p.avgn1 == null ? null : Number(p.avgn1); });
-            var avg2  = pts.map(function (p) { return p.avg2  == null ? null : Number(p.avg2); });
-            var avgn2 = pts.map(function (p) { return p.avgn2 == null ? null : Number(p.avgn2); });
-            datasets = [meanDs,
-              line('UCL', ucl, 'red', [4, 2]),
-              line('+2σ', avg2, 'orange', [6, 2]),
-              line('+1σ', avg1, '#1976d2', [2, 2]),
-              line('XBAR (CL)', cl, '#0f766e', [0, 0]),
-              line('-1σ', avgn1, '#1976d2', [2, 2]),
-              line('-2σ', avgn2, 'orange', [6, 2]),
-              line('LCL', lcl, 'red', [4, 2])
-            ];
-          } else {
-            var p1 = pts.map(function (p) { return (p.xbar == null || p.sigma == null) ? null : Number(p.xbar) + Number(p.sigma); });
-            var p2 = pts.map(function (p) { return (p.xbar == null || p.sigma == null) ? null : Number(p.xbar) + 2 * Number(p.sigma); });
-            datasets = [meanDs,
-              line('UCL', ucl, 'red', [4, 2], 1.5),
-              line('XBAR (CL)', cl, '#0f766e', [0, 0], 1.5),
-              line('+1σ (XBAR+σ)', p1, '#1976d2', [2, 2], 1),
-              line('+2σ (XBAR+2σ)', p2, 'orange', [6, 2], 1)
-            ];
-          }
-
-          return new Chart(canvas.getContext('2d'), {
-            type: 'line',
-            data: { labels: labels, datasets: datasets },
-            options: {
-              animation: false, responsive: true, maintainAspectRatio: false,
-              layout: { padding: { top: 4 } },
-              plugins: {
-                legend: { display: true, position: 'top', align: 'end', labels: { usePointStyle: true, pointStyle: 'line', boxWidth: 26, boxHeight: 8, padding: 8, font: { size: 9, weight: '700' } } },
-                tooltip: { callbacks: { label: function (c) {
-                  if (c.dataset.label === 'MEAN_VALUE') {
-                    var rv = meanRaw[c.dataIndex];
-                    var p = pts[c.dataIndex] || {};
-                    return 'MEAN_VALUE: ' + (rv == null ? '-' : rv)
-                      + (overTop[c.dataIndex] ? ' (>上限)' : (underBot[c.dataIndex] ? ' (<下限)' : ''))
-                      + (p.lot ? '  LOT ' + p.lot : '') + (p.wafer ? '  W' + p.wafer : '');
-                  }
-                  return c.dataset.label + ': ' + c.formattedValue;
-                } } }
-              },
-              scales: {
-                x: { ticks: { font: { size: 8 }, maxRotation: 90, minRotation: 90, autoSkip: true, maxTicksLimit: 14 } },
-                y: yScale
-              }
-            }
-          });
-        }
-
-        // ===== 對角度（Wafer Match）：沿用 NPW 網站的參數推導 =====
-
-        function wmParamsFor(imgUrl) {
-          if (!_currentDetail) return null;
-          var npw = _currentDetail.npw || {};
-          var row = _currentDetail.row || {};
-          var tool = npw.PROCESSUNIT || row.PROCESSINGUNIT || '';
-          var port = (_currentDetail.ports || []).join(', ');
-          var cname = row.CHART_NAME || '';
-          var isProfile = _currentDetail.block === 'N';
-
-          var p = isProfile ? wmDeriveProfileParams(tool, port, cname) : wmDeriveParams(tool, port, cname);
-          if (!p) return { error: '無法從 Tool_name / Port / CHART_NAME 推導對角度參數（Tool_name：' + tool + '）' };
-
-          var offset = isProfile ? p.offset : 0;
-          var qs = 'mode=' + encodeURIComponent(p.mode) + '&cass=' + encodeURIComponent(p.cass)
-            + '&side=' + encodeURIComponent(p.side) + '&station=' + encodeURIComponent(p.station)
-            + '&offset=' + encodeURIComponent(offset) + '&img=' + encodeURIComponent(imgUrl);
-          var title = p.entity + '-B' + p.bnum + (p.letter || '') + '｜' + p.mode + '｜CASS ' + p.cass + '｜' + p.side + '｜' + p.station
-            + (isProfile ? '｜offset ' + offset + '°' : '');
-          return { qs: qs, title: title };
-        }
-
-        // 開完整的對位置視窗
-        function wmOpenPopup(imgUrl) {
-          var w = wmParamsFor(imgUrl);
-          if (!w) return;
-          if (w.error) { alert(w.error); return; }
-          $('wmatchTitle').textContent = '對角度 · ' + w.title;
-          $('wmatchFrame').src = 'WaferMatch.html?v=' + WM_VERSION + '&' + w.qs;
-          $('wmatchModal').style.display = 'block';
-        }
-
-        // 內嵌在明細頁的小圖：圖片網址或 Port 有變就重算一次；src 沒變就不重載
-        function wmResetInline(message) {
-          var frame = $('d-wm-frame');
-          frame.src = 'about:blank';
-          frame.className = 'wm-inline blank';
-          $('d-wm-placeholder').hidden = false;
-          $('d-wm-placeholder').textContent = message || '等待 Map 載入…';
-          $('d-wm-title').textContent = '點擊可放大';
-        }
-
-        function wmRefreshInline() {
-          if (!_currentDetail || !_currentDetail.wm || !_currentDetail.wmImg) return;
-          var w = wmParamsFor(_currentDetail.wmImg);
-          if (!w || w.error) { wmResetInline(w ? w.error : ''); return; }
-          var src = 'WaferMatch.html?v=' + WM_VERSION + '&embed=1&' + w.qs;
-          var frame = $('d-wm-frame');
-          if (frame.getAttribute('data-src') !== src) {
-            frame.setAttribute('data-src', src);
-            frame.src = src;
-          }
-          frame.className = 'wm-inline';
-          wmFixInlineHeight();
-          $('d-wm-placeholder').hidden = true;
-          $('d-wm-title').textContent = w.title + '｜點擊可放大';
-        }
-
-        // 舊瀏覽器不支援 aspect-ratio 時，用 JS 依寬度算高度（版面圖是 600x850）
-        function wmFixInlineHeight() {
-          var frame = $('d-wm-frame');
-          var supportsAspect = window.CSS && CSS.supports && CSS.supports('aspect-ratio', '1 / 1');
-          if (supportsAspect || !frame.clientWidth) { frame.style.height = ''; return; }
-          frame.style.height = Math.round(frame.clientWidth * 850 / 600) + 'px';
-        }
-
-        // iframe 載入後，由父頁直接整理裡面的畫面（同網域可以存取）：
-        //   不管伺服器上的 WaferMatch.html 是不是有 embed 模式的新版，都把設定區與即時放大圖藏掉、重算縮放，
-        //   並把點畫面接到開完整視窗。偵測到舊版時在卡片標題提醒重新部署。
-        function wmInlineLoaded() {
-          var frame = $('d-wm-frame');
-          if (!frame.getAttribute('data-src') || !frame.src || /about:blank$/.test(frame.src)) return;
-          var doc, win;
-          try { doc = frame.contentDocument; win = frame.contentWindow; } catch (e) { return; }
-          if (!doc || !doc.body) return;
-
-          var isNew = doc.documentElement.classList.contains('embed');
-          ['toolbar', 'live-panel'].forEach(function (id) {
-            var el = doc.getElementById(id);
-            if (el) { el.hidden = true; el.style.display = 'none'; }
-          });
-          var wrap = doc.getElementById('main-wrap');
-          if (wrap) { wrap.style.margin = '0'; wrap.style.gap = '0'; }
-          var box = doc.getElementById('canvas-container');
-          if (box) { box.style.boxShadow = 'none'; box.style.borderRadius = '0'; box.style.cursor = 'pointer'; }
-          doc.body.style.background = 'transparent';
-          doc.body.style.overflow = 'hidden';
-          try { if (typeof win.applyResponsiveScale === 'function') win.applyResponsiveScale(); } catch (e) {}
-
-          if (!isNew) {
-            // 舊版不會 postMessage，自己接點擊；並提醒伺服器上的檔案要更新
-            var canvas = doc.getElementById('mainCanvas');
-            if (canvas && !canvas.getAttribute('data-ocap-click')) {
-              canvas.setAttribute('data-ocap-click', '1');
-              canvas.addEventListener('click', function () { if (_currentDetail && _currentDetail.wmImg) wmOpenPopup(_currentDetail.wmImg); });
-            }
-            $('d-wm-title').textContent += '｜伺服器上的 WaferMatch.html 是舊版，請重新部署';
-          }
-        }
-
-        // ---- 綁定（modal 標記在本 script 之後，首次開啟時才綁）與本頁入口 ----
-        // 公版 3/4 項的輸入格：Enter 換行時自動帶出下一個編號（3-1. → 3-2. → …）。
-        // 下一號 = 目前內容裡最大的「N-k.」+1；空白時直接給 N-1.；Shift+Enter / 中文輸入法選字中不觸發
-        function emstNumberedEnter(ta, n) {
-          ta.addEventListener('keydown', function (e) {
-            if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.isComposing) return;
-            e.preventDefault();
-            var v = ta.value, re = new RegExp('^' + n + '-(\\d+)\\.', 'gm'), m, max = 0;
-            while ((m = re.exec(v))) max = Math.max(max, parseInt(m[1], 10));
-            var ins = (v.trim() === '' ? '' : '\n') + n + '-' + (max + 1) + '.';
-            var s = ta.selectionStart, en = ta.selectionEnd;
-            ta.value = v.substring(0, s) + ins + v.substring(en);
-            ta.selectionStart = ta.selectionEnd = s + ins.length;
-          });
-        }
-
-        var _dBound = false;
-        function dBindOnce() {
-            if (_dBound) return; _dBound = true;
-            $('d-close').addEventListener('click', closeDetail);
-            $('emst-save').addEventListener('click', emstSave);
-            $('emst-copy').addEventListener('click', emstCopy);
-            $('emst-tool').addEventListener('input', function () { _emst.touched.tool = true; });
-            $('emst-wc').addEventListener('input', function () { _emst.touched.wc = true; });
-            emstNumberedEnter($('emst-action'), '4');
-            emstNumberedEnter($('emst-followup'), '5');
-            $('detail-modal').addEventListener('click', function (e) { if (e.target === this) closeDetail(); });
-            window.addEventListener('message', function (e) {
-                if (e.data && e.data.type === 'wm-open' && _currentDetail && _currentDetail.wmImg) wmOpenPopup(_currentDetail.wmImg);
-            });
-            $('d-wm-frame').addEventListener('load', wmInlineLoaded);
-            window.addEventListener('resize', wmFixInlineHeight);
-        }
-        const _emstRows = {};   // mkey -> 表格該列資料（建表時登錄）
-        window.emstOpen = function (btn) {
-            var r = _emstRows[btn.getAttribute('data-pk') || ''];
-            if (!r) { alert('找不到此列資料，請重新整理'); return; }
-            var ports = r.ports || '';
-            try { var pc = btn.closest('tr').querySelector('td.port-cell'); var t = pc ? pc.textContent.trim() : ''; if (t && t !== '...') ports = t; } catch (e) {}
-            dBindOnce();
-            var dates = (r.dates && r.dates.length) ? r.dates : [];
-            openDetail({
-                UCHART_ID: String(r.chartId || ''), CHART_SEQ: String(r.chartSeq || ''), CHART_NAME: r.chartName || '',
-                OWNERDEPT: '', CREATE_TIME: dates.length ? dates[dates.length - 1] : toISODateLocal(new Date()),
-                PROCESSINGUNIT: r.processUnit || '', LOT: '', RECIPE: '', PARAMETER: r.parameter || '', STATUS: '', CHART_OWNER: '',
-                __isAdder: !!r.isAdder, __tablePorts: ports,
-                // 與表格縮圖相同的 Map/Profile key，讓明細直接命中表格已載好的結果
-                __pv: r.pointValue == null ? '' : String(r.pointValue),
-                __wafer: r.wafer == null ? '' : String(r.wafer)
-            });
-        };
-        window.emstClose = function () { if ($('detail-modal') && !$('detail-modal').hidden) closeDetail(); };
-
         function renderInlineChartDetails(picked){
             const a=document.getElementById('adderChartDetail');
             const n=document.getElementById('nonAdderChartDetail');
@@ -2199,142 +1238,13 @@
             if(n)n.innerHTML=buildInlineChartDetailHtml(picked,false);
             hydratePreviews(picked);  // Chart.js 趨勢縮圖（chartdata 單次批次查詢）
             setupLazyMaps();          // PRE/ADDER/Profile/MeasurePU：捲到才載入+去重+快取+限流
-            applyEntityFilter();      // 依目前選的 Entity 顯示/隱藏列
-            applySort();              // 依目前排序鍵重排列（純 DOM 搬移，不重抓資料）
-            hscrollUpdate();          // 表格重建後重新量測浮動橫向捲軸
         }
-
-        // ===== 排序（Tool_name / Alarm 時間）=====
-        // 只在 DOM 內搬動 <tr>，不重新查詢、不重載縮圖；key='' 回到預設順序（data-order）。
-        // 同鍵值時以預設順序當次要排序；選擇記在 localStorage。
-        let _sortKey='',_sortDesc=false;
-        try{_sortKey=localStorage.getItem('npwSortKey')||'';_sortDesc=localStorage.getItem('npwSortDesc')==='1';}catch(e){}
-        function applySort(){
-            const sel=document.getElementById('sortKey'),dirBtn=document.getElementById('sortDir');
-            if(sel&&sel.value!==_sortKey)sel.value=_sortKey;
-            if(dirBtn)dirBtn.textContent=_sortDesc?'▼ 降冪':'▲ 升冪';
-            document.querySelectorAll('#adderChartDetail th.sortable, #nonAdderChartDetail th.sortable').forEach(th=>{
-                const ind=th.querySelector('.sort-ind');if(ind)ind.textContent=(th.getAttribute('data-sort')===_sortKey&&_sortKey)?(_sortDesc?'▼':'▲'):'';
-            });
-            ['adderChartDetail','nonAdderChartDetail'].forEach(id=>{
-                const c=document.getElementById(id);if(!c)return;
-                const tbody=c.querySelector('table.chart-detail tbody');if(!tbody)return;
-                const rows=[...tbody.querySelectorAll('tr[data-entity]')];
-                const empty=tbody.querySelector('tr.ent-empty');
-                const ord=tr=>Number(tr.getAttribute('data-order'))||0;
-                rows.sort((a,b)=>{
-                    if(_sortKey){
-                        const va=String(a.getAttribute('data-'+_sortKey)||''),vb=String(b.getAttribute('data-'+_sortKey)||'');
-                        const c1=va.localeCompare(vb,undefined,{numeric:true,sensitivity:'base'});
-                        if(c1!==0)return _sortDesc?-c1:c1;
-                    }
-                    return ord(a)-ord(b);
-                });
-                rows.forEach(tr=>tbody.appendChild(tr));
-                if(empty)tbody.appendChild(empty);
-            });
-        }
-        function setSort(key,desc){
-            _sortKey=key||'';_sortDesc=!!desc;
-            try{localStorage.setItem('npwSortKey',_sortKey);localStorage.setItem('npwSortDesc',_sortDesc?'1':'0');}catch(e){}
-            applySort();
-        }
-        (function sortInit(){
-            const sel=document.getElementById('sortKey'),dirBtn=document.getElementById('sortDir');
-            if(sel)sel.addEventListener('change',()=>setSort(sel.value,_sortDesc));
-            if(dirBtn)dirBtn.addEventListener('click',()=>setSort(_sortKey,!_sortDesc));
-            // 表頭點擊：同一欄再點一次切換升/降冪
-            document.addEventListener('click',e=>{
-                const th=e.target.closest('#adderChartDetail th.sortable, #nonAdderChartDetail th.sortable');if(!th)return;
-                const k=th.getAttribute('data-sort')||'';
-                setSort(k,k===_sortKey?!_sortDesc:false);
-            });
-            applySort();
-        })();
-
-        // ===== Entity 篩選（全部 / NISACVD / SACVD）=====
-        // 純前端顯示/隱藏列，不重新查詢；選擇記在 localStorage，下次開頁沿用
-        let _entFilter='';
-        try{_entFilter=localStorage.getItem('npwEntFilter')||'';}catch(e){}
-        function applyEntityFilter(){
-            const ent=_entFilter;
-            document.querySelectorAll('#entFilter button').forEach(b=>b.classList.toggle('on',(b.getAttribute('data-ent')||'')===ent));
-            ['adderChartDetail','nonAdderChartDetail'].forEach(id=>{
-                const c=document.getElementById(id);if(!c)return;
-                const tbody=c.querySelector('table.chart-detail tbody');if(!tbody)return;
-                let visible=0;
-                tbody.querySelectorAll('tr[data-entity]').forEach(tr=>{
-                    const show=!ent||tr.getAttribute('data-entity')===ent;
-                    tr.style.display=show?'':'none';if(show)visible++;
-                });
-                let empty=tbody.querySelector('tr.ent-empty');
-                if(!visible){
-                    if(!empty){empty=document.createElement('tr');empty.className='ent-empty';empty.innerHTML='<td colspan="12"></td>';tbody.appendChild(empty);}
-                    empty.firstChild.textContent=ent+'：本日無 Alarm 記錄';
-                }else if(empty)empty.remove();
-            });
-        }
-        (function entFilterInit(){
-            const box=document.getElementById('entFilter');if(!box)return;
-            box.addEventListener('click',e=>{
-                const b=e.target.closest('button[data-ent]');if(!b)return;
-                _entFilter=b.getAttribute('data-ent')||'';
-                try{localStorage.setItem('npwEntFilter',_entFilter);}catch(err){}
-                applyEntityFilter();
-                hscrollUpdate();
-            });
-            applyEntityFilter();
-        })();
-
-        // ===== 浮動橫向捲軸 =====
-        // 表格容器（#adderChartDetail / #nonAdderChartDetail）本身的橫向捲軸在容器最底下，
-        // 表格很長時得拉到最下面才碰得到；這裡在視窗底部放一條固定的捲軸，
-        // 對應「目前在畫面中、且自己的捲軸還在畫面外」的那個容器，兩邊 scrollLeft 互相同步。
-        let _hsBar=null,_hsInner=null,_hsTarget=null,_hsSyncing=false;
-        function hscrollPick(){
-            const vh=window.innerHeight;
-            for(const id of ['adderChartDetail','nonAdderChartDetail']){
-                const c=document.getElementById(id);if(!c)continue;
-                if(c.scrollWidth<=c.clientWidth+1)continue;          // 不需要橫向捲動
-                const r=c.getBoundingClientRect();
-                if(r.top<vh-60&&r.bottom>vh+4)return c;               // 容器在畫面中，但底部（自己的捲軸）還在畫面外
-            }
-            return null;
-        }
-        function hscrollUpdate(){
-            if(!_hsBar)return;
-            const c=(document.body.style.overflow==='hidden')?null:hscrollPick();   // 明細彈窗開啟時不顯示
-            _hsTarget=c;
-            if(!c){_hsBar.style.display='none';return;}
-            const r=c.getBoundingClientRect();
-            _hsBar.style.display='block';
-            _hsBar.style.left=r.left+'px';
-            _hsBar.style.width=c.clientWidth+'px';
-            _hsInner.style.width=c.scrollWidth+'px';
-            if(!_hsSyncing){_hsSyncing=true;_hsBar.scrollLeft=c.scrollLeft;_hsSyncing=false;}
-        }
-        (function hscrollInit(){
-            _hsBar=document.createElement('div');_hsBar.id='hscrollFloat';
-            _hsInner=document.createElement('div');_hsBar.appendChild(_hsInner);
-            document.body.appendChild(_hsBar);
-            _hsBar.addEventListener('scroll',()=>{if(_hsTarget&&!_hsSyncing){_hsSyncing=true;_hsTarget.scrollLeft=_hsBar.scrollLeft;_hsSyncing=false;}});
-            document.addEventListener('scroll',e=>{
-                if(e.target===_hsTarget){if(!_hsSyncing){_hsSyncing=true;_hsBar.scrollLeft=_hsTarget.scrollLeft;_hsSyncing=false;}}
-                else if(e.target===document)hscrollUpdate();
-            },true);
-            window.addEventListener('resize',hscrollUpdate);
-            if('ResizeObserver' in window){
-                const ro=new ResizeObserver(()=>hscrollUpdate());
-                ['adderChartDetail','nonAdderChartDetail'].forEach(id=>{const c=document.getElementById(id);if(c)ro.observe(c);});
-            }
-            setInterval(hscrollUpdate,1000);   // 圖片/縮圖載入後寬度會變，定時補量一次
-        })();
 
         // ===== 初始化 =====
         (function init(){
             const input=document.getElementById('pickDate');
             const weekHint=document.getElementById('weekHint');
-            function updateWeekHint(d){const wd=['日','一','二','三','四','五','六'][d.getDay()];weekHint.textContent='（'+wd+'）';}
+            function updateWeekHint(d){weekHint.textContent='W'+getWeekNumber(startTuesdayFor(d));}
 
             const today=new Date();
             input.value=toISODateLocal(today);
@@ -2351,7 +1261,7 @@
                 if(dcWeek){const s=startTuesdayFor(picked);const e=new Date(s.getFullYear(),s.getMonth(),s.getDate()+6);dcWeek.textContent='W'+getWeekNumber(s)+'（'+fmtMD(s)+'~'+fmtMD(e)+'）';}
             }
 
-            async function reload(picked,forcePorts){
+            async function reload(picked){
                 setHeadersByPickedDate(picked);
                 updateWeekHint(picked);
                 syncWeekControls(picked);
@@ -2359,7 +1269,7 @@
                 try{await loadFromDb(picked);refreshTables(picked);}catch(e){/* 已顯示 */}
                 // Port 跨庫查詢等主表渲染完才啟動：即使伺服器將同一使用者的
                 // 請求序列化（ASP.NET session 鎖），主載入也不會排在慢查詢後面
-                loadPorts(picked,!!forcePorts);
+                loadPorts(picked);
             }
 
             const calBtn=document.getElementById('calBtn');
@@ -2370,7 +1280,7 @@
 
             document.getElementById('reloadBtn').addEventListener('click',()=>{
                 const picked=input.value?new Date(input.value+'T00:00:00'):new Date();
-                reload(picked,true);   // 「重新整理」略過 Port 快取，強制重查 DB
+                reload(picked);
             });
             input.addEventListener('change',()=>{
                 if(!input.value)return;
@@ -2403,91 +1313,6 @@
          對角度（Wafer Match）：點 ADDER_map 時彈窗，iframe 載入 WaferMatch.html
          並以推導出的 mode/CASS/side/station + 該 map 圖自動帶入。
          ============================================================ -->
-    <!-- ============================================================
-         EMST 填寫明細（照抄 OCAP.aspx 的明細視窗；資料改走本頁 op，Map/Profile/Trend 沿用本頁 proxy）
-         明細視窗：點 T_EQ1 的 CHART_NAME 開啟
-     Port / Trend chart / PRE_Map / ADDER_Map / Measure_Tool，沿用 NPW 網站的資料來源
-     ============================================================ -->
-<div class="modal-backdrop" id="detail-modal" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="d-title">
-    <div class="modal-head">
-      <div>
-        <h3><span class="block" id="d-block">ADDER</span><span id="d-title">—</span></h3>
-        <div class="sub" id="d-subtitle"></div>
-        <div class="sub" id="d-timing"></div>
-      </div>
-      <button type="button" class="modal-close" id="d-close" title="關閉" aria-label="關閉">&times;</button>
-    </div>
-    <div class="modal-body">
-
-      <div class="info-grid">
-        <div><div class="k">Tool_name</div><div class="v" id="d-tool">—</div></div>
-        <div><div class="k">Port</div><div class="v pending" id="d-port">載入中…</div></div>
-        <div><div class="k">Measure_Tool</div><div class="v pending" id="d-measure">載入中…</div></div>
-        <div><div class="k">CHART_ID / SEQ</div><div class="v" id="d-ids">—</div></div>
-        <div><div class="k">LOT</div><div class="v" id="d-lot">—</div></div>
-        <div><div class="k">WAFER</div><div class="v pending" id="d-wafer">—</div></div>
-        <div><div class="k">RECIPE</div><div class="v" id="d-recipe">—</div></div>
-        <div><div class="k">PARAMETER</div><div class="v" id="d-parameter">—</div></div>
-        <div><div class="k">STATUS</div><div class="v" id="d-status">—</div></div>
-        <div><div class="k">CREATE_TIME</div><div class="v" id="d-create">—</div></div>
-        <div><div class="k">MEAN_VALUE</div><div class="v pending" id="d-mean">—</div></div>
-        <div><div class="k">CHART_OWNER</div><div class="v" id="d-owner">—</div></div>
-        <div class="wide"><div class="k">Wafer count（PM 後累計 / SPEC；RECIPE 含 XFER 或 Tool_name 無 chamber 尾碼看 MF，否則看 chamber）</div><div class="v pending" id="d-wafercount">載入中…</div></div>
-      </div>
-
-      <!-- ADDER：Trend + PRE_Map + ADDER_Map；NON-ADDER（-U% / -RANGE）：Trend + Profile -->
-      <div class="detail-grid" id="d-grid">
-        <div class="card">
-          <h4>Trend_Chart <small id="d-trend-range"></small></h4>
-          <!-- S1 / S2 同時顯示：本筆 alarm 的 chart 與其 W1<->W2（NON-ADDER：..C1<->..C2）對應 chart -->
-          <div class="spark-title" id="d-spark-title"></div>
-          <div class="spark"><canvas id="d-spark"></canvas></div>
-          <div class="map-hint" id="d-trend-status"></div>
-          <div class="spark-title" id="d-spark2-title"></div>
-          <div class="spark" id="d-spark2-wrap"><canvas id="d-spark2"></canvas></div>
-          <div class="map-hint" id="d-trend2-status"></div>
-        </div>
-        <div class="card" id="d-card-premap">
-          <h4>PRE_Map</h4>
-          <div class="map-box" id="d-premap">載入中…</div>
-        </div>
-        <div class="card" id="d-card-addermap">
-          <h4>ADDER_Map <small class="wm-hint">點擊可對角度</small></h4>
-          <div class="map-box" id="d-addermap">載入中…</div>
-        </div>
-        <div class="card" id="d-card-profile" hidden>
-          <h4>Profile <small class="wm-hint">點擊可對角度</small></h4>
-          <div class="map-box" id="d-profile">載入中…</div>
-        </div>
-        <!-- 對位置直接嵌在頁面裡（T_EQ1）；點圖或點 ADDER_Map / Profile 都會開完整視窗 -->
-        <div class="card" id="d-card-wm" hidden>
-          <h4>對位置 <small id="d-wm-title">點擊可放大</small></h4>
-          <iframe class="wm-inline blank" id="d-wm-frame" title="Wafer Match（內嵌）" src="about:blank"></iframe>
-          <div class="map-box" id="d-wm-placeholder">等待 Map 載入…</div>
-        </div>
-      </div>
-
-      <!-- EMST 填寫：1/2 依規則預填，3 Item 自由填寫，4/5 自動編號；儲存到 ?op=emst（每天一個 JSON） -->
-      <div class="card emst">
-        <h4>EMST 填寫 <small id="emst-meta"></small></h4>
-        <div class="emst-grid">
-          <label>1. Tool<input type="text" id="emst-tool" autocomplete="off"></label>
-          <label>2. Wafer count<input type="text" id="emst-wc" autocomplete="off"></label>
-          <label class="full">3. Item<textarea id="emst-item" rows="2" placeholder="使用者填寫（不編號）"></textarea></label>
-          <label class="full">4. Action<textarea id="emst-action" rows="3" placeholder="使用者填寫"></textarea></label>
-          <label class="full">5. Follow up<textarea id="emst-followup" rows="3" placeholder="使用者填寫"></textarea></label>
-        </div>
-        <div class="emst-actions">
-          <button type="button" id="emst-save">儲存</button>
-          <button type="button" class="ghost" id="emst-copy">複製公版文字</button>
-          <span class="status" id="emst-status"></span>
-        </div>
-      </div>
-
-    </div>
-  </div>
-</div>
     <div id="wmatchModal" style="display:none;position:fixed;z-index:1200;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.6);">
         <div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:96vw;height:92vh;background:#fff;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,0.4);overflow:hidden;">
             <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:#1976d2;color:#fff;">
@@ -2602,12 +1427,7 @@
             document.getElementById('wmatchFrame').src='about:blank';  // 停止 iframe、釋放
         }
         document.getElementById('wmatchModal').addEventListener('click', function(e){ if(e.target===this) wmClose(); });
-        // Esc：先關對角度視窗，其次關 EMST 明細（emstClose 由主程式掛在 window 上）
-        document.addEventListener('keydown', function(e){
-            if(e.key!=='Escape')return;
-            if(document.getElementById('wmatchModal').style.display==='block')wmClose();
-            else if(window.emstClose)window.emstClose();
-        });
+        document.addEventListener('keydown', function(e){ if(e.key==='Escape') wmClose(); });
     </script>
 
     <!-- ============================================================
@@ -2645,10 +1465,10 @@
 
     <script>
         // ============================================================
-        //  AI Chat Widget -- talks to EQ_NPW_all_dashboard.aspx?op=chat (no auth).
+        //  AI Chat Widget -- talks to NPW_Alarm.aspx?op=chat (no auth).
         // ============================================================
         (function () {
-            const PROXY_URL = (location.pathname.split('/').pop() || 'EQ_NPW_all_dashboard.aspx') + '?op=chat';
+            const PROXY_URL = (location.pathname.split('/').pop() || 'NPW_Alarm.aspx') + '?op=chat';
             const STORAGE_KEY = 'webTemplateLite.aiSessions';
             const ACTIVE_KEY  = 'webTemplateLite.aiActiveId';
 
