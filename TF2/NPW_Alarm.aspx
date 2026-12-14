@@ -979,7 +979,8 @@
                 CHAMBERS:'A,B,C',   // MONITOR NAME 規則裡的 {CH} 會展開成這些 chamber（確認視窗可臨時取消勾選）
                 COMMENT:'Down monitor',SAME_AS_NEXTRUN:'Y',   // 加測第二頁：COMMENT 固定、按「起始時間與NextRunTime相同」
                 MONITOR_GRACE_PERIOD:'120',                    // 加測第二頁 APPLY 後：Monitor Grace Period (mins) 一律 120（iAUTO 帶出的 300 不在清單裡會被擋）
-                NEW_MONITOR_SUFFIX:'{CH}'},                     // 加測 NEW MONITOR NAME：在測項名稱後插入的文字（{CH} = 該 chamber）；空字串 = 不改
+                NEW_MONITOR_SUFFIX:'{CH}',                      // 加測 NEW MONITOR NAME：在測項名稱後插入的文字（{CH} = 該 chamber）；空字串 = 不改
+                NEW_MONITOR_SUFFIX_NOCH:'A'},                   // 沒有 chamber 的測項（XFER）：NEW MONITOR NAME 在測項名稱後加的文字（預設名稱和延測的 NC 重複會被擋「已有Duplicate存在」）
             // 每個測項：MONITOR_NAME 規則（% 任意、{CH} = chamber）、CHAMBERS（可勾選的 chamber，預設 defaults.CHAMBERS）、
             // CHILD_EQPID '-' = 第二頁不填 CHILD EQPID（FSPA / DAILY_PA 的 iAUTO 不能選）
             typeItems:{
@@ -1017,7 +1018,8 @@
                 CHILD_EQPID:'',CHECK_EQP_STATUS:'',MONITOR_GRACE_PERIOD:'120',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'Y',NEW_MONITOR_NAME:'',
                 NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',
                 LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:1,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:1,
-                ADHOC_LIFE_START_OFFSET_DAY:0,ADHOC_LIFE_END_OFFSET_DAY:1,ADHOC_LIFE_START_OFFSET_NIGHT:0,ADHOC_LIFE_END_OFFSET_NIGHT:1,CHAMBERS:'A,B,C'},
+                ADHOC_LIFE_START_OFFSET_DAY:0,ADHOC_LIFE_END_OFFSET_DAY:1,ADHOC_LIFE_START_OFFSET_NIGHT:0,ADHOC_LIFE_END_OFFSET_NIGHT:1,CHAMBERS:'A,B,C',
+                NEW_MONITOR_SUFFIX:'{CH}',NEW_MONITOR_SUFFIX_NOCH:'A'},
             machines:{'SACVD-B10':{AREA:'',EQPTYPE:'SACVD',EQPID:'SACVD-B10',SUBEQPID:''},'NISACVD-B01':{AREA:'',EQPTYPE:'NISACVD',EQPID:'NISACVD-B01',SUBEQPID:''}},
             items:{'XFER':{MONITOR_NAME:''},'5.5K':{MONITOR_NAME:''},'DAILY_PA':{MONITOR_NAME:''}},
             typeItems:{
@@ -1108,7 +1110,7 @@
                     const exRule=hasCh?(iautoPlan(monRule,chs,groups,null).map(x=>x.name).join(';')||'（沒有勾選 chamber）'):(monRule||'（未設定：只有一列時自動選）');
                     let adNames;
                     if(hasCh){adNames=iautoPlan(A.act.MONITOR_NAME,chs,groups,_iautoCtx.machine).map(x=>x.name+(x.keep?('（只留 '+x.keep.split('').join('/')+'）'):'')).join(' / ')||'（沒有勾選 chamber）';}
-                    else{const full=String(A.act.MONITOR_NAME||'').replace(/^%/,_iautoCtx.machine);adNames=/[%*]/.test(full)?(full+'（PORT 依延測實際選到的項目）'):full;}
+                    else{const full=String(A.act.MONITOR_NAME||'').replace(/^%/,_iautoCtx.machine);const sfxN=String(A.g('NEW_MONITOR_SUFFIX_NOCH')||'');adNames=(/[%*]/.test(full)?(full+'（PORT 依延測實際選到的項目）'):full)+(sfxN?('、NEW MONITOR NAME 測項後加 '+sfxN):'');}
                     const line=(t,arr)=>'<div><b>'+esc(t)+'</b>　'+arr.map(p=>'<span style="display:inline-block;margin-right:14px;"><span class="hint">'+esc(p[0])+'</span> <b>'+esc(p[1])+'</b></span>').join('')+'</div>';
                     document.getElementById('iautoBothSummary').innerHTML=
                         line('① 延測',[['Life Time',E.fields.START_DATE+' ~ '+E.fields.END_DATE],['NC Type',E.fields.NC_TYPE],['MONITOR NAME 規則',exRule]])
@@ -1280,6 +1282,11 @@
                         else if(extendJobId){act.PORT_FROM_EXTEND=extendJobId;}   // 延測還在排隊：背景工具執行時再從那筆延測的結果取 PORT
                         else return {error:'這一格還沒有完成的延測，加測的 PORT 無法決定（iAUTO 的下拉清單只能看到前面幾筆，萬用字元找不到）：請先送延測，或選「延測 + 加測」一起送'};
                     }
+                    // NEW MONITOR NAME：iAUTO 預設「測項_NPWNC工號」會和延測開的 NC 撞名（已有Duplicate存在），在測項名稱後面加 A（{after:測項}A）
+                    // MONITOR NAME 還是萬用字元時（PORT 等延測結果）anchor 也先放萬用字元，背景工具取到實際名稱後一起換掉
+                    const sfxN=String(gl('NEW_MONITOR_SUFFIX_NOCH')||'');
+                    if(!(act.NEW_MONITOR_NAME&&act.NEW_MONITOR_NAME!=='-')&&sfxN)act.NEW_MONITOR_NAME='{after:'+act.MONITOR_NAME+'}'+sfxN;
+                    else if(act.NEW_MONITOR_NAME==='-')act.NEW_MONITOR_NAME='';
                 }
             }
             // 加測：一次性測機一張 NC 只能一筆 Action → 一個 chamber 一筆工作（item 加 #chamber），背景工具逐張開單

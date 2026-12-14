@@ -1457,6 +1457,9 @@ function Run-Job($claim) {
         $picked = $m.Groups[1].Value.Split('/')[0].Trim()
         Log "加測 MONITOR NAME「$mon」→ 取延測工作 $ref 選到的「$picked」"
         $a['MONITOR_NAME'] = $picked
+        # NEW MONITOR NAME 的 {after:測項} anchor 也還是萬用字元 → 換成實際名稱（例如 {after:%_DAILY_XFER-PORT%}A → {after:NISACVD-B02_DAILY_XFER-PORT1}A）
+        $nm = [string]$a['NEW_MONITOR_NAME']
+        if ($nm -and $nm.Contains('{after:' + $mon + '}')) { $a['NEW_MONITOR_NAME'] = $nm.Replace('{after:' + $mon + '}', '{after:' + $picked + '}'); Log "  NEW MONITOR NAME 規則改為 $($a['NEW_MONITOR_NAME'])" }
     }
     Update-Job $id 'running' '背景工具已接手，尋找 iAUTO 視窗' ''
 
