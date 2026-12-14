@@ -266,30 +266,41 @@ function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500, $anchor = $nul
     if ($seen.Count -gt 0) { Log ('  清單項目（前 20 個）：' + (($seen | Select-Object -First 20) -join ' / ')) } else { Log '  沒有看到任何下拉清單項目'; if ($dump) { Dump-DropdownDebug $win } }
     return $null
 }
-# 第二頁的 EQPID / CHILD EQPID / MONITOR NAME 下拉在頁面開啟（或選完上一格）後要背景載入清單 10-30 秒，載完前填什麼都會被清掉；
-# 下拉清單本身 UIA 常常看不到（按下拉鈕也抓不到項目），所以用「打字 + Tab 之後值有沒有留住」當作載好的訊號：
-# 每 3 秒左右試一次 typeTab（便宜，約 3 秒），留住就完成回 $true；超過上限回 $false（呼叫端照舊輪流試其他方式）
+# 第二頁的 EQPID / CHILD EQPID / MONITOR NAME 與 Query 區的 EQPID：從今天所有 log 看，「直接打字 + Tab」第一次從來沒成功過，
+# 不管等多久（連試 20 次 90 秒也一樣）；但緊接著換個動作（點下拉鈕、或打字 + 方向鍵）就成功，通常 2-3 次、7-20 秒內。
+# 也就是這幾格要「先把下拉清單打開，再打字」，iAUTO 才把打的字當成選到項目；清單沒開時打的字一離開焦點就被清掉。
+# 下拉清單本身 UIA 看不到，不知道現在是開是關，所以兩種交替試：奇數次先點下拉鈕再打字（openTypeTab），偶數次不點鈕（typeTab，
+# 以免剛好把已經開著的清單關掉）。每次都在 Tab 之後讀回驗證，留住就完成回 $true；超過上限回 $false（呼叫端再輪流試方向鍵方式）
 function Wait-ComboAccepts($root, $el, [string]$field, [string]$value, [int]$maxSec) {
     $t0 = Get-Date; $n = 0
     while ($true) {
         $n++
+        $st = $(if ($n % 2 -eq 1) { 'openTypeTab' } else { 'typeTab' })
         try {
             if ($field) { try { $fresh = Find-Control $root $field; if ($fresh) { $el = $fresh } } catch { } }
             if (-not (Get-Center $el)) { Log "  $field 文字框不在畫面上，無法探測" 'Yellow'; return $false }
+            if ($st -eq 'openTypeTab') { Open-ComboPopup $root $el }
             Click-At $el; Send-Keys('^a'); Start-Sleep -Milliseconds 80
             Send-Text $value; Start-Sleep -Milliseconds 700
             Send-Keys('{TAB}'); Start-Sleep -Milliseconds 900
             if ($field) { try { $fresh = Find-Control $root $field; if ($fresh) { $el = $fresh } } catch { } }
             $now = [string](Get-ElementValue $el)
             $sec = [int]((Get-Date) - $t0).TotalSeconds
-            if ($now.Trim() -eq $value.Trim()) { Log "  方式 typeTab 成功（第 $n 次，$sec 秒）"; Save-FieldStrategy $field 'typeTab'; return $true }
-            if ($n -eq 1) { Log "  打字後沒留住（畫面值 '$now'），清單可能還在載入，每 3 秒再試一次（最多 $maxSec 秒）…" }
-            elseif ($now) { Log "  第 $n 次（$sec 秒）畫面值 '$now'" 'Gray' }
-            elseif ($n % 5 -eq 0) { Log "  還在等清單載入（第 $n 次，已 $sec 秒）…" 'Gray' }
+            if ($now.Trim() -eq $value.Trim()) { Log "  方式 $st 成功（第 $n 次，$sec 秒）"; Save-FieldStrategy $field $st; return $true }
+            if ($n -eq 1) { Log "  方式 $st 之後畫面值 '$now'，下拉可能沒開 / 清單還在載入，交替再試（最多 $maxSec 秒）…" }
+            elseif ($now) { Log "  第 $n 次 $st（$sec 秒）畫面值 '$now'" 'Gray' }
+            elseif ($n % 4 -eq 0) { Log "  第 $n 次還是沒留住（已 $sec 秒）…" 'Gray' }
         } catch { Log "  探測出錯：$($_.Exception.Message)" 'Yellow' }
-        if (((Get-Date) - $t0).TotalSeconds -ge $maxSec) { Log "  等了 $maxSec 秒還是填不進去，改用輪流方式" 'Yellow'; return $false }
-        Start-Sleep -Milliseconds 1500
+        if (((Get-Date) - $t0).TotalSeconds -ge $maxSec) { Log "  等了 $maxSec 秒還是填不進去，改用方向鍵方式" 'Yellow'; return $false }
+        Start-Sleep -Milliseconds 1000
     }
+}
+# 把可編輯下拉的清單打開：點同列右側的下拉鈕（PART_DropdownButton）；找不到鈕就在文字框按 Alt+Down
+function Open-ComboPopup($root, $el) {
+    $btn = $null
+    try { $btn = Find-RowButton $root $el } catch { }
+    if ($btn) { Click-At $btn; Start-Sleep -Milliseconds 400 }
+    else { Click-At $el; Send-Keys('%{DOWN}'); Start-Sleep -Milliseconds 400 }
 }
 # 每個欄位各自記住成功的填法（第一頁 typeTab、第二頁 typeList…），存在使用者佇列的 strategy.json，重啟還在
 $script:StrategyVersion = '2'
@@ -623,21 +634,21 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
     # 先按右邊的下拉鈕從清單點選；清單裡沒有就直接打字 + Tab
     if ($ct -eq 'ControlType.Edit') {
         # 幾種方式輪流試，每種都在焦點離開（Tab）後讀回驗證；成功的方式記住，下次優先用。最便宜的 typeTab（約 3 秒）放最前面
-        $strategies = @('typeTab', 'typeList', 'list', 'typeDownTab', 'typeDownEnter', 'value')
+        $strategies = @('typeTab', 'openTypeTab', 'typeList', 'list', 'typeDownTab', 'typeDownEnter', 'value')
         # 優先順序：這次指定的一次性方式（$script:ForceStrategy，例如驗證沒留住要改用 list）> 這個欄位上次成功的方式 > 預設順序
         $pref = ''
         if ($script:ForceStrategy) { $pref = $script:ForceStrategy; $script:ForceStrategy = '' }
         elseif ($field -and $script:FieldStrategy -and $script:FieldStrategy[$field]) { $pref = [string]$script:FieldStrategy[$field] }
         # 值含萬用字元（% / *）：只能從清單挑，不能用打字
         $wild = ($value -match '[*%]')
-        # 設定檔 probe="Y" 的欄位（第二頁 EQPID / CHILD EQPID / MONITOR NAME）：清單在背景載入，載完前打什麼都會被清掉，
-        # 而且下拉清單 UIA 常常看不到，所以用「打字 + Tab 有沒有留住」當作載好的訊號：每 3 秒試一次 typeTab，留住就完成
+        # 設定檔 probe="Y" 的欄位（第二頁 EQPID / CHILD EQPID / MONITOR NAME、Query 區 EQPID）：要先開下拉清單再打字才會留住，
+        # 但清單 UIA 看不到、不知道開著沒，所以 Wait-ComboAccepts 用「點鈕再打字」和「直接打字」交替試，Tab 之後留住就完成
         $def0 = $null; if ($field) { $def0 = Get-ControlDef $field }
         if (-not $wild -and $def0 -and [string]$def0.probe -match '^(Y|1|true)$') {
             $maxSec = 45; try { if ($App.subForm.probeSeconds) { $maxSec = [int]$App.subForm.probeSeconds } } catch { }
             if (Wait-ComboAccepts $root $el $field $value $maxSec) { return }
-            # 探測已經把「打字 + Tab」試了幾十次（typeList 在清單看不到時也等於打字 + Tab），輪流時不再重試這兩種，
-            # 直接用打字 + 方向鍵選項目的方式（清單載好後這兩種一下就成功；值打錯時會選到別的項目，讀回驗證擋得住）
+            # 探測已經把打字 + Tab 的兩種變化試過很多次（typeList 在清單看不到時也等於打字 + Tab），輪流時不再重試，
+            # 直接用打字 + 方向鍵選項目的方式（值打錯時會選到別的項目，讀回驗證擋得住）
             $strategies = @('typeDownEnter', 'typeDownTab', 'list', 'value')
             if ($pref -and $strategies -notcontains $pref) { $pref = '' }
         }
@@ -672,6 +683,12 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
                         else { Log '  打字後清單裡沒有這個項目，直接 Tab 試試'; $btn = Find-RowButton $root $el; Close-Popup $root $el $btn }
                     }
                     'typeTab' {
+                        Click-At $el; Send-Keys('^a'); Start-Sleep -Milliseconds 80
+                        Send-Text $value; Start-Sleep -Milliseconds 700
+                    }
+                    'openTypeTab' {
+                        # 先點下拉鈕把清單打開再打字（第二頁 / Query 區的 EQPID、MONITOR NAME 要這樣打的字才會留住）
+                        Open-ComboPopup $root $el
                         Click-At $el; Send-Keys('^a'); Start-Sleep -Milliseconds 80
                         Send-Text $value; Start-Sleep -Milliseconds 700
                     }

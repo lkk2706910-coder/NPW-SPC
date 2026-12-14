@@ -81,7 +81,7 @@
       <!-- 延測：Create NC Action 表格（gridCreateNc 支援 GridPattern） -->
       <control field="ACTION_GRID"    by="automationId" value="gridCreateNc"  type="grid" />
       <!-- 延測：Query NPW Monitor 區（scope = 容器 frmQueryNpwMonitor，避免抓到表格標題的 EQPID） -->
-      <!-- probe="Y"：NEW 之後 Query 區的 EQPID 清單也要背景載入 15-20 秒，用「打字 + Tab 有沒有留住」探測 -->
+      <!-- probe="Y"：NEW 之後 Query 區的 EQPID 也一樣要先開清單再打字（見第二頁 EQPID 的說明） -->
       <control field="Q_EQPID"        by="labelNext"    value="EQPID"              type="combo" scope="frmQueryNpwMonitor" probe="Y" />
       <control field="Q_MONITOR_NAME" by="automationId" value="txtMainMonitorName" type="edit"  scope="frmQueryNpwMonitor" />
       <control field="BTN_QUERY"      by="automationId" value="cmdQuery"           type="button" by2="name" value2="QUERY" />
@@ -91,8 +91,9 @@
       <control field="BTN_APPLY"        by="automationId" value="cmdApply"          type="button" by2="name" value2="APPLY" />
       <control field="BTN_CONFIRM"      by="automationId" value="cmdConfirm"        type="button" by2="name" value2="CONFIRM" />
       <control field="BTN_SF_CANCEL"    by="automationId" value="cmdCancel"         type="button" by2="name" value2="CANCEL" />
-      <!-- probe="Y"：這三個下拉在第二頁開啟 / 選完上一格之後要背景載入清單，快則 10-30 秒、系統忙時 60-75 秒，載完前打什麼都會被清掉；
-           填的時候每 3 秒打字 + Tab 試一次，留住才算完成（subForm 的 probeSeconds 是上限，之後改用打字 + 方向鍵選項目） -->
+      <!-- probe="Y"：這三個下拉要先把清單打開再打字，打的字才會留住（直接打字 + Tab 一離開焦點就被清掉）；
+           清單 UIA 看不到、不知道開著沒，所以「點下拉鈕再打字」和「直接打字」交替試，Tab 之後留住才算完成
+           （subForm 的 probeSeconds 是上限，之後改用打字 + 方向鍵選項目） -->
       <control field="EQPID"            by="labelNext"    value="EQPID"             type="combo" probe="Y" />
       <control field="CHILD_EQPID"      by="labelNext"    value="CHILD EQPID"       type="combo" probe="Y" />
       <control field="MONITOR_NAME"     by="labelNext"    value="MONITOR NAME"      type="combo" probe="Y" />
@@ -128,7 +129,7 @@
     <subForm radio="ADD"
              beforeApply="EQPID,CHILD_EQPID,MONITOR_NAME,CHECK_EQP_STATUS"
              afterApply="MONITOR_GRACE_PERIOD,SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
-             applyWaitMs="1500" waitSeconds="15" probeSeconds="90"
+             applyWaitMs="1500" waitSeconds="15" probeSeconds="45"
              lifeTimeErrorRegex="超過NC單有效時間">
       <!-- APPLY 之後固定要填的值（網頁有送同名欄位時以網頁為準）：Monitor Grace Period (mins) 一律 120 -->
       <set field="MONITOR_GRACE_PERIOD" value="120" />
