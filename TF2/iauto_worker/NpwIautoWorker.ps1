@@ -838,7 +838,9 @@ function Wait-ResultDialog($win, [int]$seconds = -1) {
         foreach ($d in (Find-Dialogs $win)) {
             try {
                 $btnNames = @($d.Buttons | ForEach-Object { [string]$_.Current.Name })
-                $body = ($d.Title + ' | ' + ($d.Texts -join ' | '))
+                # 按鈕上的文字（_OK / _YES …）不算訊息內文，否則「OK」會被當成「成功」
+                $bodyTexts = @($d.Texts | Where-Object { $_ -notmatch '^\s*_?(OK|YES|NO|CANCEL|確定|取消|是|否)\s*$' })
+                $body = ($d.Title + ' | ' + ($bodyTexts -join ' | '))
                 $msg = $body + $(if ($btnNames.Count) { '（按鈕：' + ($btnNames -join ' / ') + '）' } else { '' })
                 $sig = [string]$d.Root.GetHashCode() + '|' + $msg
                 if ($seen.ContainsKey($sig)) { continue }
@@ -848,6 +850,8 @@ function Wait-ResultDialog($win, [int]$seconds = -1) {
                 # 成功 / 失敗只比對文字，不比對按鈕名稱（避免 OK 按鈕被當成功）
                 $ok = $body -match $r.successRegex
                 $bad = $body -match $r.failRegex
+                # 標題就是 ERROR INFORMATION 之類的一律當失敗
+                if ($d.Title -match 'ERROR|錯誤|失敗') { $bad = $true; $ok = $false }
                 $hasYes = ($btnNames | Where-Object { $_ -match '^\s*(是|Yes|確定|OK|Y)\s*$' }).Count -gt 0
                 $hasNo = ($btnNames | Where-Object { $_ -match '^\s*(否|No|取消|Cancel|N)\s*$' }).Count -gt 0
                 $isConfirm = ($hasYes -and $hasNo -and -not $bad -and ($body -match '是否|確定要|確認|\?|？' -or -not $ok))
@@ -1337,13 +1341,29 @@ function Fill-SubForm($scope, $a) {
     # 組合測項（例如 DAILY_AB_PA）只要其中一個 chamber：把其他 chamber 的 MONITOR ITEM 列 DEL 掉
     Remove-UnwantedItems $scope $a
     foreach ($fld in $sf.afterApply.Split(',')) { $fld = $fld.Trim(); if ($fld) { Set-FieldValue $scope $fld ([string]$a[$fld]) } }
-    $confirm = Find-Control $scope 'BTN_CONFIRM'
-    if (-not $confirm) { throw '找不到第二頁 CONFIRM 按鈕' }
-    Log 'CONFIRM'
-    Invoke-Element $confirm
-    Start-Sleep -Milliseconds 600
-    $dlg = Wait-ResultDialog $scope 2
-    if (-not $dlg.None) { Log "CONFIRM 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "CONFIRM 失敗：$($dlg.Message)" } }
+    # CONFIRM；被 iAUTO 擋下時，若訊息符合設定檔 <confirmFix regex= field= value=>，就把那個欄位改成指定值再 CONFIRM 一次
+    # （例如「Monitor Grace Period=300,設定必須為下拉資料!!」→ Monitor Grace Period (mins) 改成 120）
+    $fixes = @(); if ($sf.confirmFix) { $fixes = @($sf.confirmFix) }
+    $applied = @{}
+    for ($ci = 0; $ci -le $fixes.Count; $ci++) {
+        $confirm = Find-Control $scope 'BTN_CONFIRM'
+        if (-not $confirm) { throw '找不到第二頁 CONFIRM 按鈕' }
+        Log 'CONFIRM'
+        Invoke-Element $confirm
+        Start-Sleep -Milliseconds 600
+        $dlg = Wait-ResultDialog $scope 2
+        if ($dlg.None) { break }
+        Log "CONFIRM 後訊息：$($dlg.Message)"
+        if ($dlg.Ok) { break }
+        $fx = $null
+        foreach ($x in $fixes) { if ($x -and $x.regex -and -not $applied[[string]$x.field] -and $dlg.Message -match [string]$x.regex) { $fx = $x; break } }
+        if (-not $fx) { throw "CONFIRM 失敗：$($dlg.Message)" }
+        $applied[[string]$fx.field] = $true
+        Log ("iAUTO 拒絕 CONFIRM → 把 " + $fx.field + " 改成 " + $fx.value + " 再 CONFIRM 一次") 'Yellow'
+        Set-FieldValue $scope ([string]$fx.field) ([string]$fx.value)
+        $el = Find-Control $scope ([string]$fx.field)
+        if ($el) { $now = [string](Get-ElementValue $el); if ($now.Trim() -ne ([string]$fx.value).Trim()) { Log "  $($fx.field) 畫面值仍是「$now」，改用清單方式重填" 'Yellow'; $script:ComboStrategy = 'list'; Set-FieldValue $scope ([string]$fx.field) ([string]$fx.value) } }
+    }
     $back = Wait-Control $scope 'BTN_ADD_ACTION' $wait
     if (-not $back) { throw 'CONFIRM 之後沒有回到第一頁（找不到 ADD ACTION 按鈕）' }
     Log '已回到第一頁'
