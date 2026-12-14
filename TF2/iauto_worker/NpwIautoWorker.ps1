@@ -1358,6 +1358,12 @@ function Run-Job($claim) {
     $action = $job.action
     Log "開始工作 $id：$action $($job.machine) / $($job.item) / $($job.date)" 'Cyan'
     $script:PickedNames = @()
+    # 先把網頁送來的欄位印出來，缺必要欄位就直接失敗（不要按 NEW 之後才被 iAUTO 擋「Area不可為空值」）
+    Log ('工作欄位：' + (($F.Keys | Sort-Object | ForEach-Object { "$_=$($F[$_])" }) -join ' | '))
+    $missing = @()
+    foreach ($req in @('AREA', 'EQPTYPE', 'START_DATE', 'END_DATE', 'NC_TYPE')) { if (-not [string]$F[$req]) { $missing += $req } }
+    if ($missing.Count -gt 0) { throw ('這筆工作缺少必要欄位：' + ($missing -join ' / ') + '（網頁送出的內容不完整；請確認網站的 NPW_Alarm.aspx 是最新版，並把 jobs\' + $id + '.xml 的內容給我）') }
+    if (-not $acts -or $acts.Count -eq 0) { throw '這筆工作沒有任何 action（機台 / 測項），不執行' }
     # 「延測 + 加測」一起送出時，加測的 MONITOR NAME 可能還是萬用字元（XFER 的 PORT 要跟延測一樣）：
     # 網頁會在加測 action 放 PORT_FROM_EXTEND = 延測工作的 id，這裡讀那筆工作的結果（延測項目：…）取實際名稱
     # 沒帶 PORT_FROM_EXTEND（例如加測是另外送的）就自己在佇列裡找同一格（機台 / 測項 / 日期）最近一筆已完成的延測。
@@ -1446,7 +1452,13 @@ function Run-Job($claim) {
         if (-not $btn) { Log '找不到 NEW 按鈕，略過' 'Yellow'; return }
         Read-HeadValues '按 NEW 前'
         Log 'NEW'
-        if (-not $DryRun) { Invoke-Element $btn; Start-Sleep -Milliseconds 1000; Read-HeadValues '按 NEW 後' }
+        if (-not $DryRun) {
+            Invoke-Element $btn; Start-Sleep -Milliseconds 1000
+            # NEW 之後 iAUTO 可能跳錯誤（例如 Area不可為空值!）：有就關掉並直接失敗
+            $dn = Wait-ResultDialog $scope 1
+            if (-not $dn.None) { Log "NEW 後訊息：$($dn.Message)"; if (-not $dn.Ok) { throw "NEW 失敗：$($dn.Message)" } }
+            Read-HeadValues '按 NEW 後'
+        }
     }
     if ($newWhen -eq 'first') { Click-New }
 
