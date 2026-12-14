@@ -991,6 +991,11 @@
                 'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},      // NISACVD-B02_DAILY_AC_PA / _BC_PA
                 // DAILY_PA：網頁照樣勾 A/B/C；A、B 包在 DAILY_AB_PA（只勾其中一個時，工具在第二頁把另一個 chamber 的列 DEL 掉），C 是 DAILY_C_PA
                 'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'}
+            },
+            // 個別機台例外（機台|測項，優先於 typeItems）：
+            // NISACVD-B01 的週 PA 只有一個測項 NISACVD-B01_Weekly_PA_ABC 包三個 chamber → 跟 DAILY_PA 一樣用 {GRP}，只勾部分 chamber 時第二頁把其他列 DEL 掉
+            machineItems:{
+                'NISACVD-B01|Weekly PA':{MONITOR_NAME:'%_Weekly_PA_{GRP}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'}
             }
         };
         // 規則展開。{CH} = 單一 chamber（A/B/C 各一條）；{GRP} = 腔體組合（GROUPS 例如 'AB,C'：A、B 包在 DAILY_AB_PA，C 在 DAILY_C_PA）
