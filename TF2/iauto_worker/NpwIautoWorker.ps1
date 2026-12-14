@@ -1644,23 +1644,24 @@ function Run-Job($claim) {
     $usedFallback = $false
     if ($action -eq 'adhoc' -and $script:LifeTimeFallback.ContainsKey($ltKey)) {
         $fb = $script:LifeTimeFallback[$ltKey]
-        Log ("同日期先前的加測已改用備用 Life Time（起始日晚於明天 / 被擋「超過NC單有效時間」），直接用 " + $fb.Start + " ~ " + $fb.End) 'Yellow'
+        Log ("同排程日先前的加測已改用備用 Life Time（起始日沒有早於排程日 / 被擋「超過NC單有效時間」），直接用 " + $fb.Start + " ~ " + $fb.End) 'Yellow'
         $F['START_DATE'] = $fb.Start; $F['END_DATE'] = $fb.End; $usedFallback = $true
         $script:RetryNote = "　（Life Time 沿用同日期改過的 " + $fb.Start + " ~ " + $fb.End + "）"
     }
-    # 事前判斷：三次實測都是「起始日 = 今天+2 被擋、今天+1 可以」，所以起始日晚於明天就直接用備用日期（排程日-1 ~ 排程日），省掉 RESET 重做
-    # 規則猜錯也沒關係，頂多像以前一樣被擋一次再重做
+    # 事前判斷：四次實測（排程日 12-16：起始 12-16 被擋、12-15 可以；排程日 12-15：起始 12-15 被擋、12-14 可以）
+    # 規則是「Life Time 起始日要早於排程日」（也就是排程日-1 ~ 排程日），和今天是哪天無關；
+    # 所以起始日 >= 排程日就直接用備用日期，省掉被擋一次再 RESET 重做（約 90 秒）。規則猜錯也沒關係，頂多像以前一樣被擋一次再重做
     if ($action -eq 'adhoc' -and -not $usedFallback -and -not $DryRun) {
         try {
             $sd = [DateTime]::ParseExact([string]$F['START_DATE'], 'yyyy-MM-dd', $null)
-            $maxStart = (Get-Date).Date.AddDays(1)
-            if ($sd -gt $maxStart) {
+            $d0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null)
+            if ($sd -ge $d0) {
                 $rs0 = [string]$F['RETRY_START_DATE']; $re0 = [string]$F['RETRY_END_DATE']
-                if (-not $rs0 -or -not $re0) { $d0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null); $rs0 = $d0.AddDays(-1).ToString('yyyy-MM-dd'); $re0 = $d0.ToString('yyyy-MM-dd') }
-                Log ("Life Time 起始日 " + $F['START_DATE'] + " 晚於明天（iAUTO 會擋「超過NC單有效時間」），直接改用 $rs0 ~ $re0") 'Yellow'
+                if (-not $rs0 -or -not $re0) { $rs0 = $d0.AddDays(-1).ToString('yyyy-MM-dd'); $re0 = $d0.ToString('yyyy-MM-dd') }
+                Log ("Life Time 起始日 " + $F['START_DATE'] + " 沒有早於排程日 " + $job.date + "（iAUTO 會擋「超過NC單有效時間」），直接改用 $rs0 ~ $re0") 'Yellow'
                 $F['START_DATE'] = $rs0; $F['END_DATE'] = $re0; $usedFallback = $true
                 $script:LifeTimeFallback[$ltKey] = @{ Start = $rs0; End = $re0 }
-                $script:RetryNote = "　（起始日晚於明天，Life Time 直接用 $rs0 ~ $re0）"
+                $script:RetryNote = "　（起始日沒有早於排程日，Life Time 直接用 $rs0 ~ $re0）"
             }
         } catch { }
     }
