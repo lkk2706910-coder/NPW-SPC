@@ -553,6 +553,10 @@ function Set-FieldValue($scope, [string]$fld, [string]$v) {
         $cur = [string](Get-ElementValue $el)
         $idx = $cur.IndexOf($anchor)
         if ($anchor -and $idx -ge 0) { $v = $cur.Substring(0, $idx + $anchor.Length) + $tail + $cur.Substring($idx + $anchor.Length) }
+        elseif ($cur.IndexOf('_NPWNC') -ge 0) {
+            # anchor 對不上（例如規則裡還是萬用字元）：iAUTO 預設文字是「測項_NPWNC工號」，尾巴插在 _NPWNC 前面才符合格式（加在最後面會被判「New Monitor Name 格式錯誤」）
+            $i2 = $cur.IndexOf('_NPWNC'); Log "  畫面文字「$cur」裡找不到「$anchor」，改插在 _NPWNC 前面" 'Yellow'; $v = $cur.Substring(0, $i2) + $tail + $cur.Substring($i2)
+        }
         else { Log "  畫面文字「$cur」裡找不到「$anchor」，改成加在最後面" 'Yellow'; $v = $cur + $tail }
         Log "  目前「$cur」→「$v」"
     } elseif ($v -match '^\{append\}(.*)$') {
@@ -1608,7 +1612,12 @@ function Run-Job($claim) {
     foreach ($a in $acts) {
         if ($action -ne 'adhoc') { continue }
         $mon = [string]$a['MONITOR_NAME']
-        if ($mon -notmatch '[%*]') { continue }
+        if ($mon -notmatch '[%*]') {
+            # MONITOR NAME 已是實際名稱（例如網頁重送時帶回上次選到的 PORT），但 NEW MONITOR NAME 的 {after:…} anchor 還是萬用字元 → 換成實際名稱
+            $nm0 = [string]$a['NEW_MONITOR_NAME']
+            if ($nm0 -match '^\{after:(.*?)\}(.*)$' -and $Matches[1] -match '[%*]') { $a['NEW_MONITOR_NAME'] = '{after:' + $mon + '}' + $Matches[2]; Log "  NEW MONITOR NAME 規則 $nm0 的 anchor 含萬用字元，改為 $($a['NEW_MONITOR_NAME'])" }
+            continue
+        }
         $ref = [string]$a['PORT_FROM_EXTEND']
         $refJob = $null
         if ($ref) {
@@ -1738,12 +1747,16 @@ function Run-Job($claim) {
             } elseif ($ed -ne $sd.AddDays(1) -or ($sd -ne $lifeDay0 -and $sd -ne $lifeDay0.AddDays(-1))) {
                 $want = $lifeDay0.AddDays(-1)
                 Log "沒有這個測項的排程時刻資料（還沒做過延測查詢），Life Time 先用排程日前一天起；被擋再換排程日當天" 'Yellow'
+            } else {
+                Log ("沒有這個測項的排程時刻資料（還沒做過延測查詢），Life Time 照網頁送的 " + $F['START_DATE'] + " ~ " + $F['END_DATE'] + "；被擋再換另一天")
             }
             if ($want -and ($sd -ne $want -or $ed -ne $want.AddDays(1))) {
                 $rs0 = $want.ToString('yyyy-MM-dd'); $re0 = $want.AddDays(1).ToString('yyyy-MM-dd')
                 Log ("Life Time " + $F['START_DATE'] + " ~ " + $F['END_DATE'] + " 改成 $rs0 ~ $re0（一次性測機只能一天）") 'Yellow'
                 $F['START_DATE'] = $rs0; $F['END_DATE'] = $re0
                 $script:RetryNote = "　（Life Time 改用 $rs0 ~ $re0）"
+            } elseif ($want) {
+                Log ("Life Time 維持 " + $F['START_DATE'] + " ~ " + $F['END_DATE'])
             }
         } catch { Log "Life Time 事前判斷出錯：$($_.Exception.Message)" 'Yellow' }
     }

@@ -1436,13 +1436,21 @@
             if(!j)return;m.hidden=true;
             const k=iautoKeyOf(j);const cb=document.querySelector('#downSchedule input[data-k="'+k.replace(/"/g,'\\"')+'"]');
             iautoOpenConfirm(k,cb||{});
-            const sub=iautoSub(j.item);if(sub&&_iautoCtx){_iautoCtx.chambers=sub.split('');_iautoCtx.chambersFor=j.action;}   // 只重做這個 chamber（組合如 AB 拆成兩個勾選）
+            // 只重做這個 chamber：規則裡的 CHAMBERS 有這個名稱（AC / BC / CB …）就整個當一個勾選，否則（組合如 AB）拆成單一 chamber
+            const sub=iautoSub(j.item);
+            const {g:gr}=iautoLookup(j.machine,(j.item||'').replace(/#.*$/,''),j.action);
+            const chList=String(gr('CHAMBERS')||'A,B,C').split(',').map(s=>s.trim()).filter(Boolean);
+            if(sub&&_iautoCtx){_iautoCtx.chambers=(chList.indexOf(sub)>=0)?[sub]:sub.split('');_iautoCtx.chambersFor=j.action;}
             const act=document.querySelector('input[name=iautoAct][value='+j.action+']');if(act){act.checked=true;}iautoFillForm();
             const f=j.fields||{},a=(j.actions||[])[0]||{};
             if(f.START_DATE)document.getElementById('iautoStart').value=f.START_DATE;if(f.END_DATE)document.getElementById('iautoEnd').value=f.END_DATE;
             if(f.NC_TYPE)document.getElementById('iautoNc').value=f.NC_TYPE;if(f.PURPOSE!=null)document.getElementById('iautoPurpose').value=f.PURPOSE;
             document.querySelectorAll('#iautoFields input[data-head]').forEach(i=>{const k2=i.getAttribute('data-head');if(f[k2]!=null)i.value=f[k2];});
-            document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{const k2=i.getAttribute('data-act');if(a[k2]!=null)i.value=a[k2];});
+            // ADD ACTION 列：舊工作存的是展開後的值（MONITOR NAME 已是某個 chamber 的完整名稱、CHILD EQPID、KEEP_CHAMBERS、NEW MONITOR NAME 的 {after:…}），
+            // 照抄回表單會讓規則失去 {CH}，重送時勾了幾個 chamber 也只會送一筆；這些欄位改由規則依勾選重新展開，只帶回使用者可能改過的其他欄位
+            const hasChRule=iautoHasCh(gr('MONITOR_NAME')||'');
+            const skip={KEEP_CHAMBERS:1};if(hasChRule){skip.MONITOR_NAME=1;skip.CHILD_EQPID=1;}
+            document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{const k2=i.getAttribute('data-act');if(skip[k2])return;if(a[k2]!=null&&!/^\{after:/.test(String(a[k2])))i.value=a[k2];});
         }
         (function iautoInit(){
             iautoSetUserLabel();
