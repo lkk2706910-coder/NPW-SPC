@@ -1140,7 +1140,7 @@ function Find-ItemGrid($scope) {
             if ($actDef -and $actDef.by -eq 'automationId' -and $e.Current.AutomationId -eq $actDef.value) { continue }
             $tp = $null
             if (-not $e.TryGetCurrentPattern([System.Windows.Automation.TablePattern]::Pattern, [ref]$tp)) { continue }
-            $hs = @(Get-GridHeaders $e) | ForEach-Object { ([string]$_).Trim().ToUpper() }
+            $hs = @(Get-GridHeaders $e | ForEach-Object { ([string]$_).Trim().ToUpper() })
             if (($hs -contains $subCol.ToUpper()) -and (($hs -contains $rmCol.ToUpper()) -or (($hs | Where-Object { $_ -match 'MONITOR ITEM' }).Count -gt 0))) { return $e }
         } catch { }
     }
@@ -1209,14 +1209,15 @@ function Remove-UnwantedItems($scope, $a) {
     $until = (Get-Date).AddSeconds($waitSec)
     while (-not $grid -and (Get-Date) -lt $until) { $grid = Find-ItemGrid $scope; if (-not $grid) { Start-Sleep -Milliseconds 500 } }
     if (-not $grid) { throw "APPLY 之後找不到 NPW MONITOR ITEM INFO 表格（標題要含 $subCol 與 $rmCol），無法只留 chamber $keep；請把第二頁截圖與 Inspect 的 AutomationId 給我" }
-    $headers = @(Get-GridHeaders $grid)
+    # Get-GridHeaders / Get-GridRows 用 ,$x 回傳整個陣列，外面不能再包 @()（會變成巢狀陣列、所有列黏成一列）
+    $headers = Get-GridHeaders $grid; if ($null -eq $headers) { $headers = @() }
     $si = -1; $ri = -1
     for ($i = 0; $i -lt $headers.Count; $i++) {
         $h = ([string]$headers[$i]).Trim().ToUpper()
         if ($si -lt 0 -and $h -eq $subCol.ToUpper()) { $si = $i }
         if ($ri -lt 0 -and $h -eq $rmCol.ToUpper()) { $ri = $i }
     }
-    $rows = @(Get-GridRows $grid)
+    $rows = Get-GridRows $grid; if ($null -eq $rows) { $rows = @() }
     $gp0 = Get-GridPattern $grid
     $colCount = $(if ($gp0) { [int]$gp0.Current.ColumnCount } else { 0 })
     Log ("MONITOR ITEM 共 " + $rows.Count + " 列、" + $colCount + " 欄（標題 " + $headers.Count + " 個）；欄位：" + ($headers -join ' | '))
@@ -1269,7 +1270,7 @@ function Remove-UnwantedItems($scope, $a) {
     $want = $before - $drop.Count
     $until = (Get-Date).AddSeconds($waitSec)
     while ((Get-Date) -lt $until) { $grid2 = Find-ItemGrid $scope; if ($grid2 -and (Get-GridRowCount $grid2) -le $want) { $grid = $grid2; break }; Start-Sleep -Milliseconds 400 }
-    $after = @(Get-GridRows $grid)
+    $after = Get-GridRows $grid; if ($null -eq $after) { $after = @() }
     $left = @(); $bad = @()
     foreach ($r in $after) { $ch = Get-ChamberOf ([string]$r.Cells[$si]) $eqp; $left += $r.Cells[$si]; if ($ch -and -not ($keepList -contains $ch)) { $bad += $r.Cells[$si] } }
     Log ("DEL 之後剩 " + $after.Count + " 列：" + ($left -join ' / '))

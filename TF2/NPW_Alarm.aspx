@@ -1000,8 +1000,11 @@
             rule=String(rule||'');chs=chs||[];
             const full=t=>machine?t.replace(/^%/,machine):t;
             if(rule.indexOf('{GRP}')>=0){
-                const out=[];(groups||[]).forEach(gp=>{const sel=chs.filter(c=>gp.indexOf(c)>=0);if(!sel.length)return;
-                    out.push({name:full(rule.split('{GRP}').join(gp)),ch:gp,keep:(sel.length===gp.length)?'':sel.join(''),sel:sel.join('')});});
+                const out=[];(groups||[]).forEach(gp=>{
+                    // 勾的可以是單一 chamber（A）或整個組合（AB，延測用）；整個組合 = 全留
+                    const letters=[];chs.forEach(c=>{if(c===gp){gp.split('').forEach(l=>{if(letters.indexOf(l)<0)letters.push(l);});}else if(c.length===1&&gp.indexOf(c)>=0&&letters.indexOf(c)<0)letters.push(c);});
+                    if(!letters.length)return;const sel=gp.split('').filter(l=>letters.indexOf(l)>=0).join('');
+                    out.push({name:full(rule.split('{GRP}').join(gp)),ch:gp,keep:(sel===gp)?'':sel,sel});});
                 return out;
             }
             if(rule.indexOf('{CH}')>=0)return chs.map(c=>({name:full(rule.split('{CH}').join(c)),ch:c,keep:'',sel:c}));
@@ -1095,7 +1098,7 @@
                 const E=iautoFormDefaults('extend'),A=iautoFormDefaults('adhoc');
                 const monRule=E.act.MONITOR_NAME;const groups=iautoGroups(E.g);
                 const chAll=String(E.g('CHAMBERS')||'A,B,C').split(',').map(x=>x.trim()).filter(Boolean);
-                if(!_iautoCtx.chambers)_iautoCtx.chambers=chAll.slice();
+                if(!_iautoCtx.chambers||_iautoCtx.chambersFor!=='both'){_iautoCtx.chambers=chAll.slice();_iautoCtx.chambersFor='both';}
                 const hasCh=iautoHasCh(monRule);
                 fieldsBox.innerHTML=(hasCh?('<div id="iautoChambers" style="margin-top:6px;"><span class="hint">Chamber</span> '+chAll.map(c=>'<label style="margin-right:10px;cursor:pointer;"><input type="checkbox" data-ch="'+esc(c)+'"'+(_iautoCtx.chambers.indexOf(c)>=0?' checked':'')+'> '+esc(c.length===1?('CH'+c):c)+'</label>').join('')+'</div>'):'')
                     +'<div id="iautoBothSummary" style="margin-top:6px;line-height:1.7;"></div>';
@@ -1140,8 +1143,10 @@
             fieldsBox.innerHTML=html;
             // Chamber：MONITOR NAME 規則含 {CH} 時可以勾選要延測的 chamber（預設全選）
             const monRule=actVal('MONITOR_NAME');
-            const chAll=String(g('CHAMBERS')||'A,B,C').split(',').map(s=>s.trim()).filter(Boolean);
-            if(!_iautoCtx.chambers)_iautoCtx.chambers=chAll.slice();
+            // 延測只能延整列：有 GROUPS（DAILY_PA 的 AB / C）時延測顯示組合勾選；加測仍顯示單一 chamber
+            const grpAll=iautoGroups(g);
+            const chAll=(action==='extend'&&grpAll.length&&/\{GRP\}/.test(monRule))?grpAll:String(g('CHAMBERS')||'A,B,C').split(',').map(s=>s.trim()).filter(Boolean);
+            if(!_iautoCtx.chambers||_iautoCtx.chambersFor!==action){_iautoCtx.chambers=chAll.slice();_iautoCtx.chambersFor=action;}
             const hasCh=iautoHasCh(monRule);
             if(hasCh){
                 fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoChambers" style="margin-top:6px;"><span class="hint">Chamber</span> '+chAll.map(c=>'<label style="margin-right:10px;cursor:pointer;"><input type="checkbox" data-ch="'+esc(c)+'"'+(_iautoCtx.chambers.indexOf(c)>=0?' checked':'')+'> '+esc(c.length===1?('CH'+c):c)+'</label>').join('')+'<span class="hint" id="iautoChRule"></span></div>');
@@ -1355,7 +1360,7 @@
             if(!j)return;m.hidden=true;
             const k=iautoKeyOf(j);const cb=document.querySelector('#downSchedule input[data-k="'+k.replace(/"/g,'\\"')+'"]');
             iautoOpenConfirm(k,cb||{});
-            const sub=iautoSub(j.item);if(sub&&_iautoCtx)_iautoCtx.chambers=sub.split('');   // 只重做這個 chamber（組合如 AB 拆成兩個勾選）
+            const sub=iautoSub(j.item);if(sub&&_iautoCtx){_iautoCtx.chambers=sub.split('');_iautoCtx.chambersFor=j.action;}   // 只重做這個 chamber（組合如 AB 拆成兩個勾選）
             const act=document.querySelector('input[name=iautoAct][value='+j.action+']');if(act){act.checked=true;}iautoFillForm();
             const f=j.fields||{},a=(j.actions||[])[0]||{};
             if(f.START_DATE)document.getElementById('iautoStart').value=f.START_DATE;if(f.END_DATE)document.getElementById('iautoEnd').value=f.END_DATE;
