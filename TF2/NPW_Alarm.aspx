@@ -417,7 +417,7 @@
                 </div>
                 <details style="margin-top:6px;">
                     <summary>iAUTO 表單欄位對照設定（機台 / 測項 → AREA、EQPTYPE、EQPID、MONITOR NAME…）</summary>
-                    <div class="hint" style="margin-top:6px;">JSON 格式：<code>defaults</code>（所有工作共用的預設值；<code>LIFE_START_OFFSET_DAY / LIFE_END_OFFSET_DAY</code> 與 <code>_NIGHT</code> 是延測 Life Time 相對排程日的天數，預設 -1 / +1；加測用 <code>ADHOC_LIFE_START_OFFSET_DAY</code> 等，預設 0 / +1）、<code>machines["機台"]</code>（AREA、EQPTYPE、EQPID、SUBEQPID、ISBYEQP）、<code>items["測項"]</code>（MONITOR_NAME：延測時用來在 QUERY 結果的 MONITOR NAME 欄挑列，可用 <code>*</code> 萬用字元、<code>;</code> 分隔多個，符合的列全部加入；另有 NEW_MONITOR_NAME、COMMENT）、<code>typeItems["EQPTYPE|測項"]</code>（依機型，例如 <code>NISACVD|XFER</code>）、<code>machineItems["機台|測項"]</code>（同時指定時優先）。送出前視窗內仍可逐格修改。</div>
+                    <div class="hint" style="margin-top:6px;">JSON 格式：<code>defaults</code>（所有工作共用的預設值；<code>LIFE_START_OFFSET_DAY / LIFE_END_OFFSET_DAY</code> 與 <code>_NIGHT</code> 是延測 Life Time 相對排程日的天數，預設 -1 / +1；加測用 <code>ADHOC_LIFE_START_OFFSET_DAY</code> 等，預設 0 / +1）、<code>machines["機台"]</code>（AREA、EQPTYPE、EQPID、SUBEQPID、ISBYEQP）、<code>items["測項"]</code>（MONITOR_NAME：延測時用來在 QUERY 結果的 MONITOR NAME 欄挑列，可用 <code>*</code> 萬用字元、<code>;</code> 分隔多個，符合的列全部加入；另有 CHAMBERS（該測項可勾的 chamber，例如 <code>AC,BC</code>）、CHILD_EQPID <code>-</code> 表示加測第二頁不填、NEW_MONITOR_SUFFIX、COMMENT）、<code>typeItems["EQPTYPE|測項"]</code>（依機型，例如 <code>NISACVD|XFER</code>）、<code>machineItems["機台|測項"]</code>（同時指定時優先）。送出前視窗內仍可逐格修改。</div>
                     <textarea id="iautoMapText" spellcheck="false"></textarea>
                     <div style="margin-top:6px;display:flex;gap:8px;align-items:center;">
                         <button type="button" id="iautoMapSave" class="iauto-sbtn">儲存設定</button>
@@ -975,14 +975,17 @@
                 LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:1,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:1,               // 延測 Life Time：排程日-1 ~ 排程日+1
                 ADHOC_LIFE_START_OFFSET_DAY:0,ADHOC_LIFE_END_OFFSET_DAY:1,ADHOC_LIFE_START_OFFSET_NIGHT:0,ADHOC_LIFE_END_OFFSET_NIGHT:1,   // 加測 Life Time：排程日 ~ 排程日+1
                 CHAMBERS:'A,B,C',   // MONITOR NAME 規則裡的 {CH} 會展開成這些 chamber（確認視窗可臨時取消勾選）
-                COMMENT:'Down monitor',SAME_AS_NEXTRUN:'Y'},   // 加測第二頁：COMMENT 固定、按「起始時間與NextRunTime相同」
+                COMMENT:'Down monitor',SAME_AS_NEXTRUN:'Y',   // 加測第二頁：COMMENT 固定、按「起始時間與NextRunTime相同」
+                NEW_MONITOR_SUFFIX:'{CH}'},                     // 加測 NEW MONITOR NAME：在測項名稱後插入的文字（{CH} = 該 chamber）；空字串 = 不改
+            // 每個測項：MONITOR_NAME 規則（% 任意、{CH} = chamber）、CHAMBERS（可勾選的 chamber，預設 defaults.CHAMBERS）、
+            // CHILD_EQPID '-' = 第二頁不填 CHILD EQPID（FSPA / DAILY_PA 的 iAUTO 不能選）
             typeItems:{
                 'NISACVD|HTSIN130_11':{MONITOR_NAME:'%_DAILY_{CH}_PA_130'},
                 'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_{CH}_PA_PEOX'},
                 'NISACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER-PORT%'},
                 'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
-                'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_FSPUMP_%_PA'},
-                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_%_PA'}
+                'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},      // NISACVD-B02_DAILY_AC_PA / _BC_PA
+                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AB,C',CHILD_EQPID:'-'}    // NISACVD-B03_DAILY_AB_PA / _C_PA
             }
         };
         // {CH} 展開：'%_DAILY_{CH}_PA_130' + ['A','B'] → '%_DAILY_A_PA_130;%_DAILY_B_PA_130'（工具以 ; 分隔多個規則）
@@ -1003,8 +1006,8 @@
                 'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_{CH}_PA_PEOX'},
                 'NISACVD|XFER':{MONITOR_NAME:'*_DAILY_XFER-PORT*'},
                 'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
-                'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_FSPUMP_%_PA'},
-                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_%_PA'}
+                'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},
+                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AB,C',CHILD_EQPID:'-'}
             },
             machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''}}
         };
@@ -1086,11 +1089,12 @@
             if(!_iautoCtx.chambers)_iautoCtx.chambers=chAll.slice();
             const hasCh=/\{CH\}/.test(monRule);
             if(hasCh){
-                fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoChambers" style="margin-top:6px;"><span class="hint">Chamber</span> '+chAll.map(c=>'<label style="margin-right:10px;cursor:pointer;"><input type="checkbox" data-ch="'+esc(c)+'"'+(_iautoCtx.chambers.indexOf(c)>=0?' checked':'')+'> CH'+esc(c)+'</label>').join('')+'<span class="hint" id="iautoChRule"></span></div>');
+                fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoChambers" style="margin-top:6px;"><span class="hint">Chamber</span> '+chAll.map(c=>'<label style="margin-right:10px;cursor:pointer;"><input type="checkbox" data-ch="'+esc(c)+'"'+(_iautoCtx.chambers.indexOf(c)>=0?' checked':'')+'> '+esc(c.length===1?('CH'+c):c)+'</label>').join('')+'<span class="hint" id="iautoChRule"></span></div>');
                 const upd=()=>{_iautoCtx.chambers=Array.from(fieldsBox.querySelectorAll('#iautoChambers input[data-ch]:checked')).map(i=>i.getAttribute('data-ch'));
                     const r=document.getElementById('iautoChRule');if(!r)return;
                     if(action==='adhoc'){const names=_iautoCtx.chambers.map(ch=>String(monRule).replace(/^%/,_iautoCtx.machine).split('{CH}').join(ch));
-                        r.textContent='→ 每個 chamber 一次 ADD ACTION：'+(names.join(' / ')||'（沒有勾選 chamber）')+'（CHILD EQPID = 機台+chamber、NEW MONITOR NAME 測項後加 chamber、COMMENT = '+(g('COMMENT')||'')+'）';}
+                        const noChild=(g('CHILD_EQPID')==='-'),sfx=String(g('NEW_MONITOR_SUFFIX')||'');
+                        r.textContent='→ 每個 chamber 一張 NC：'+(names.join(' / ')||'（沒有勾選 chamber）')+'（CHILD EQPID '+(noChild?'不填':'= 機台+chamber')+'、NEW MONITOR NAME '+(sfx?('測項後加 '+sfx.split('{CH}').join('chamber')):'不改')+'、COMMENT = '+(g('COMMENT')||'')+'）';}
                     else r.textContent='→ '+(iautoExpandChambers(monRule,_iautoCtx.chambers)||'（沒有勾選 chamber）');};
                 fieldsBox.querySelectorAll('#iautoChambers input[data-ch]').forEach(i=>i.addEventListener('change',upd));upd();
             }
@@ -1135,9 +1139,13 @@
                 // CHILD EQPID = 機台+chamber；NEW MONITOR NAME = 在預設文字的測項名稱後面插入 chamber（{after:測項}A）
                 const full=(rule,ch)=>String(rule||'').replace(/^%/,ctx.machine).split('{CH}').join(ch);
                 if(hasCh){
+                    const {g:gl}=iautoLookup(ctx.machine,ctx.item,action);
+                    const noChild=(act.CHILD_EQPID==='-'||(!act.CHILD_EQPID&&gl('CHILD_EQPID')==='-'));
+                    const sfxRule=String(gl('NEW_MONITOR_SUFFIX')||'');
                     actions=chs.map(ch=>{const mon=full(act.MONITOR_NAME,ch);const a=Object.assign({},act);
-                        a.EQPID=act.EQPID||ctx.machine;a.CHILD_EQPID=act.CHILD_EQPID||(ctx.machine+ch);a.MONITOR_NAME=mon;
-                        a.NEW_MONITOR_NAME=act.NEW_MONITOR_NAME||('{after:'+mon+'}'+ch);return a;});
+                        a.EQPID=act.EQPID||ctx.machine;a.CHILD_EQPID=noChild?'':(act.CHILD_EQPID||(ctx.machine+ch));a.MONITOR_NAME=mon;
+                        const sfx=sfxRule.split('{CH}').join(ch);
+                        a.NEW_MONITOR_NAME=(act.NEW_MONITOR_NAME&&act.NEW_MONITOR_NAME!=='-')?act.NEW_MONITOR_NAME:(sfx?('{after:'+mon+'}'+sfx):'');return a;});
                 }else{
                     act.MONITOR_NAME=full(act.MONITOR_NAME,'');
                     // XFER 這種沒有 chamber 的：要加測的 PORT 跟延測一樣 → 從同一格的延測工作結果（延測項目：…）取實際名稱
