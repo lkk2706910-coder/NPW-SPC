@@ -1488,6 +1488,16 @@ function Run-Job($claim) {
     # 加測：第二頁 CONFIRM 若被 iAUTO 拒絕「超過NC單有效時間」，回第一頁 RESET，把 Life Time 改成網頁給的備用日期（RETRY_START_DATE ~ RETRY_END_DATE）再做一次
     $lifeRx = [string]$App.subForm.lifeTimeErrorRegex; if (-not $lifeRx) { $lifeRx = '超過NC單有效時間' }
     $script:RetryNote = ''
+    # 同一台機台、同一個排程日已經有加測被擋過「超過NC單有效時間」→ 後面的 chamber 一開始就用改過的日期，不再先撞一次
+    if (-not $script:LifeTimeFallback) { $script:LifeTimeFallback = @{} }
+    $ltKey = ([string]$job.machine) + '|' + ([string]$job.date)
+    $usedFallback = $false
+    if ($action -eq 'adhoc' -and $script:LifeTimeFallback.ContainsKey($ltKey)) {
+        $fb = $script:LifeTimeFallback[$ltKey]
+        Log ("同機台同日期先前的加測被擋「超過NC單有效時間」，Life Time 直接用 " + $fb.Start + " ~ " + $fb.End) 'Yellow'
+        $F['START_DATE'] = $fb.Start; $F['END_DATE'] = $fb.End; $usedFallback = $true
+        $script:RetryNote = "　（Life Time 沿用同機台同日期改過的 " + $fb.Start + " ~ " + $fb.End + "）"
+    }
     for ($attempt = 1; $attempt -le 2; $attempt++) {
       try {
         Update-Job $id 'running' '填寫表單欄位' ''
@@ -1596,8 +1606,9 @@ function Run-Job($claim) {
         if ((-not $rs -or -not $re) -and $action -eq 'adhoc' -and $msg -match $lifeRx) {
             try { $d0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null); $rs = $d0.AddDays(-1).ToString('yyyy-MM-dd'); $re = $d0.ToString('yyyy-MM-dd'); Log "工作沒帶備用 Life Time，改用排程日 $($job.date) 算：$rs ~ $re" 'Yellow' } catch { }
         }
-        $canRetry = ($attempt -eq 1 -and $action -eq 'adhoc' -and -not $DryRun -and $msg -match $lifeRx -and $rs -and $re)
+        $canRetry = ($attempt -eq 1 -and -not $usedFallback -and $action -eq 'adhoc' -and -not $DryRun -and $msg -match $lifeRx -and $rs -and $re)
         if (-not $canRetry) { throw }
+        $script:LifeTimeFallback[$ltKey] = @{ Start = $rs; End = $re }
         Log "iAUTO 拒絕：$msg → 回第一頁 RESET，Life Time 改成 $rs ~ $re 重做一次" 'Yellow'
         Update-Job $id 'running' "Life Time 超過有效時間，RESET 後改成 $rs ~ $re 重做" ''
         Recover-ToFirstPage $scope
