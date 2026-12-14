@@ -1383,15 +1383,16 @@ function Run-Job($claim) {
             if ($st -ne 'completed') { throw "延測工作 $ref 狀態為 $st（$($refJob.job.phase) $($refJob.job.error)），加測的 PORT 無法決定，這筆加測不執行；延測成功後請在網頁重送加測" }
         } else {
             $best = $null; $bestT = [DateTime]::MinValue
-            foreach ($f in Get-ChildItem (Join-Path $UserRoot 'jobs') -Filter '*.xml' -ErrorAction SilentlyContinue) {
+            # NOTE: PowerShell variable names are case-insensitive: never use $f here, it would overwrite $F (the job fields)
+            foreach ($jobFile in Get-ChildItem (Join-Path $UserRoot 'jobs') -Filter '*.xml' -ErrorAction SilentlyContinue) {
                 try {
-                    [xml]$j = Get-Content $f.FullName -Encoding UTF8
+                    [xml]$j = Get-Content $jobFile.FullName -Encoding UTF8
                     if ([string]$j.job.action -ne 'extend' -or [string]$j.job.state -ne 'completed') { continue }
                     if ([string]$j.job.machine -ne [string]$job.machine -or [string]$j.job.date -ne [string]$job.date) { continue }
                     if ((([string]$j.job.item) -replace '#.*$', '') -ne $baseItem) { continue }
                     if ([string]$j.job.phase -notmatch '延測項目：') { continue }
                     $t = [DateTime]::MinValue; try { $t = [DateTime]::Parse([string]$j.job.updatedUtc) } catch { }
-                    if ($t -gt $bestT) { $bestT = $t; $best = $j; $ref = $f.BaseName }
+                    if ($t -gt $bestT) { $bestT = $t; $best = $j; $ref = $jobFile.BaseName }
                 } catch { }
             }
             if (-not $best) { throw "加測 MONITOR NAME「$mon」含萬用字元（PORT 要跟延測一樣），但佇列裡找不到這一格（$($job.machine) / $baseItem / $($job.date)）已完成的延測工作；請先做延測，或在網頁選「延測 + 加測」一起送" }
