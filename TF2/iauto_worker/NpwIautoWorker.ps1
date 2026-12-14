@@ -94,6 +94,16 @@ function Update-Job([string]$id, [string]$state, [string]$phase, [string]$error)
     $doc.job.updatedUtc = [DateTime]::UtcNow.ToString('o')
     Save-Xml $doc $path
 }
+# 網頁「中止」執行中的工作：網站會在 cancel\<id>.cancel 放一個旗標檔；每個步驟開始前檢查，看到就丟出固定訊息，
+# 主迴圈接到後把 iAUTO 畫面清掉（第二頁 CANCEL、第一頁 RESET）並把工作標成「已由使用者中止」
+$script:CancelMsg = '使用者從網頁中止這筆工作'
+$script:CurrentJobId = ''
+function Get-CancelFlagPath([string]$id) { return (Join-Path (Join-Path $UserRoot 'cancel') "$id.cancel") }
+function Test-CancelRequested([string]$id) { if (-not $id) { return $false }; return (Test-Path (Get-CancelFlagPath $id)) }
+function Clear-CancelFlag([string]$id) { if ($id) { Remove-Item (Get-CancelFlagPath $id) -Force -ErrorAction SilentlyContinue } }
+function Check-Cancel {
+    if (Test-CancelRequested $script:CurrentJobId) { throw $script:CancelMsg }
+}
 function Claim-Job {
     $pending = Join-Path $UserRoot 'pending'
     $tickets = Get-ChildItem -Path $pending -Filter '*.ticket' -ErrorAction SilentlyContinue | Sort-Object Name
@@ -392,6 +402,7 @@ function Find-Control($root, [string]$field) {
 # 依設定的 type 把值填進控制項（空值一律略過）；$F 為欄位值表
 function Set-FieldValue($scope, [string]$fld, [string]$v) {
     if ($null -eq $v -or $v -eq '') { return }
+    Check-Cancel
     $def = Get-ControlDef $fld
     if (-not $def) { Log "設定檔沒有欄位 $fld，略過（值 $v）" 'Yellow'; return }
     if ($def.by -eq 'radio' -or $def.type -eq 'radio') { Log "選取 $fld = $v"; if (-not $DryRun) { Select-Radio $scope $v }; return }
@@ -476,6 +487,7 @@ function Wait-UserIdle([int]$needMs = 700, [int]$maxWaitSec = 20) {
     while ((Get-UserIdleMs) -lt $needMs) {
         if (-not $warned) { Log '  偵測到使用者正在操作滑鼠 / 鍵盤，先暫停等待停下…' 'Yellow'; $warned = $true }
         if (((Get-Date) - $start).TotalSeconds -ge $maxWaitSec) { Log '  等太久，繼續執行' 'Yellow'; break }
+        Check-Cancel
         Start-Sleep -Milliseconds 200
     }
 }
@@ -1012,6 +1024,7 @@ function Fill-QueryAdd($scope, $a) {
     $wait = [int]$q.waitSeconds
     $eqp = [string]$a['EQPID']; $mon = [string]$a['MONITOR_NAME']
     if (-not $eqp) { throw 'ADD ACTION 缺少 EQPID（機台）' }
+    Check-Cancel
     $resGrid = Find-Control $scope 'QUERY_GRID'; if (-not $resGrid) { throw '找不到查詢結果表格 QUERY_GRID' }
     $tgtGrid = Find-Control $scope 'ACTION_GRID'; if (-not $tgtGrid) { throw '找不到 Create NC Action 表格 ACTION_GRID' }
     $qbtn = Find-Control $scope 'BTN_QUERY'; if (-not $qbtn) { throw '找不到 QUERY 按鈕' }
@@ -1347,6 +1360,7 @@ function Fill-SubForm($scope, $a) {
         if ($cancel) { Log '[DryRun] 第二頁 CANCEL' 'Yellow'; Invoke-Element $cancel; Start-Sleep -Milliseconds 600 } else { Log '[DryRun] 找不到第二頁 CANCEL，請手動關閉' 'Yellow' }
         return
     }
+    Check-Cancel
     Log 'APPLY'
     Invoke-Element $apply
     Start-Sleep -Milliseconds ([int]$sf.applyWaitMs)
@@ -1364,6 +1378,7 @@ function Fill-SubForm($scope, $a) {
     for ($ci = 0; $ci -le $fixes.Count; $ci++) {
         $confirm = Find-Control $scope 'BTN_CONFIRM'
         if (-not $confirm) { throw '找不到第二頁 CONFIRM 按鈕' }
+        Check-Cancel
         Log 'CONFIRM'
         Invoke-Element $confirm
         Start-Sleep -Milliseconds 600
@@ -1389,6 +1404,7 @@ function Fill-SubForm($scope, $a) {
 function Run-Job($claim) {
     $id = $claim.Id; $job = $claim.Xml.job
     $script:LogFile = Join-Path (Join-Path $UserRoot 'logs') "$id.txt"
+    $script:CurrentJobId = $id
     $data = Get-JobFields $claim.Xml
     $F = $data.Fields; $acts = $data.Actions
     $action = $job.action
@@ -1488,6 +1504,7 @@ function Run-Job($claim) {
         $btn = Find-Control $scope 'BTN_NEW'
         if (-not $btn) { Log '找不到 NEW 按鈕，略過' 'Yellow'; return }
         Read-HeadValues '按 NEW 前'
+        Check-Cancel
         Log 'NEW'
         if (-not $DryRun) {
             Invoke-Element $btn; Start-Sleep -Milliseconds 1000
@@ -1566,6 +1583,7 @@ function Run-Job($claim) {
         $mode = if ($action -eq 'adhoc') { $App.actionMode.adhoc } else { $App.actionMode.extend }
         $cols = $(if ($action -eq 'adhoc') { $App.actionGrid.adhoc } else { $App.actionGrid.extend }).Split(',')
         foreach ($a in $acts) {
+            Check-Cancel
             Update-Job $id 'running' 'ADD ACTION 並填入機台 / 測項' ''
             $add = $null
             if ($mode -ne 'query') { $add = Find-Control $scope 'BTN_ADD_ACTION'; if (-not $add) { throw '找不到 ADD ACTION 按鈕' } }
@@ -1615,6 +1633,7 @@ function Run-Job($claim) {
         break
       } catch {
         $msg = $_.Exception.Message
+        if ($msg -eq $script:CancelMsg) { throw }
         $rs = [string]$F['RETRY_START_DATE']; $re = [string]$F['RETRY_END_DATE']
         # 網頁沒給備用日期（舊版網頁）就自己算：排程日前一天 ~ 排程日
         if ((-not $rs -or -not $re) -and $action -eq 'adhoc' -and $msg -match $lifeRx) {
@@ -1640,6 +1659,7 @@ function Run-Job($claim) {
         return @{ Ok = $true; Message = '階段 noSubmit：已填表並加入 action（未 SUBMIT），請看截圖確認 Create NC Action 的列' }
     }
 
+    Check-Cancel
     Update-Job $id 'running' 'SUBMIT' ''
     $submit = Find-Control $scope 'BTN_SUBMIT'
     if (-not $submit) { throw '找不到 SUBMIT 按鈕' }
@@ -1674,19 +1694,35 @@ try {
         $claim = Claim-Job
         if ($claim) {
             Write-Heartbeat 'busy'
-            $ok = $false; $msg = ''
+            $ok = $false; $msg = ''; $cancelled = $false
             try {
                 $res = Run-Job $claim
                 $ok = $res.Ok; $msg = $res.Message
             } catch {
                 $msg = $_.Exception.Message
-                Log "工作失敗：$msg" 'Red'
+                if ($msg -eq $script:CancelMsg) {
+                    # 網頁按了「中止」：把 iAUTO 畫面清回第一頁（第二頁 CANCEL → RESET），不送出任何東西
+                    $cancelled = $true
+                    # 先把旗標拿掉，清畫面時才不會又被 Check-Cancel 打斷
+                    Clear-CancelFlag $claim.Id; $script:CurrentJobId = ''
+                    Log '使用者從網頁中止這筆工作，清掉 iAUTO 畫面（第二頁 CANCEL / 第一頁 RESET）' 'Yellow'
+                    try {
+                        $w = Find-MainWindow
+                        $formOpen = $false
+                        if ($w) { try { $formOpen = ($null -ne (Find-Control $w 'BTN_ADD_ACTION')) -or ($null -ne (Find-Control $w 'BTN_APPLY')) } catch { $formOpen = $true } }
+                        if ($formOpen) { Recover-ToFirstPage $w; Log '已清回第一頁' } else { Log '表單還沒開啟，不用清畫面' }
+                    }
+                    catch { Log "清畫面失敗：$($_.Exception.Message)（請手動在 iAUTO 按 CANCEL / RESET）" 'Yellow'; $msg = $msg + '；清畫面失敗：' + $_.Exception.Message + '（請手動在 iAUTO 按 CANCEL / RESET）' }
+                } else { Log "工作失敗：$msg" 'Red' }
                 try { $w = Find-MainWindow; if ($w) { Save-Screenshot $w (Join-Path (Join-Path $UserRoot 'images') "$($claim.Id).png") } } catch { }
             }
             try {
                 if ($ok) { Update-Job $claim.Id 'completed' ('完成：' + $msg) '' ; Log "工作完成 $($claim.Id)" 'Green' }
+                elseif ($cancelled) { Update-Job $claim.Id 'failed' '已由使用者中止' $msg; Log "工作已中止 $($claim.Id)" 'Yellow' }
                 else { Update-Job $claim.Id 'failed' '執行失敗' $msg }
             } catch { Log "回寫狀態失敗：$($_.Exception.Message)" 'Red' }
+            Clear-CancelFlag $claim.Id
+            $script:CurrentJobId = ''
             Remove-Item $claim.Ticket -Force -ErrorAction SilentlyContinue
             $script:LogFile = $null
             Write-Heartbeat 'idle'; $lastHb = Get-Date

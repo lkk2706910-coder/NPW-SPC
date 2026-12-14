@@ -464,6 +464,8 @@ public partial class NPW_Alarm : Page
         if (!File.Exists(path)) { Response.StatusCode = 404; Response.Write("{\"ok\":false,\"error\":\"job not found\"}"); return; }
         var job = IautoReadJob(path);
         job["hasImage"] = File.Exists(Path.Combine(Path.Combine(root, "images"), Convert.ToString(job["id"]) + ".png"));
+        // stop requested from the page but the worker has not acted on it yet (flag file still there)
+        job["stopRequested"] = File.Exists(Path.Combine(Path.Combine(root, "cancel"), Convert.ToString(job["id"]) + ".cancel"));
         Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "job", job }, { "workerOnline", IautoWorkerOnline(root) } }));
     }
 
@@ -512,7 +514,9 @@ public partial class NPW_Alarm : Page
         Response.TransmitFile(path);
     }
 
-    // Cancel is only possible while the ticket is still in pending\ (worker has not claimed it).
+    // Cancel: while the ticket is still in pending\ (worker has not claimed it) the job is failed right here.
+    // Once the worker has taken it (state queued-without-ticket or running) a flag file cancel\<id>.cancel is
+    // written instead; the worker checks it before every step, cleans the iAUTO screen and marks the job failed.
     private void HandleIautoCancel()
     {
         var req = ReadJsonBody();
@@ -521,20 +525,33 @@ public partial class NPW_Alarm : Page
         string root = IautoUserRoot(user, false);
         lock (_iautoLock)
         {
-            string[] tickets = Directory.Exists(Path.Combine(root, "pending")) ? Directory.GetFiles(Path.Combine(root, "pending"), "*-" + id + ".ticket") : new string[0];
-            if (tickets.Length == 0) { Response.StatusCode = 409; Response.Write("{\"ok\":false,\"error\":\"job already taken by the worker\"}"); return; }
-            foreach (string t in tickets) File.Delete(t);
             string path = Path.Combine(Path.Combine(root, "jobs"), id + ".xml");
-            if (File.Exists(path))
+            string[] tickets = Directory.Exists(Path.Combine(root, "pending")) ? Directory.GetFiles(Path.Combine(root, "pending"), "*-" + id + ".ticket") : new string[0];
+            if (tickets.Length > 0)
             {
-                var doc = new System.Xml.XmlDocument(); doc.Load(path);
-                var r = doc.DocumentElement;
-                r.SelectSingleNode("state").InnerText = "failed"; r.SelectSingleNode("phase").InnerText = "cancelled by user";
-                r.SelectSingleNode("error").InnerText = "cancelled before the worker picked it up"; r.SelectSingleNode("updatedUtc").InnerText = DateTime.UtcNow.ToString("o");
-                doc.Save(path);
+                foreach (string t in tickets) File.Delete(t);
+                if (File.Exists(path))
+                {
+                    var doc = new System.Xml.XmlDocument(); doc.Load(path);
+                    var r = doc.DocumentElement;
+                    r.SelectSingleNode("state").InnerText = "failed"; r.SelectSingleNode("phase").InnerText = "cancelled by user";
+                    r.SelectSingleNode("error").InnerText = "cancelled before the worker picked it up"; r.SelectSingleNode("updatedUtc").InnerText = DateTime.UtcNow.ToString("o");
+                    doc.Save(path);
+                }
+                Response.Write("{\"ok\":true,\"stopping\":false}");
+                return;
             }
+            if (!File.Exists(path)) { Response.StatusCode = 404; Response.Write("{\"ok\":false,\"error\":\"job not found\"}"); return; }
+            var doc2 = new System.Xml.XmlDocument(); doc2.Load(path);
+            var r2 = doc2.DocumentElement;
+            string state = r2.SelectSingleNode("state") != null ? r2.SelectSingleNode("state").InnerText : "";
+            if (state != "running" && state != "queued") { Response.StatusCode = 409; Response.Write("{\"ok\":false,\"error\":\"job already finished (" + state + ")\"}"); return; }
+            // Only the flag file is written: the worker owns jobs\<id>.xml while running and rewrites it on every step.
+            string cdir = Path.Combine(root, "cancel");
+            if (!Directory.Exists(cdir)) Directory.CreateDirectory(cdir);
+            File.WriteAllText(Path.Combine(cdir, id + ".cancel"), DateTime.UtcNow.ToString("o"));
         }
-        Response.Write("{\"ok\":true}");
+        Response.Write("{\"ok\":true,\"stopping\":true}");
     }
 
     // Shared schedule checkbox state, stored in a JSON file next to this page

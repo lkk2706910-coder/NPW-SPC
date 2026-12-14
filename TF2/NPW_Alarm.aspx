@@ -1333,7 +1333,7 @@
                 const j=d.job;const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;');
                 const act=j.action==='extend'?'延測':'加測備控片';
                 document.getElementById('iautoJobTitle').textContent='iAUTO '+act+'：'+j.machine+' / '+j.item+' / '+j.date;
-                let html='<div>狀態：<b>'+esc({queued:'排隊中',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state)+'</b>　'+esc(j.phase||'')+'</div>';
+                let html='<div>狀態：<b>'+esc({queued:'排隊中',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state)+'</b>　'+esc(j.phase||'')+(j.stopRequested?'　<span class="err">已要求中止，等背景工具在目前步驟停下並清掉 iAUTO 畫面…</span>':'')+'</div>';
                 if(j.error)html+='<div class="err">'+esc(j.error)+'</div>';
                 html+='<div>建立 '+esc(String(j.createdUtc||'').replace('T',' ').substring(0,19))+' UTC　更新 '+esc(String(j.updatedUtc||'').replace('T',' ').substring(0,19))+' UTC　工作編號 '+esc(j.id)+'</div>';
                 html+='<div>背景工具：'+(d.workerOnline?'在線':'未連線')+'</div>';
@@ -1343,16 +1343,21 @@
                 if(j.hasImage)html+='<img class="shot" src="'+PAGE+'?op=iautoimage&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(j.id)+'&_='+Date.now()+'" alt="iAUTO 畫面">';
                 html+='<details style="margin-top:6px;"><summary>工具紀錄</summary><pre class="log" id="iautoLogPre">讀取中…</pre></details>';
                 body.innerHTML=html;
-                document.getElementById('iautoJobCancel').hidden=j.state!=='queued';
+                const cbtn=document.getElementById('iautoJobCancel');
+                cbtn.hidden=!(j.state==='queued'||(j.state==='running'&&!j.stopRequested));
+                cbtn.textContent=(j.state==='running')?'中止執行中工作':'取消此工作';
                 document.getElementById('iautoJobRetry').hidden=!(j.state==='failed'||j.state==='completed');
                 body.querySelector('details').addEventListener('toggle',async function(){if(!this.open)return;try{const rr=await fetch(PAGE+'?op=iautolog&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(j.id),{cache:'no-store'});const dd=await rr.json();document.getElementById('iautoLogPre').textContent=(dd&&dd.log)||'（尚無紀錄）';}catch(e){}});
                 m.dataset.jobData=JSON.stringify(j);
             }catch(e){body.innerHTML='<span class="err">讀取失敗：'+e.message+'</span>';}
         }
+        // 取消：排隊中直接作廢；執行中則放旗標檔，背景工具在下一個步驟前看到就停下、把 iAUTO 清回第一頁（第二頁 CANCEL → RESET），工作標成「已由使用者中止」
         async function iautoCancelJob(){
             const m=document.getElementById('iautoJobModal');const id=m.dataset.job;if(!id)return;
+            let j=null;try{j=JSON.parse(m.dataset.jobData||'null');}catch(e){}
+            if(j&&j.state==='running'&&!confirm('要中止這筆執行中的工作嗎？\n背景工具會在目前步驟做完後停下，按第二頁 CANCEL / 第一頁 RESET 把 iAUTO 畫面清掉，不會 SUBMIT。\n（已經按下 SUBMIT 的就來不及了）'))return;
             try{const r=await fetch(PAGE+'?op=iautocancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:schedUser,id})});const d=await r.json();
-                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));await iautoLoadJobs();iautoOpenJob(id,true);}
+                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));await iautoLoadJobs();iautoOpenJob(id,true);if(d.stopping)iautoStartPolling();}
             catch(e){alert('取消失敗：'+e.message);}
         }
         function iautoRetryJob(){
