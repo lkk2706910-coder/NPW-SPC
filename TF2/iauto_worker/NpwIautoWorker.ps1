@@ -793,7 +793,13 @@ function Find-Dialogs($win) {
             $k = [string]$hit.GetHashCode()
             if ($seenRoot.ContainsKey($k)) { continue }
             $seenRoot[$k] = $true
-            $found += (New-DialogInfo $hit $title)
+            $d = New-DialogInfo $hit $title
+            # 訊息視窗只有一兩顆按鈕、沒有輸入欄位；第二頁這種有 APPLY / CANCEL / CONFIRM 和一堆欄位的頁面不算
+            if ($d.Buttons.Count -gt 3) { continue }
+            $hasInput = $false
+            try { foreach ($t in $hit.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { try { if ($t.Current.ControlType.ProgrammaticName -match 'Edit|ComboBox|DataGrid|Table|Calendar') { $hasInput = $true; break } } catch { } } } catch { }
+            if ($hasInput) { continue }
+            $found += $d
         } catch { }
     }
     return ,$found
@@ -1118,6 +1124,8 @@ function Set-ComboVerified($scope, [string]$fld, [string]$v) {
 function Fill-SubForm($scope, $a) {
     $sf = $App.subForm
     $wait = [int]$sf.waitSeconds
+    $dlg0 = Wait-ResultDialog $scope 1
+    if (-not $dlg0.None) { Log "ADD ACTION 後訊息：$($dlg0.Message)"; if (-not $dlg0.Ok) { throw "ADD ACTION 失敗：$($dlg0.Message)" } }
     $ready = Wait-Control $scope 'BTN_APPLY' $wait
     if (-not $ready) { throw 'ADD ACTION 之後等不到第二頁（找不到 APPLY 按鈕）' }
     Log '第二頁已開啟'

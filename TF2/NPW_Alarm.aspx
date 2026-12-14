@@ -960,7 +960,12 @@
         // 後端：?op=iautocreate / iautostatus / iautojobs / iautohealth / iautolog / iautoimage / iautomap / iautocancel
         // 工作以「機台|日期|測項」對應回格子，格內顯示狀態徽章；queued/running 會每 3 秒輪詢。
         let _iautoMap={};            // 對照設定（iauto_map.json）
-        let _iautoJobs={};           // 'machine|date|item' -> 最新一筆 job（含 id/state）
+        let _iautoJobs={};           // 'machine|date|item' -> 該格的 job 清單（加測一個 chamber 一筆，item 形如 'HTSIN130_11#A'；同一 sub 只留最新）
+        const iautoBaseItem=it=>String(it||'').replace(/#[^#]*$/,'');
+        const iautoSub=it=>{const m=/#([^#]*)$/.exec(String(it||''));return m?m[1]:'';};
+        const iautoKeyOf=j=>j.machine+'|'+j.date+'|'+iautoBaseItem(j.item);
+        function iautoPutJob(j){const k=iautoKeyOf(j);const list=_iautoJobs[k]||(_iautoJobs[k]=[]);const i=list.findIndex(x=>iautoSub(x.item)===iautoSub(j.item));if(i<0)list.push(j);else if(String(j.createdUtc)>=String(list[i].createdUtc))list[i]=j;list.sort((a,b)=>iautoSub(a.item).localeCompare(iautoSub(b.item)));}
+        const iautoAllJobs=()=>[].concat(...Object.values(_iautoJobs));
         let _iautoPoll=null;
         // 內建預設（延測固定值）：儲存的對照設定只需要寫例外，沒寫的 key 一律用這裡的
         const IAUTO_BUILTIN={
@@ -1135,52 +1140,61 @@
                     act.MONITOR_NAME=full(act.MONITOR_NAME,'');
                     // XFER 這種沒有 chamber 的：要加測的 PORT 跟延測一樣 → 從同一格的延測工作結果（延測項目：…）取實際名稱
                     if(/[%*]/.test(act.MONITOR_NAME)){
-                        const prev=_iautoJobs[ctx.machine+'|'+ctx.date+'|'+ctx.item];
-                        const m=prev&&prev.action==='extend'&&/延測項目：([^\s　]+)/.exec(prev.phase||'');
+                        const prev=(_iautoJobs[ctx.machine+'|'+ctx.date+'|'+ctx.item]||[]).find(j=>j.action==='extend'&&/延測項目：/.test(j.phase||''));
+                        const m=prev&&/延測項目：([^\s　]+)/.exec(prev.phase||'');
                         if(m){act.MONITOR_NAME=m[1].split('/')[0].trim();}
                         // 找不到就留萬用字元，工具會從下拉清單挑第一個符合的，並在 log 列出全部
                     }
                 }
             }
-            const payload={user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions,chambers:chs};
+            // 加測：一次性測機一張 NC 只能一筆 Action → 一個 chamber 一筆工作（item 加 #chamber），背景工具逐張開單
+            const payloads=[];
+            if(action==='adhoc'&&hasCh){
+                actions.forEach((a,i)=>payloads.push({user:by,action,machine:ctx.machine,item:ctx.item+'#'+chs[i],date:ctx.date,fields,actions:[a],chambers:[chs[i]]}));
+            }else{
+                payloads.push({user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions,chambers:chs});
+            }
             const btn=document.getElementById('iautoSubmit');btn.disabled=true;
+            let sent=0,workerOnline=true;
             try{
-                const r=await fetch(PAGE+'?op=iautocreate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-                const d=await r.json();if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
-                const j=d.job;_iautoJobs[j.machine+'|'+j.date+'|'+j.item]=j;iautoApplyBadges();iautoStartPolling();
-                setSaveStatus('已送出 iAUTO 工作（'+(action==='extend'?'延測':'加測備控片')+'）'+(d.workerOnline?'':'，背景工具未連線，先排隊'),'#15803d',true);
+                for(const payload of payloads){
+                    const r=await fetch(PAGE+'?op=iautocreate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+                    const d=await r.json();if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                    iautoPutJob(d.job);sent++;workerOnline=!!d.workerOnline;
+                }
+                iautoApplyBadges();iautoStartPolling();
+                setSaveStatus('已送出 iAUTO 工作（'+(action==='extend'?'延測':'加測備控片')+(sent>1?('，'+sent+' 張 NC'):'')+'）'+(workerOnline?'':'，背景工具未連線，先排隊'),'#15803d',true);
                 iautoCloseConfirm();
-            }catch(e){err.textContent='送出失敗：'+e.message;}
+            }catch(e){err.textContent='送出失敗：'+e.message+(sent?('（已送出 '+sent+' 筆）'):'');iautoApplyBadges();}
             finally{btn.disabled=false;}
         }
         function iautoBadgeHtml(j){
             const lab={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state;
-            const act=j.action==='extend'?'延測':'加測';
+            const sub=iautoSub(j.item);const act=(j.action==='extend'?'延測':'加測')+(sub?('('+sub+')'):'');
             return '<span class="iauto-badge '+j.state+'" data-job="'+j.id+'" title="iAUTO '+act+'：'+(j.phase||'')+(j.error?('\n'+j.error):'')+'">'+act+'·'+lab+'</span>';
         }
         function iautoApplyBadges(){
             const box=document.getElementById('downSchedule');if(!box)return;
             box.querySelectorAll('.iauto-badge').forEach(b=>b.remove());
             box.querySelectorAll('label.sched-chk input[data-k]').forEach(cb=>{
-                const k=cb.getAttribute('data-k');const j=_iautoJobs[k];if(!j)return;
-                cb.closest('label.sched-chk').insertAdjacentHTML('beforeend',iautoBadgeHtml(j));
+                const k=cb.getAttribute('data-k');const list=_iautoJobs[k];if(!list||!list.length)return;
+                cb.closest('label.sched-chk').insertAdjacentHTML('beforeend',list.map(iautoBadgeHtml).join(''));
             });
         }
         async function iautoLoadJobs(){
             if(!schedUser)return;
             try{const r=await fetch(PAGE+'?op=iautojobs&user='+encodeURIComponent(schedUser),{cache:'no-store'});const d=await r.json();
                 if(!d||!d.ok)return;
-                const map={};(d.jobs||[]).forEach(j=>{const k=j.machine+'|'+j.date+'|'+j.item;if(!map[k]||String(j.createdUtc)>String(map[k].createdUtc))map[k]=j;});
-                _iautoJobs=map;iautoApplyBadges();
+                _iautoJobs={};(d.jobs||[]).forEach(iautoPutJob);iautoApplyBadges();
                 const dot=document.getElementById('iautoDot'),h=document.getElementById('iautoHealth');
                 if(dot)dot.classList.toggle('on',!!d.workerOnline);if(h)h.textContent='iAUTO 背景工具：'+(d.workerOnline?'在線':'未連線');
-                if(Object.values(map).some(j=>j.state==='queued'||j.state==='running'))iautoStartPolling();
+                if(iautoAllJobs().some(j=>j.state==='queued'||j.state==='running'))iautoStartPolling();
             }catch(e){}
         }
         function iautoStartPolling(){
             if(_iautoPoll)return;
             _iautoPoll=setInterval(async()=>{
-                const active=Object.values(_iautoJobs).filter(j=>j.state==='queued'||j.state==='running');
+                const active=iautoAllJobs().filter(j=>j.state==='queued'||j.state==='running');
                 if(!active.length){clearInterval(_iautoPoll);_iautoPoll=null;return;}
                 await iautoLoadJobs();
                 const open=document.getElementById('iautoJobModal');if(open&&!open.hidden&&open.dataset.job)iautoOpenJob(open.dataset.job,true);
@@ -1221,9 +1235,10 @@
         function iautoRetryJob(){
             const m=document.getElementById('iautoJobModal');let j=null;try{j=JSON.parse(m.dataset.jobData||'null');}catch(e){}
             if(!j)return;m.hidden=true;
-            const k=j.machine+'|'+j.date+'|'+j.item;const cb=document.querySelector('#downSchedule input[data-k="'+k.replace(/"/g,'\\"')+'"]');
+            const k=iautoKeyOf(j);const cb=document.querySelector('#downSchedule input[data-k="'+k.replace(/"/g,'\\"')+'"]');
             iautoOpenConfirm(k,cb||{});
-            const act=document.querySelector('input[name=iautoAct][value='+j.action+']');if(act){act.checked=true;iautoFillForm();}
+            const sub=iautoSub(j.item);if(sub&&_iautoCtx)_iautoCtx.chambers=[sub];   // 只重做這個 chamber
+            const act=document.querySelector('input[name=iautoAct][value='+j.action+']');if(act){act.checked=true;}iautoFillForm();
             const f=j.fields||{},a=(j.actions||[])[0]||{};
             if(f.START_DATE)document.getElementById('iautoStart').value=f.START_DATE;if(f.END_DATE)document.getElementById('iautoEnd').value=f.END_DATE;
             if(f.NC_TYPE)document.getElementById('iautoNc').value=f.NC_TYPE;if(f.PURPOSE!=null)document.getElementById('iautoPurpose').value=f.PURPOSE;
