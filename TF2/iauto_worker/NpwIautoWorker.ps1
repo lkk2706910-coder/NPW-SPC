@@ -164,6 +164,17 @@ function Get-ProcessPopups($win) {
     }
     return $list
 }
+# 某個元素是不是在表格（DataGrid / Table）裡面：往上最多找 8 層祖先
+function Test-InsideGrid($e, $win) {
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $node = $e
+    for ($i = 0; $i -lt 8; $i++) {
+        try { $node = $walker.GetParent($node) } catch { return $false }
+        if ($null -eq $node -or $node -eq $win) { return $false }
+        try { if ($node.Current.ControlType.ProgrammaticName -match 'DataGrid|Table') { return $true } } catch { }
+    }
+    return $false
+}
 # 列出目前下拉清單 Popup 裡的項目（ListItem / DataItem / MenuItem，含其內文字）
 function Get-PopupItems($win, $anchor = $null) {
     $items = @()
@@ -182,6 +193,8 @@ function Get-PopupItems($win, $anchor = $null) {
                         $b = $e.Current.BoundingRectangle
                         if ($b.Top -lt $ar.Bottom - 5 -or $b.Top -gt $ar.Bottom + 400 -or $b.Right -lt $ar.Left - 50 -or $b.Left -gt $ar.Right + 50) { continue }
                     }
+                    # 表格（DataGrid / Table）裡的列不是下拉清單項目（例如 NPW MONITOR ITEM INFO 的 grid 剛好在 combo 下方）
+                    if (Test-InsideGrid $e $win) { continue }
                 }
                 # 資料繫結的項目 Name 常是型別名稱（System.Data.DataRowView），實際文字在裡面的 Text 子元素
                 $texts = @()
