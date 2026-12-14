@@ -81,7 +81,8 @@
       <!-- 延測：Create NC Action 表格（gridCreateNc 支援 GridPattern） -->
       <control field="ACTION_GRID"    by="automationId" value="gridCreateNc"  type="grid" />
       <!-- 延測：Query NPW Monitor 區（scope = 容器 frmQueryNpwMonitor，避免抓到表格標題的 EQPID） -->
-      <control field="Q_EQPID"        by="labelNext"    value="EQPID"              type="combo" scope="frmQueryNpwMonitor" />
+      <!-- probe="Y"：NEW 之後 Query 區的 EQPID 清單也要背景載入 15-20 秒，用「打字 + Tab 有沒有留住」探測 -->
+      <control field="Q_EQPID"        by="labelNext"    value="EQPID"              type="combo" scope="frmQueryNpwMonitor" probe="Y" />
       <control field="Q_MONITOR_NAME" by="automationId" value="txtMainMonitorName" type="edit"  scope="frmQueryNpwMonitor" />
       <control field="BTN_QUERY"      by="automationId" value="cmdQuery"           type="button" by2="name" value2="QUERY" />
       <control field="BTN_QADD"       by="automationId" value="cmdADD"             type="button" scope="frmQueryNpwMonitor" by2="name" value2="ADD" />

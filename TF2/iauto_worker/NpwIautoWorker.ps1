@@ -291,6 +291,7 @@ function Wait-ComboAccepts($root, $el, [string]$field, [string]$value, [int]$max
     }
 }
 # 每個欄位各自記住成功的填法（第一頁 typeTab、第二頁 typeList…），存在使用者佇列的 strategy.json，重啟還在
+$script:StrategyVersion = '2'
 function Get-StrategyFile { return (Join-Path $UserRoot 'strategy.json') }
 function Load-FieldStrategy {
     $script:FieldStrategy = @{}
@@ -300,7 +301,9 @@ function Load-FieldStrategy {
             $raw = Get-Content $p -Raw -Encoding UTF8
             if ($raw -and $raw.Trim()) {
                 $obj = $raw | ConvertFrom-Json
-                foreach ($prop in $obj.PSObject.Properties) { if ($prop.Value) { $script:FieldStrategy[[string]$prop.Name] = [string]$prop.Value } }
+                # _v：填法順序改過（typeTab 優先）時舊的記憶作廢重學，不然學到的還是慢的方式
+                if ([string]$obj._v -ne $script:StrategyVersion) { Log '欄位填法記憶是舊版格式，重新學習' 'Gray' }
+                else { foreach ($prop in $obj.PSObject.Properties) { if ($prop.Name -ne '_v' -and $prop.Value) { $script:FieldStrategy[[string]$prop.Name] = [string]$prop.Value } } }
             }
         }
     } catch { Log "讀取 strategy.json 失敗（忽略）：$($_.Exception.Message)" 'Yellow'; $script:FieldStrategy = @{} }
@@ -312,6 +315,7 @@ function Save-FieldStrategy([string]$field, [string]$st) {
     $script:FieldStrategy[$field] = $st
     try {
         $o = New-Object PSObject
+        $o | Add-Member -NotePropertyName '_v' -NotePropertyValue $script:StrategyVersion
         foreach ($k in ($script:FieldStrategy.Keys | Sort-Object)) { $o | Add-Member -NotePropertyName $k -NotePropertyValue $script:FieldStrategy[$k] }
         [IO.File]::WriteAllText((Get-StrategyFile), ($o | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
     } catch { Log "寫入 strategy.json 失敗（忽略）：$($_.Exception.Message)" 'Yellow' }
