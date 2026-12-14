@@ -124,10 +124,12 @@
     <!-- 加測第二頁流程：ADD → beforeApply 欄位 → APPLY（等 applyWaitMs 讓右半邊載入）→ afterApply 欄位 → CONFIRM -->
     <subForm radio="ADD"
              beforeApply="EQPID,CHILD_EQPID,MONITOR_NAME,CHECK_EQP_STATUS"
-             afterApply="SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
+             afterApply="MONITOR_GRACE_PERIOD,SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
              applyWaitMs="1500" waitSeconds="15"
              lifeTimeErrorRegex="超過NC單有效時間">
-      <!-- CONFIRM 被 iAUTO 擋下、訊息符合 regex 時：把 field 改成 value 再 CONFIRM 一次（每個 fix 只做一次） -->
+      <!-- APPLY 之後固定要填的值（網頁有送同名欄位時以網頁為準）：Monitor Grace Period (mins) 一律 120 -->
+      <set field="MONITOR_GRACE_PERIOD" value="120" />
+      <!-- CONFIRM 被 iAUTO 擋下、訊息符合 regex 時：把 field 改成 value 再 CONFIRM 一次（每個 fix 只做一次）；上面固定設了 120，這是保險 -->
       <confirmFix regex="Monitor Grace Period" field="MONITOR_GRACE_PERIOD" value="120" />
     </subForm>
     <!-- lifeTimeErrorRegex：第二頁 CONFIRM 後 iAUTO 跳出符合這個字樣的錯誤（超過NC單有效時間,設定Schedule Task無效!）時，

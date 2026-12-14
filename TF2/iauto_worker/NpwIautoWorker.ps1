@@ -1340,6 +1340,8 @@ function Fill-SubForm($scope, $a) {
     if (-not $dlg.None) { Log "APPLY 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "APPLY 失敗：$($dlg.Message)" } }
     # 組合測項（例如 DAILY_AB_PA）只要其中一個 chamber：把其他 chamber 的 MONITOR ITEM 列 DEL 掉
     Remove-UnwantedItems $scope $a
+    # 設定檔 <set field= value=>：APPLY 之後固定要填的值（例如 Monitor Grace Period = 120）；網頁有送同名欄位時以網頁為準
+    if ($sf.set) { foreach ($x in @($sf.set)) { if ($x -and $x.field -and -not [string]$a[[string]$x.field]) { $a[[string]$x.field] = [string]$x.value } } }
     foreach ($fld in $sf.afterApply.Split(',')) { $fld = $fld.Trim(); if ($fld) { Set-FieldValue $scope $fld ([string]$a[$fld]) } }
     # CONFIRM；被 iAUTO 擋下時，若訊息符合設定檔 <confirmFix regex= field= value=>，就把那個欄位改成指定值再 CONFIRM 一次
     # （例如「Monitor Grace Period=300,設定必須為下拉資料!!」→ Monitor Grace Period (mins) 改成 120）

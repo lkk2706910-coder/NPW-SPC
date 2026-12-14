@@ -978,6 +978,7 @@
                 ADHOC_RETRY_LIFE_START_OFFSET_DAY:-1,ADHOC_RETRY_LIFE_END_OFFSET_DAY:0,   // 加測被拒「超過NC單有效時間」時的備用 Life Time：排程日-1 ~ 排程日
                 CHAMBERS:'A,B,C',   // MONITOR NAME 規則裡的 {CH} 會展開成這些 chamber（確認視窗可臨時取消勾選）
                 COMMENT:'Down monitor',SAME_AS_NEXTRUN:'Y',   // 加測第二頁：COMMENT 固定、按「起始時間與NextRunTime相同」
+                MONITOR_GRACE_PERIOD:'120',                    // 加測第二頁 APPLY 後：Monitor Grace Period (mins) 一律 120（iAUTO 帶出的 300 不在清單裡會被擋）
                 NEW_MONITOR_SUFFIX:'{CH}'},                     // 加測 NEW MONITOR NAME：在測項名稱後插入的文字（{CH} = 該 chamber）；空字串 = 不改
             // 每個測項：MONITOR_NAME 規則（% 任意、{CH} = chamber）、CHAMBERS（可勾選的 chamber，預設 defaults.CHAMBERS）、
             // CHILD_EQPID '-' = 第二頁不填 CHILD EQPID（FSPA / DAILY_PA 的 iAUTO 不能選）
@@ -1010,7 +1011,7 @@
         const iautoGroups=g=>String(g('GROUPS')||'').split(',').map(x=>x.trim()).filter(Boolean);
         const IAUTO_EXAMPLE={
             defaults:{AREA:'TF1',EQPTYPE:'',PURPOSE:'DOWN MONITOR',ISBYEQP:'N',ADHOC_TYPE:'UD_MONITOR',OPERATION_MODE:'',COMMENT:'Down monitor',SCH_STARTTIME:'',
-                CHILD_EQPID:'',CHECK_EQP_STATUS:'',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'Y',NEW_MONITOR_NAME:'',
+                CHILD_EQPID:'',CHECK_EQP_STATUS:'',MONITOR_GRACE_PERIOD:'120',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'Y',NEW_MONITOR_NAME:'',
                 NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',
                 LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:1,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:1,
                 ADHOC_LIFE_START_OFFSET_DAY:0,ADHOC_LIFE_END_OFFSET_DAY:1,ADHOC_LIFE_START_OFFSET_NIGHT:0,ADHOC_LIFE_END_OFFSET_NIGHT:1,CHAMBERS:'A,B,C'},
@@ -1056,7 +1057,7 @@
                      act:['EQPID','MONITOR_NAME'] },
             adhoc:{ title:'加測備控片（NPW Customization 加測）', head:['ADHOC_TYPE','AREA','EQPTYPE','OPERATION_MODE'], ncTypes:['一次性測機','多次性測機'],
                     actTitle:'ADD ACTION 第二頁（ADD → EQPID / MONITOR NAME → APPLY → ScheduleTask → CONFIRM；空白欄位會略過不填）', actLayout:'form',
-                    act:['EQPID','CHILD_EQPID','MONITOR_NAME','CHECK_EQP_STATUS','SCH_MODIFY','SCH_TYPE','SCH_INTERVAL','SCH_SUBITEM','SCH_STARTDATE','SCH_STARTTIME','SAME_AS_NEXTRUN','NEW_MONITOR_NAME','COMMENT'] }
+                    act:['EQPID','CHILD_EQPID','MONITOR_NAME','CHECK_EQP_STATUS','MONITOR_GRACE_PERIOD','SCH_MODIFY','SCH_TYPE','SCH_INTERVAL','SCH_SUBITEM','SCH_STARTDATE','SCH_STARTTIME','SAME_AS_NEXTRUN','NEW_MONITOR_NAME','COMMENT'] }
         };
         let _iautoCtx=null;   // {k, cb, machine, item, date}
         function iautoOpenConfirm(k,cb){
