@@ -422,6 +422,8 @@ function Set-FieldValue($scope, [string]$fld, [string]$v) {
     } elseif ($v -match '^\{append\}(.*)$') {
         $cur = [string](Get-ElementValue $el); $v = $cur + $Matches[1]; Log "  目前「$cur」→「$v」"
     }
+    if (-not $script:ResolvedValues) { $script:ResolvedValues = @{} }
+    $script:ResolvedValues[$fld] = $v   # 展開後的實際文字，CONFIRM 前再驗一次用
     switch ($def.type) {
         'combo'  { Set-ComboValue $el $v $scope $fld }
         'date'   { Set-DateValue $el $v }
@@ -525,24 +527,21 @@ function Send-Text([string]$text) {
     Start-Sleep -Milliseconds 120
 }
 function Set-EditValue($el, [string]$value) {
-    # 用 ValuePattern 寫進去畫面會顯示新值，但 iAUTO（WPF）的欄位是「焦點離開」才把文字送回程式；
-    # 只 SetValue 不離開焦點，CONFIRM 之後用的還是舊值（NEW MONITOR NAME 畫面有 A、送出沒有 A 就是這樣）。
-    # 所以寫完一定要聚焦再 Tab 離開；讀回不對就改用鍵盤打字 + Tab
-    $p = $null
-    $done = $false
-    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
-        try { $p.SetValue($value); Start-Sleep -Milliseconds 120; $done = $true } catch { }
-    }
-    if ($done) {
-        Focus-Element $el
-        Send-Keys('{TAB}'); Start-Sleep -Milliseconds 300
-        $now = [string](Get-ElementValue $el)
-        if ($now.Trim() -eq $value.Trim()) { return }
-        Log "  SetValue 後焦點離開畫面值變成「$now」，改用鍵盤輸入" 'Yellow'
-    }
-    Click-At $el; Start-Sleep -Milliseconds 120
+    # 用 ValuePattern 寫進去畫面會顯示新值（讀回也對），但 iAUTO 在 CONFIRM 時用的還是舊值：
+    # NEW MONITOR NAME 畫面有 A、CONFIRM 後沒有 A；SetValue 之後再聚焦 + Tab 離開也一樣。
+    # iAUTO 只認真正的鍵盤輸入事件，所以一律用真的滑鼠點欄位、Ctrl+A、打字、Tab；讀回不對才退回 SetValue
+    Click-At $el; Start-Sleep -Milliseconds 150
     Send-Keys('^a'); Start-Sleep -Milliseconds 80
     Send-Text $value
+    Send-Keys('{TAB}'); Start-Sleep -Milliseconds 300
+    $now = [string](Get-ElementValue $el)
+    if ($now.Trim() -eq $value.Trim()) { return }
+    Log "  鍵盤輸入後畫面值是「$now」，改用 SetValue 寫入再 Tab 離開" 'Yellow'
+    $p = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
+        try { $p.SetValue($value); Start-Sleep -Milliseconds 120 } catch { }
+    }
+    Focus-Element $el
     Send-Keys('{TAB}'); Start-Sleep -Milliseconds 300
 }
 # 關掉打開的下拉清單：不用 ESC（第二頁是對話框，ESC 會把整頁關掉）。先再點一次下拉鈕，不行就用程式收合
@@ -1383,6 +1382,17 @@ function Fill-SubForm($scope, $a) {
     # 設定檔 <set field= value=>：APPLY 之後固定要填的值（例如 Monitor Grace Period = 120）；網頁有送同名欄位時以網頁為準
     if ($sf.set) { foreach ($x in @($sf.set)) { if ($x -and $x.field -and -not [string]$a[[string]$x.field]) { $a[[string]$x.field] = [string]$x.value } } }
     foreach ($fld in $sf.afterApply.Split(',')) { $fld = $fld.Trim(); if ($fld) { Set-FieldValue $scope $fld ([string]$a[$fld]) } }
+    # CONFIRM 前再讀一次文字欄位（NEW MONITOR NAME / COMMENT…）：後面的欄位可能讓 iAUTO 把前面的值重算回去；不對就重填一次
+    foreach ($fld in $sf.afterApply.Split(',')) {
+        $fld = $fld.Trim(); if (-not $fld) { continue }
+        $v = [string]$a[$fld]
+        if ($v -match '^\{(after|append)') { $v = [string]$script:ResolvedValues[$fld] }   # {after:…} 展開後的實際文字（Set-FieldValue 記下來的）
+        $def = Get-ControlDef $fld; if (-not $def -or $def.type -in @('combo', 'date', 'time', 'check', 'button', 'radio') -or $def.by -eq 'radio') { continue }
+        $el = Find-Control $scope $fld; if (-not $el) { continue }
+        $now = [string](Get-ElementValue $el)
+        if ($v) { if ($now.Trim() -eq $v.Trim()) { Log "  CONFIRM 前 $fld = $now" } else { Log "  CONFIRM 前 $fld 變成「$now」（應為 $v），重填一次" 'Yellow'; Set-EditValue $el $v; Log ("  重填後畫面值 = " + [string](Get-ElementValue $el)) } }
+        else { Log "  CONFIRM 前 $fld = $now" }
+    }
     # CONFIRM；被 iAUTO 擋下時，若訊息符合設定檔 <confirmFix regex= field= value=>，就把那個欄位改成指定值再 CONFIRM 一次
     # （例如「Monitor Grace Period=300,設定必須為下拉資料!!」→ Monitor Grace Period (mins) 改成 120）
     $fixes = @(); if ($sf.confirmFix) { $fixes = @($sf.confirmFix) }
