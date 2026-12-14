@@ -998,6 +998,8 @@
                 'NISACVD-B01|Weekly PA':{MONITOR_NAME:'%_Weekly_PA_{GRP}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'}
             }
         };
+        // NISA_SIN4D4C（B02/B04/B05/B09/B10/B11）的週 PA 和 FSPA 一樣是 AC / BC 兩個測項：NISACVD-B04_WEEKLY_4DC_AC_PA / _BC_PA
+        ['B02','B04','B05','B09','B10','B11'].forEach(b=>{IAUTO_BUILTIN.machineItems['NISACVD-'+b+'|Weekly PA']={MONITOR_NAME:'%_WEEKLY_4DC_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'};});
         // 規則展開。{CH} = 單一 chamber（A/B/C 各一條）；{GRP} = 腔體組合（GROUPS 例如 'AB,C'：A、B 包在 DAILY_AB_PA，C 在 DAILY_C_PA）
         // 回傳陣列，每項 = 一條規則（延測）或一張 NC（加測）：{name, ch, keep, sel}
         //   name = 規則 / 全名（machine 有給時開頭的 % 換成機台）；ch = chamber 或組合；sel = 勾到的字母；
