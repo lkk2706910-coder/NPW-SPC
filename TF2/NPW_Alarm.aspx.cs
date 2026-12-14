@@ -272,6 +272,8 @@ public partial class NPW_Alarm : Page
             { "machine", XmlText(r, "machine") }, { "item", XmlText(r, "item") }, { "date", XmlText(r, "date") },
             { "state", XmlText(r, "state") }, { "phase", XmlText(r, "phase") }, { "error", XmlText(r, "error") },
             { "createdUtc", XmlText(r, "createdUtc") }, { "updatedUtc", XmlText(r, "updatedUtc") },
+            // written by the worker: startedUtc when it first marks the job running, finishedUtc on completed / failed
+            { "startedUtc", XmlText(r, "startedUtc") }, { "finishedUtc", XmlText(r, "finishedUtc") },
             { "fields", fields }, { "actions", actions }
         };
     }

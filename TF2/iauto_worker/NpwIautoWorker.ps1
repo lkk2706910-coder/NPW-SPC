@@ -91,8 +91,17 @@ function Update-Job([string]$id, [string]$state, [string]$phase, [string]$error)
     $path = Join-Path (Join-Path $UserRoot 'jobs') "$id.xml"
     [xml]$doc = Get-Content $path -Encoding UTF8
     $doc.job.state = $state; $doc.job.phase = $phase; $doc.job.error = $error
-    $doc.job.updatedUtc = [DateTime]::UtcNow.ToString('o')
+    $now = [DateTime]::UtcNow.ToString('o')
+    $doc.job.updatedUtc = $now
+    # 網頁的「排程工作」窗格要算開始 / 完成時間與花費：第一次變成 running 時記 startedUtc，完成或失敗時記 finishedUtc
+    if ($state -eq 'running') { Set-JobStamp $doc 'startedUtc' $now $false }
+    elseif ($state -eq 'completed' -or $state -eq 'failed') { Set-JobStamp $doc 'finishedUtc' $now $true }
     Save-Xml $doc $path
+}
+function Set-JobStamp([xml]$doc, [string]$name, [string]$value, [bool]$overwrite) {
+    $n = $doc.job.SelectSingleNode($name)
+    if ($n) { if ($overwrite -or -not $n.InnerText) { $n.InnerText = $value } }
+    else { $e = $doc.CreateElement($name); $e.InnerText = $value; [void]$doc.job.AppendChild($e) }
 }
 # 網頁「中止」執行中的工作：網站會在 cancel\<id>.cancel 放一個旗標檔；每個步驟開始前檢查，看到就丟出固定訊息，
 # 主迴圈接到後把 iAUTO 畫面清掉（第二頁 CANCEL、第一頁 RESET）並把工作標成「已由使用者中止」
