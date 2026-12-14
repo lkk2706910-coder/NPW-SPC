@@ -410,7 +410,7 @@
             <!-- iAUTO 自動執行：背景工具狀態 + 機台/測項 → 表單欄位對照設定 -->
             <div class="iauto-panel">
                 <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
-                    <span><span class="iauto-dot" id="iautoDot"></span><span id="iautoHealth">iAUTO 背景工具：確認中…</span></span>
+                    <span><span class="iauto-dot" id="iautoDot"></span><span id="iautoHealth">iAUTO 背景工具：確認中…</span> <button type="button" id="iautoHealthBtn" class="iauto-sbtn" title="重新偵測背景工具是否在線（讀心跳檔）">刷新</button></span>
                     <span class="hint">使用者：<b id="iautoUser">—</b> <button type="button" id="iautoUserBtn" class="iauto-sbtn">更改</button></span>
                     <a class="iauto-sbtn" style="text-decoration:none;" href="iauto_worker/readme.md" target="_blank">背景工具安裝說明</a>
                     <span class="hint">勾選作業區格子時會跳出確認視窗，可選「延測」或「加測備控片」送到你電腦上的 iAUTO 自動執行。</span>
@@ -1115,6 +1115,30 @@
             catch(e){h.textContent='';}
         }
         function iautoCloseConfirm(){document.getElementById('iautoModal').hidden=true;_iautoCtx=null;}
+        // 「刷新」：直接讀心跳檔判斷背景工具是否在線，並說明未連線的原因；順便重抓工作狀態
+        async function iautoRefreshHealth(){
+            const dot=document.getElementById('iautoDot'),h=document.getElementById('iautoHealth'),btn=document.getElementById('iautoHealthBtn');
+            if(btn)btn.disabled=true;if(h)h.textContent='iAUTO 背景工具：偵測中…';
+            try{
+                const r=await fetch(PAGE+'?op=iautohealth&user='+encodeURIComponent(schedUser||''),{cache:'no-store'});const d=await r.json();
+                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                if(dot)dot.classList.toggle('on',!!d.online);
+                let t;
+                if(d.online){t='在線（'+(d.machine||'')+(d.toolVersion?('，工具 '+d.toolVersion):'')+(d.state?('，'+d.state):'')+(d.ageSeconds!=null?('，心跳 '+Math.round(d.ageSeconds)+' 秒前'):'')+'）';}
+                else{
+                    let why='';
+                    if(!schedUser)why='尚未設定使用者';
+                    else if(d.userRootExists===false)why='佇列裡沒有這個使用者的資料夾（背景工具從未啟動，或 queueRoot 設定不同）';
+                    else if(d.heartbeatExists===false)why='沒有心跳檔（背景工具尚未啟動）';
+                    else if(d.ageSeconds!=null)why='心跳 '+Math.round(d.ageSeconds)+' 秒前，已逾時（背景工具可能已關閉或電腦休眠）';
+                    else why='讀不到心跳';
+                    t='未連線：'+why;
+                }
+                await iautoLoadJobs();   // 先抓工作狀態（它也會改這行文字），再寫上詳細說明
+                if(h)h.textContent='iAUTO 背景工具：'+t;
+            }catch(e){if(h)h.textContent='iAUTO 背景工具：偵測失敗（'+e.message+'）';}
+            finally{if(btn)btn.disabled=false;}
+        }
         async function iautoSubmit(){
             if(!_iautoCtx)return;
             const ctx=_iautoCtx;const action=(document.querySelector('input[name=iautoAct]:checked')||{}).value||'extend';
@@ -1257,6 +1281,7 @@
         }
         (function iautoInit(){
             iautoSetUserLabel();
+            document.getElementById('iautoHealthBtn').addEventListener('click',iautoRefreshHealth);
             document.getElementById('iautoUserBtn').addEventListener('click',()=>{const n=(window.prompt('請輸入你的名字（與背景工具設定的使用者名稱相同）',schedUser||'')||'').trim();if(n){schedUser=n;localStorage.setItem('npw.user',n);iautoSetUserLabel();iautoLoadJobs();}});
             document.querySelectorAll('input[name=iautoAct]').forEach(r=>r.addEventListener('change',iautoFillForm));
             document.getElementById('iautoCancel').addEventListener('click',iautoCloseConfirm);
