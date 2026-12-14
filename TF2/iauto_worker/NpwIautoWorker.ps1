@@ -1590,6 +1590,10 @@ function Run-Job($claim) {
       } catch {
         $msg = $_.Exception.Message
         $rs = [string]$F['RETRY_START_DATE']; $re = [string]$F['RETRY_END_DATE']
+        # 網頁沒給備用日期（舊版網頁）就自己算：排程日前一天 ~ 排程日
+        if ((-not $rs -or -not $re) -and $action -eq 'adhoc' -and $msg -match $lifeRx) {
+            try { $d0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null); $rs = $d0.AddDays(-1).ToString('yyyy-MM-dd'); $re = $d0.ToString('yyyy-MM-dd'); Log "工作沒帶備用 Life Time，改用排程日 $($job.date) 算：$rs ~ $re" 'Yellow' } catch { }
+        }
         $canRetry = ($attempt -eq 1 -and $action -eq 'adhoc' -and -not $DryRun -and $msg -match $lifeRx -and $rs -and $re)
         if (-not $canRetry) { throw }
         Log "iAUTO 拒絕：$msg → 回第一頁 RESET，Life Time 改成 $rs ~ $re 重做一次" 'Yellow'
