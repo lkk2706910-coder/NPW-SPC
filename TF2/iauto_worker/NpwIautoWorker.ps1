@@ -1275,6 +1275,40 @@ function Remove-UnwantedItems($scope, $a) {
     if ($missing.Count -gt 0) { Log ("要留的 chamber " + ($missing -join '/') + " 在表格裡找不到對應列（可能本來就沒有）") 'Yellow' }
 }
 
+# 第一頁 RESET（確認視窗按 YES），並等 Create NC Action 清空
+function Invoke-Reset($scope) {
+    $rst = Find-Control $scope 'BTN_RESET'
+    if (-not $rst) { throw '找不到 RESET 按鈕' }
+    Log 'RESET（確認視窗按 YES）'
+    Invoke-Element $rst; Start-Sleep -Milliseconds 800
+    $d = Wait-ResultDialog $scope 2
+    if (-not $d.None) { Log "RESET 後訊息：$($d.Message)" }
+    $g = Find-Control $scope 'ACTION_GRID'
+    if ($g) {
+        $until = (Get-Date).AddSeconds(5)
+        while ((Get-Date) -lt $until -and (Get-GridRowCount $g) -gt 0) { Start-Sleep -Milliseconds 300 }
+        $n = Get-GridRowCount $g
+        if ($n -gt 0) { throw "RESET 之後 Create NC Action 仍有 $n 列，請先手動清除再送" }
+    }
+}
+# 第二頁出錯之後回到第一頁：第二頁還開著就按 CANCEL，回到第一頁後 RESET
+function Recover-ToFirstPage($scope) {
+    $apply = $null
+    try { $apply = Find-Control $scope 'BTN_APPLY'; if ($apply -and $apply.Current.IsOffscreen) { $apply = $null } } catch { $apply = $null }
+    if ($apply) {
+        $cancel = Find-Control $scope 'BTN_SF_CANCEL'
+        if ($cancel) {
+            Log '第二頁 CANCEL'
+            Invoke-Element $cancel; Start-Sleep -Milliseconds 600
+            $d = Wait-ResultDialog $scope 1
+            if (-not $d.None) { Log "CANCEL 後訊息：$($d.Message)" }
+        } else { Log '找不到第二頁 CANCEL 按鈕' 'Yellow' }
+    }
+    $back = Wait-Control $scope 'BTN_ADD_ACTION' 10
+    if (-not $back) { throw '回不到第一頁（找不到 ADD ACTION 按鈕），請手動關掉第二頁' }
+    Invoke-Reset $scope
+}
+
 # 加測第二頁：ADD → EQPID / MONITOR NAME … → APPLY → ScheduleTask / COMMENT … → CONFIRM
 function Fill-SubForm($scope, $a) {
     $sf = $App.subForm
@@ -1371,16 +1405,8 @@ function Run-Job($claim) {
         $g0 = Find-Control $scope 'ACTION_GRID'
         $n0 = -1; if ($g0) { $n0 = Get-GridRowCount $g0 }
         if ($n0 -gt 0) {
-            $rst = Find-Control $scope 'BTN_RESET'
-            if (-not $rst) { throw "Create NC Action 還有 $n0 列（上次殘留），但找不到 RESET 按鈕，請先手動清除再送" }
             Log "Create NC Action 還有 $n0 列（上次殘留），按 RESET 清除" 'Yellow'
-            Invoke-Element $rst; Start-Sleep -Milliseconds 800
-            $d0 = Wait-ResultDialog $scope 1
-            if (-not $d0.None) { Log "RESET 後訊息：$($d0.Message)" }
-            $until0 = (Get-Date).AddSeconds(5)
-            while ((Get-Date) -lt $until0 -and (Get-GridRowCount $g0) -gt 0) { Start-Sleep -Milliseconds 300 }
-            $n1 = Get-GridRowCount $g0
-            if ($n1 -gt 0) { throw "RESET 之後 Create NC Action 仍有 $n1 列，請先手動清除再送" }
+            Invoke-Reset $scope
         }
     }
 
@@ -1401,103 +1427,121 @@ function Run-Job($claim) {
     }
     if ($newWhen -eq 'first') { Click-New }
 
-    Update-Job $id 'running' '填寫表單欄位' ''
-    $head = if ($action -eq 'adhoc') { @('ADHOC_TYPE', 'AREA', 'EQPTYPE', 'PURPOSE', 'START_DATE', 'END_DATE', 'NC_TYPE', 'OPERATION_MODE') } else { @('AREA', 'EQPTYPE', 'PURPOSE', 'START_DATE', 'END_DATE', 'NC_TYPE') }
-    foreach ($fld in $head) { Set-FieldValue $scope $fld ([string]$F[$fld]) }
+    # 加測：第二頁 CONFIRM 若被 iAUTO 拒絕「超過NC單有效時間」，回第一頁 RESET，把 Life Time 改成網頁給的備用日期（RETRY_START_DATE ~ RETRY_END_DATE）再做一次
+    $lifeRx = [string]$App.subForm.lifeTimeErrorRegex; if (-not $lifeRx) { $lifeRx = '超過NC單有效時間' }
+    $script:RetryNote = ''
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+      try {
+        Update-Job $id 'running' '填寫表單欄位' ''
+        $head = if ($action -eq 'adhoc') { @('ADHOC_TYPE', 'AREA', 'EQPTYPE', 'PURPOSE', 'START_DATE', 'END_DATE', 'NC_TYPE', 'OPERATION_MODE') } else { @('AREA', 'EQPTYPE', 'PURPOSE', 'START_DATE', 'END_DATE', 'NC_TYPE') }
+        foreach ($fld in $head) { Set-FieldValue $scope $fld ([string]$F[$fld]) }
 
-    # 再驗一次可編輯下拉：純寫文字可能事後被控制項還原，沒留住的強制改用清單方式重填
-    if (-not $DryRun) {
-        foreach ($fld in $head) {
-            $v = [string]$F[$fld]; if (-not $v) { continue }
-            $def = Get-ControlDef $fld; if (-not $def -or $def.type -ne 'combo') { continue }
-            $el = Find-Control $scope $fld; if (-not $el) { continue }
-            $now = [string](Get-ElementValue $el)
-            if ($now.Trim() -eq $v.Trim()) { continue }
-            Log "欄位 $fld 沒有留住（畫面值 '$now'），改用清單方式重填" 'Yellow'
-            $script:ComboStrategy = 'list'
-            Set-FieldValue $scope $fld $v
-        }
-    }
-
-    if ($newWhen -eq 'afterHead') { Click-New }
-
-    # 階段性測試：stage = firstPage 時只做到第一頁（不 ADD ACTION、不 SUBMIT）
-    if ($stage -eq 'firstPage') {
-        $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
-        Start-Sleep -Milliseconds 500
-        Save-Screenshot $win $shot
-        $modeFp = if ($action -eq 'adhoc') { $App.actionMode.adhoc } else { $App.actionMode.extend }
-        if ($modeFp -eq 'subForm' -and -not $DryRun) {
-            # 加測：第一頁填完後按 ADD ACTION 看第二頁有沒有開（截圖），再按第二頁的取消回來，不填任何東西
-            $add = Find-Control $scope 'BTN_ADD_ACTION'
-            if (-not $add) { throw '找不到 ADD ACTION 按鈕' }
-            Log 'ADD ACTION（只開第二頁看看，不填）'
-            Invoke-Element $add; Start-Sleep -Milliseconds 700
-            $ready = Wait-Control $scope 'BTN_APPLY' ([int]$App.subForm.waitSeconds)
-            if ($ready) {
-                Log '第二頁已開啟' 'Green'
-                Start-Sleep -Milliseconds 500
-                Save-Screenshot $win $shot
-                $cancel = Find-Control $scope 'BTN_SF_CANCEL'
-                if ($cancel) { Log '按第二頁的取消回到第一頁'; Invoke-Element $cancel; Start-Sleep -Milliseconds 500 } else { Log '找不到第二頁的取消按鈕，第二頁留在畫面上' 'Yellow' }
-                return @{ Ok = $true; Message = '階段 firstPage：第一頁已填完並按 NEW，ADD ACTION 已開出第二頁（已取消，未填、未 SUBMIT），請看截圖' }
+        # 再驗一次可編輯下拉：純寫文字可能事後被控制項還原，沒留住的強制改用清單方式重填
+        if (-not $DryRun) {
+            foreach ($fld in $head) {
+                $v = [string]$F[$fld]; if (-not $v) { continue }
+                $def = Get-ControlDef $fld; if (-not $def -or $def.type -ne 'combo') { continue }
+                $el = Find-Control $scope $fld; if (-not $el) { continue }
+                $now = [string](Get-ElementValue $el)
+                if ($now.Trim() -eq $v.Trim()) { continue }
+                Log "欄位 $fld 沒有留住（畫面值 '$now'），改用清單方式重填" 'Yellow'
+                $script:ComboStrategy = 'list'
+                Set-FieldValue $scope $fld $v
             }
-            Log '按 ADD ACTION 之後等不到第二頁（找不到 APPLY 按鈕）' 'Yellow'
-            return @{ Ok = $true; Message = '階段 firstPage：第一頁已填完並按 NEW，但 ADD ACTION 之後沒偵測到第二頁，請看截圖' }
         }
-        Log '階段 firstPage：第一頁已填完，停在這裡（未 ADD ACTION / 未 SUBMIT）' 'Yellow'
-        return @{ Ok = $true; Message = '階段 firstPage：第一頁已填完（未 ADD ACTION、未 SUBMIT），請看截圖確認欄位' }
-    }
 
-    # Create NC Action：延測 = 直接在表格新增一列；加測 = ADD ACTION 開第二頁
-    $mode = if ($action -eq 'adhoc') { $App.actionMode.adhoc } else { $App.actionMode.extend }
-    $cols = $(if ($action -eq 'adhoc') { $App.actionGrid.adhoc } else { $App.actionGrid.extend }).Split(',')
-    foreach ($a in $acts) {
-        Update-Job $id 'running' 'ADD ACTION 並填入機台 / 測項' ''
-        $add = $null
-        if ($mode -ne 'query') { $add = Find-Control $scope 'BTN_ADD_ACTION'; if (-not $add) { throw '找不到 ADD ACTION 按鈕' } }
-        if ($mode -eq 'query') {
-            Update-Job $id 'running' 'Query NPW Monitor → 選測項 → ADD' ''
-            Log ('Query / ADD：' + (($a.Keys | ForEach-Object { "$_=$($a[$_])" }) -join ' | '))
-            Fill-QueryAdd $scope $a
-            continue
-        }
-        if ($mode -eq 'subForm') {
-            Log ('ADD ACTION（第二頁）：' + (($a.Keys | ForEach-Object { "$_=$($a[$_])" }) -join ' | '))
-            Invoke-Element $add; Start-Sleep -Milliseconds 700
-            Fill-SubForm $scope $a
-            continue
-        }
-        $vals = @(); foreach ($c in $cols) { $vals += [string]$a[$c.Trim()] }
-        Log ('ADD ACTION：' + (($cols | ForEach-Object { $_ }) -join ',') + ' = ' + ($vals -join ' | '))
-        if ($DryRun) { continue }
-        Invoke-Element $add; Start-Sleep -Milliseconds 700
-        if ($App.actionGrid.mode -eq 'cells') {
-            $grid = Find-Control $scope 'ACTION_GRID'
-            if (-not $grid) { throw '找不到 ACTION_GRID（請在設定檔填 automationId）' }
-            $gp = $null
-            if (-not $grid.TryGetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern, [ref]$gp)) { throw 'ACTION_GRID 不支援 GridPattern，請改用 typeTab 模式' }
-            $row = $gp.Current.RowCount - 1
-            for ($ci = 0; $ci -lt $cols.Length -and $ci -lt $gp.Current.ColumnCount; $ci++) {
-                $cell = $gp.GetItem($row, $ci); if (-not $cell) { continue }
-                Focus-Element $cell; Send-Keys('{F2}'); Send-Text $vals[$ci]; Send-Keys('{ENTER}')
-            }
-        } else {
-            # typeTab：新列的第一格通常已取得焦點；若沒有，點 ACTION_GRID 最後一列第一格
-            $grid = Find-Control $scope 'ACTION_GRID'
-            if ($grid) {
-                $gp = $null
-                if ($grid.TryGetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern, [ref]$gp) -and $gp.Current.RowCount -gt 0) {
-                    $cell = $gp.GetItem($gp.Current.RowCount - 1, 0); if ($cell) { Focus-Element $cell }
+        if ($newWhen -eq 'afterHead') { Click-New }
+
+        # 階段性測試：stage = firstPage 時只做到第一頁（不 ADD ACTION、不 SUBMIT）
+        if ($stage -eq 'firstPage') {
+            $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
+            Start-Sleep -Milliseconds 500
+            Save-Screenshot $win $shot
+            $modeFp = if ($action -eq 'adhoc') { $App.actionMode.adhoc } else { $App.actionMode.extend }
+            if ($modeFp -eq 'subForm' -and -not $DryRun) {
+                # 加測：第一頁填完後按 ADD ACTION 看第二頁有沒有開（截圖），再按第二頁的取消回來，不填任何東西
+                $add = Find-Control $scope 'BTN_ADD_ACTION'
+                if (-not $add) { throw '找不到 ADD ACTION 按鈕' }
+                Log 'ADD ACTION（只開第二頁看看，不填）'
+                Invoke-Element $add; Start-Sleep -Milliseconds 700
+                $ready = Wait-Control $scope 'BTN_APPLY' ([int]$App.subForm.waitSeconds)
+                if ($ready) {
+                    Log '第二頁已開啟' 'Green'
+                    Start-Sleep -Milliseconds 500
+                    Save-Screenshot $win $shot
+                    $cancel = Find-Control $scope 'BTN_SF_CANCEL'
+                    if ($cancel) { Log '按第二頁的取消回到第一頁'; Invoke-Element $cancel; Start-Sleep -Milliseconds 500 } else { Log '找不到第二頁的取消按鈕，第二頁留在畫面上' 'Yellow' }
+                    return @{ Ok = $true; Message = '階段 firstPage：第一頁已填完並按 NEW，ADD ACTION 已開出第二頁（已取消，未填、未 SUBMIT），請看截圖' }
                 }
+                Log '按 ADD ACTION 之後等不到第二頁（找不到 APPLY 按鈕）' 'Yellow'
+                return @{ Ok = $true; Message = '階段 firstPage：第一頁已填完並按 NEW，但 ADD ACTION 之後沒偵測到第二頁，請看截圖' }
             }
-            for ($ci = 0; $ci -lt $vals.Length; $ci++) {
-                Send-Keys('{F2}'); Start-Sleep -Milliseconds 80
-                Send-Keys('^a'); Send-Text $vals[$ci]
-                Send-Keys('{TAB}'); Start-Sleep -Milliseconds 150
-            }
-            Send-Keys('{ENTER}'); Start-Sleep -Milliseconds 200
+            Log '階段 firstPage：第一頁已填完，停在這裡（未 ADD ACTION / 未 SUBMIT）' 'Yellow'
+            return @{ Ok = $true; Message = '階段 firstPage：第一頁已填完（未 ADD ACTION、未 SUBMIT），請看截圖確認欄位' }
         }
+
+        # Create NC Action：延測 = 直接在表格新增一列；加測 = ADD ACTION 開第二頁
+        $mode = if ($action -eq 'adhoc') { $App.actionMode.adhoc } else { $App.actionMode.extend }
+        $cols = $(if ($action -eq 'adhoc') { $App.actionGrid.adhoc } else { $App.actionGrid.extend }).Split(',')
+        foreach ($a in $acts) {
+            Update-Job $id 'running' 'ADD ACTION 並填入機台 / 測項' ''
+            $add = $null
+            if ($mode -ne 'query') { $add = Find-Control $scope 'BTN_ADD_ACTION'; if (-not $add) { throw '找不到 ADD ACTION 按鈕' } }
+            if ($mode -eq 'query') {
+                Update-Job $id 'running' 'Query NPW Monitor → 選測項 → ADD' ''
+                Log ('Query / ADD：' + (($a.Keys | ForEach-Object { "$_=$($a[$_])" }) -join ' | '))
+                Fill-QueryAdd $scope $a
+                continue
+            }
+            if ($mode -eq 'subForm') {
+                Log ('ADD ACTION（第二頁）：' + (($a.Keys | ForEach-Object { "$_=$($a[$_])" }) -join ' | '))
+                Invoke-Element $add; Start-Sleep -Milliseconds 700
+                Fill-SubForm $scope $a
+                continue
+            }
+            $vals = @(); foreach ($c in $cols) { $vals += [string]$a[$c.Trim()] }
+            Log ('ADD ACTION：' + (($cols | ForEach-Object { $_ }) -join ',') + ' = ' + ($vals -join ' | '))
+            if ($DryRun) { continue }
+            Invoke-Element $add; Start-Sleep -Milliseconds 700
+            if ($App.actionGrid.mode -eq 'cells') {
+                $grid = Find-Control $scope 'ACTION_GRID'
+                if (-not $grid) { throw '找不到 ACTION_GRID（請在設定檔填 automationId）' }
+                $gp = $null
+                if (-not $grid.TryGetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern, [ref]$gp)) { throw 'ACTION_GRID 不支援 GridPattern，請改用 typeTab 模式' }
+                $row = $gp.Current.RowCount - 1
+                for ($ci = 0; $ci -lt $cols.Length -and $ci -lt $gp.Current.ColumnCount; $ci++) {
+                    $cell = $gp.GetItem($row, $ci); if (-not $cell) { continue }
+                    Focus-Element $cell; Send-Keys('{F2}'); Send-Text $vals[$ci]; Send-Keys('{ENTER}')
+                }
+            } else {
+                # typeTab：新列的第一格通常已取得焦點；若沒有，點 ACTION_GRID 最後一列第一格
+                $grid = Find-Control $scope 'ACTION_GRID'
+                if ($grid) {
+                    $gp = $null
+                    if ($grid.TryGetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern, [ref]$gp) -and $gp.Current.RowCount -gt 0) {
+                        $cell = $gp.GetItem($gp.Current.RowCount - 1, 0); if ($cell) { Focus-Element $cell }
+                    }
+                }
+                for ($ci = 0; $ci -lt $vals.Length; $ci++) {
+                    Send-Keys('{F2}'); Start-Sleep -Milliseconds 80
+                    Send-Keys('^a'); Send-Text $vals[$ci]
+                    Send-Keys('{TAB}'); Start-Sleep -Milliseconds 150
+                }
+                Send-Keys('{ENTER}'); Start-Sleep -Milliseconds 200
+            }
+        }
+        break
+      } catch {
+        $msg = $_.Exception.Message
+        $rs = [string]$F['RETRY_START_DATE']; $re = [string]$F['RETRY_END_DATE']
+        $canRetry = ($attempt -eq 1 -and $action -eq 'adhoc' -and -not $DryRun -and $msg -match $lifeRx -and $rs -and $re)
+        if (-not $canRetry) { throw }
+        Log "iAUTO 拒絕：$msg → 回第一頁 RESET，Life Time 改成 $rs ~ $re 重做一次" 'Yellow'
+        Update-Job $id 'running' "Life Time 超過有效時間，RESET 後改成 $rs ~ $re 重做" ''
+        Recover-ToFirstPage $scope
+        $F['START_DATE'] = $rs; $F['END_DATE'] = $re
+        $script:RetryNote = "　（第一次 CONFIRM 被拒：超過NC單有效時間；已把 Life Time 改成 $rs ~ $re 重做）"
+      }
     }
 
     $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
@@ -1523,6 +1567,7 @@ function Run-Job($claim) {
     if ($result.Message -match 'NC\s*No\s*[:：]\s*([A-Za-z0-9_-]+)') { $result.NcNo = $Matches[1]; $result.Message = ('NC No ' + $Matches[1] + '　' + $result.Message) }
     # 延測選到的測項名稱也記進結果（之後加測 XFER 要用同一個 PORT）
     if ($script:PickedNames -and $script:PickedNames.Count -gt 0) { $result.Message = $result.Message + '　延測項目：' + ($script:PickedNames -join ' / ') }
+    if ($script:RetryNote) { $result.Message = $result.Message + $script:RetryNote }
     Log ("SUBMIT 結果：" + $(if ($result.Ok) { '成功' } else { '失敗' }) + ' ' + $result.Message) $(if ($result.Ok) { 'Green' } else { 'Red' })
     return $result
 }

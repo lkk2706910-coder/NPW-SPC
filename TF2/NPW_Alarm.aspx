@@ -975,6 +975,7 @@
             defaults:{AREA:'TF1',PURPOSE:'DOWN MONITOR',NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',ADHOC_TYPE:'UD_MONITOR',
                 LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:1,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:1,               // 延測 Life Time：排程日-1 ~ 排程日+1
                 ADHOC_LIFE_START_OFFSET_DAY:0,ADHOC_LIFE_END_OFFSET_DAY:1,ADHOC_LIFE_START_OFFSET_NIGHT:0,ADHOC_LIFE_END_OFFSET_NIGHT:1,   // 加測 Life Time：排程日 ~ 排程日+1
+                ADHOC_RETRY_LIFE_START_OFFSET_DAY:-1,ADHOC_RETRY_LIFE_END_OFFSET_DAY:0,   // 加測被拒「超過NC單有效時間」時的備用 Life Time：排程日-1 ~ 排程日
                 CHAMBERS:'A,B,C',   // MONITOR NAME 規則裡的 {CH} 會展開成這些 chamber（確認視窗可臨時取消勾選）
                 COMMENT:'Down monitor',SAME_AS_NEXTRUN:'Y',   // 加測第二頁：COMMENT 固定、按「起始時間與NextRunTime相同」
                 NEW_MONITOR_SUFFIX:'{CH}'},                     // 加測 NEW MONITOR NAME：在測項名稱後插入的文字（{CH} = 該 chamber）；空字串 = 不改
@@ -1235,7 +1236,13 @@
         }
         // 把一個動作的表單值整理成要 POST 的工作（可能多筆：加測一個 chamber 一筆）。extendJobId = 同時送出的延測工作 id（延測+加測時）
         function iautoBuildPayloads(action,ctx,by,fields,act,extendJobId){
-            act=Object.assign({},act);
+            act=Object.assign({},act);fields=Object.assign({},fields);
+            if(action==='adhoc'){
+                // 備用 Life Time：第二頁 CONFIRM 被 iAUTO 拒絕「超過NC單有效時間」時，背景工具會 RESET 後改用這組日期重做（預設 排程日-1 ~ 排程日）
+                const {defaults:dd}=iautoLookup(ctx.machine,ctx.item,action);const num=(v,dflt)=>(v==null||v==='')?dflt:Number(v);
+                const d0=new Date(ctx.date+'T00:00:00');const rs=new Date(d0);rs.setDate(d0.getDate()+num(dd.ADHOC_RETRY_LIFE_START_OFFSET_DAY,-1));const re=new Date(d0);re.setDate(d0.getDate()+num(dd.ADHOC_RETRY_LIFE_END_OFFSET_DAY,0));
+                fields.RETRY_START_DATE=fmtYMDDash(rs);fields.RETRY_END_DATE=fmtYMDDash(re);
+            }
             let actions=[act];
             const hasCh=iautoHasCh(act.MONITOR_NAME);
             const {g:gl}=iautoLookup(ctx.machine,ctx.item,action);const groups=iautoGroups(gl);

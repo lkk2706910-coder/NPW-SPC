@@ -123,7 +123,10 @@
     <subForm radio="ADD"
              beforeApply="EQPID,CHILD_EQPID,MONITOR_NAME,CHECK_EQP_STATUS"
              afterApply="SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
-             applyWaitMs="1500" waitSeconds="15" />
+             applyWaitMs="1500" waitSeconds="15"
+             lifeTimeErrorRegex="超過NC單有效時間" />
+    <!-- lifeTimeErrorRegex：第二頁 CONFIRM 後 iAUTO 跳出符合這個字樣的錯誤（超過NC單有效時間,設定Schedule Task無效!）時，
+         工具會按 OK → 第二頁 CANCEL → 第一頁 RESET（YES）→ 把 Life Time 改成網頁給的備用日期（排程日前一天 ~ 排程日）再整個重做一次 -->
     <!-- NPW MONITOR ITEM INFO 表格：subEqpColumn = 看 chamber 的欄位標題（NISACVD-B03A → A）；removeColumn = 要打勾的欄位標題；
          waitSeconds = APPLY 後等表格出現 / DEL 後等列數變少的上限 -->
     <itemGrid subEqpColumn="SUBEQPID" removeColumn="REMOVE" waitSeconds="10" />
