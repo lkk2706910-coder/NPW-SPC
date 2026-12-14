@@ -525,13 +525,25 @@ function Send-Text([string]$text) {
     Start-Sleep -Milliseconds 120
 }
 function Set-EditValue($el, [string]$value) {
+    # 用 ValuePattern 寫進去畫面會顯示新值，但 iAUTO（WPF）的欄位是「焦點離開」才把文字送回程式；
+    # 只 SetValue 不離開焦點，CONFIRM 之後用的還是舊值（NEW MONITOR NAME 畫面有 A、送出沒有 A 就是這樣）。
+    # 所以寫完一定要聚焦再 Tab 離開；讀回不對就改用鍵盤打字 + Tab
     $p = $null
+    $done = $false
     if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) {
-        try { $p.SetValue($value); Start-Sleep -Milliseconds 120; return } catch { }
+        try { $p.SetValue($value); Start-Sleep -Milliseconds 120; $done = $true } catch { }
     }
-    Focus-Element $el
+    if ($done) {
+        Focus-Element $el
+        Send-Keys('{TAB}'); Start-Sleep -Milliseconds 300
+        $now = [string](Get-ElementValue $el)
+        if ($now.Trim() -eq $value.Trim()) { return }
+        Log "  SetValue 後焦點離開畫面值變成「$now」，改用鍵盤輸入" 'Yellow'
+    }
+    Click-At $el; Start-Sleep -Milliseconds 120
     Send-Keys('^a'); Start-Sleep -Milliseconds 80
     Send-Text $value
+    Send-Keys('{TAB}'); Start-Sleep -Milliseconds 300
 }
 # 關掉打開的下拉清單：不用 ESC（第二頁是對話框，ESC 會把整頁關掉）。先再點一次下拉鈕，不行就用程式收合
 function Close-Popup($root, $el, $btn) {
