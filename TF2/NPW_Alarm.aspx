@@ -964,7 +964,9 @@
         const iautoBaseItem=it=>String(it||'').replace(/#[^#]*$/,'');
         const iautoSub=it=>{const m=/#([^#]*)$/.exec(String(it||''));return m?m[1]:'';};
         const iautoKeyOf=j=>j.machine+'|'+j.date+'|'+iautoBaseItem(j.item);
-        function iautoPutJob(j){const k=iautoKeyOf(j);const list=_iautoJobs[k]||(_iautoJobs[k]=[]);const i=list.findIndex(x=>iautoSub(x.item)===iautoSub(j.item));if(i<0)list.push(j);else if(String(j.createdUtc)>=String(list[i].createdUtc))list[i]=j;list.sort((a,b)=>iautoSub(a.item).localeCompare(iautoSub(b.item)));}
+        // 同一格依「動作 + chamber」各留最新一筆：延測與加測各自顯示，不互蓋；排序延測在前、再依 chamber
+        const iautoSlot=j=>(j.action||'')+'|'+iautoSub(j.item);
+        function iautoPutJob(j){const k=iautoKeyOf(j);const list=_iautoJobs[k]||(_iautoJobs[k]=[]);const i=list.findIndex(x=>iautoSlot(x)===iautoSlot(j));if(i<0)list.push(j);else if(String(j.createdUtc)>=String(list[i].createdUtc))list[i]=j;list.sort((a,b)=>(a.action===b.action?0:(a.action==='extend'?-1:1))||iautoSub(a.item).localeCompare(iautoSub(b.item)));}
         const iautoAllJobs=()=>[].concat(...Object.values(_iautoJobs));
         let _iautoPoll=null;
         // 內建預設（延測固定值）：儲存的對照設定只需要寫例外，沒寫的 key 一律用這裡的
