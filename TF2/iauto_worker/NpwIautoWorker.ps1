@@ -285,6 +285,7 @@ function Wait-ComboAccepts($root, $el, [string]$field, [string]$value, [int]$max
             if ($now.Trim() -eq $value.Trim()) { Log "  方式 typeTab 成功（第 $n 次，$sec 秒）"; Save-FieldStrategy $field 'typeTab'; return $true }
             if ($n -eq 1) { Log "  打字後沒留住（畫面值 '$now'），清單可能還在載入，每 3 秒再試一次（最多 $maxSec 秒）…" }
             elseif ($now) { Log "  第 $n 次（$sec 秒）畫面值 '$now'" 'Gray' }
+            elseif ($n % 5 -eq 0) { Log "  還在等清單載入（第 $n 次，已 $sec 秒）…" 'Gray' }
         } catch { Log "  探測出錯：$($_.Exception.Message)" 'Yellow' }
         if (((Get-Date) - $t0).TotalSeconds -ge $maxSec) { Log "  等了 $maxSec 秒還是填不進去，改用輪流方式" 'Yellow'; return $false }
         Start-Sleep -Milliseconds 1500
@@ -635,6 +636,10 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
         if (-not $wild -and $def0 -and [string]$def0.probe -match '^(Y|1|true)$') {
             $maxSec = 45; try { if ($App.subForm.probeSeconds) { $maxSec = [int]$App.subForm.probeSeconds } } catch { }
             if (Wait-ComboAccepts $root $el $field $value $maxSec) { return }
+            # 探測已經把「打字 + Tab」試了幾十次（typeList 在清單看不到時也等於打字 + Tab），輪流時不再重試這兩種，
+            # 直接用打字 + 方向鍵選項目的方式（清單載好後這兩種一下就成功；值打錯時會選到別的項目，讀回驗證擋得住）
+            $strategies = @('typeDownEnter', 'typeDownTab', 'list', 'value')
+            if ($pref -and $strategies -notcontains $pref) { $pref = '' }
         }
         if ($pref) { $strategies = @($pref) + @($strategies | Where-Object { $_ -ne $pref }) }
         if ($wild) { $strategies = @('list') }
