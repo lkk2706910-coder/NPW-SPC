@@ -86,27 +86,28 @@
       <control field="BTN_QUERY"      by="automationId" value="cmdQuery"           type="button" by2="name" value2="QUERY" />
       <control field="BTN_QADD"       by="automationId" value="cmdADD"             type="button" scope="frmQueryNpwMonitor" by2="name" value2="ADD" />
       <control field="QUERY_GRID"     by="automationId" value="sprNCQueryList"     type="grid" />
-      <!-- 加測第二頁（尚未 Inspect，先用標籤找） -->
-      <control field="BTN_APPLY"        by="name" value="APPLY"   type="button" />
-      <control field="BTN_CONFIRM"      by="name" value="CONFIRM" type="button" />
-      <control field="BTN_SF_CANCEL"    by="name" value="CANCEL"  type="button" />
-      <control field="EQPID"            by="labelNext"  value="EQPID"            type="combo" />
-      <control field="CHILD_EQPID"      by="labelNext"  value="CHILD EQPID"      type="combo" />
-      <control field="MONITOR_NAME"     by="labelNext"  value="MONITOR NAME"     type="combo" />
-      <control field="CHECK_EQP_STATUS" by="labelNext"  value="CHECK EQP STATUS" type="check" />
-      <control field="SCH_MODIFY"       by="labelNext"  value="SCH_MODIFY"       type="combo" />
-      <control field="SCH_TYPE"         by="labelNext"  value="SCH_TYPE"         type="combo" />
-      <control field="SCH_INTERVAL"     by="labelNext"  value="SCH_INTERVAL"     type="combo" />
-      <control field="SCH_SUBITEM"      by="labelNext"  value="SCH_SUBITEM"      type="edit" />
-      <control field="SCH_STARTDATE"    by="labelBelow" value="SCH_STARTDATE"    type="date" />
-      <control field="SCH_STARTTIME"    by="labelBelow" value="SCH_STARTTIME"    type="time" />
-      <control field="SAME_AS_NEXTRUN"  by="name"       value="起始時間與NextRunTime相同" type="button" />
-      <control field="NEW_MONITOR_NAME" by="labelBelow" value="NEW MONITOR NAME" type="edit" />
-      <control field="COMMENT"          by="labelBelow" value="COMMENT"          type="edit" />
-      <!-- 第二頁 APPLY 之後右側「NPW MONITOR ITEM INFO」表格與它的 DEL 按鈕（尚未 Inspect：ITEM_GRID 的 automationId 留空時，
-           工具自己找標題含 SUBEQPID + REMOVE 的表格；DEL 以名稱找畫面上的按鈕）。只在網頁送 KEEP_CHAMBERS（組合測項只留部分 chamber）時用到 -->
-      <control field="ITEM_GRID"        by="automationId" value=""    type="grid" />
-      <control field="BTN_ITEM_DEL"     by="name"         value="DEL" type="button" />
+      <!-- 加測第二頁（2026-12-14 Inspect：AutomationId 為主、標籤為備用；EQPID / CHILD EQPID / MONITOR NAME 三個下拉沒有 Id，只能用標籤） -->
+      <control field="BTN_APPLY"        by="automationId" value="cmdApply"          type="button" by2="name" value2="APPLY" />
+      <control field="BTN_CONFIRM"      by="automationId" value="cmdConfirm"        type="button" by2="name" value2="CONFIRM" />
+      <control field="BTN_SF_CANCEL"    by="automationId" value="cmdCancel"         type="button" by2="name" value2="CANCEL" />
+      <control field="EQPID"            by="labelNext"    value="EQPID"             type="combo" />
+      <control field="CHILD_EQPID"      by="labelNext"    value="CHILD EQPID"       type="combo" />
+      <control field="MONITOR_NAME"     by="labelNext"    value="MONITOR NAME"      type="combo" />
+      <control field="CHECK_EQP_STATUS" by="automationId" value="chkCheckEqpStatus" type="check" by2="labelNext" value2="CHECK EQP STATUS" />
+      <control field="SCH_MODIFY"       by="automationId" value="cboSchModify"      type="combo" by2="labelNext" value2="SCH_MODIFY" />
+      <control field="SCH_TYPE"         by="automationId" value="cboSchType"        type="combo" by2="labelNext" value2="SCH_TYPE" />
+      <control field="SCH_INTERVAL"     by="automationId" value="cboSchInterval"    type="combo" by2="labelNext" value2="SCH_INTERVAL" />
+      <control field="SCH_SUBITEM"      by="automationId" value="txtSchSubItem"     type="edit"  by2="labelNext" value2="SCH_SUBITEM" />
+      <control field="SCH_STARTDATE"    by="automationId" value="dpSchStart"        type="date"  by2="labelBelow" value2="SCH_STARTDATE" />
+      <control field="SCH_STARTTIME"    by="labelBelow"   value="SCH_STARTTIME"     type="time" />
+      <control field="SAME_AS_NEXTRUN"  by="automationId" value="cmdSamewithStart"  type="button" by2="name" value2="起始時間與NextRunTime相同" />
+      <control field="NEW_MONITOR_NAME" by="automationId" value="txtNewMonitorName" type="edit"  by2="labelBelow" value2="NEW MONITOR NAME" />
+      <control field="COMMENT"          by="automationId" value="txtComment"        type="edit"  by2="labelBelow" value2="COMMENT" />
+      <!-- 第二頁 APPLY 之後右側「NPW MONITOR ITEM INFO」表格（GridNPWMonitorItemInfo：第 0 欄是隱藏的 SYSID、第 1 欄 REMOVE 勾選框、SUBEQPID 在第 21 欄）
+           與它的 DEL 按鈕（cmdNewDel）。automationId 找不到時改用標題含 SUBEQPID + REMOVE 的表格 / 名稱 DEL 的按鈕。
+           只在網頁送 KEEP_CHAMBERS（組合測項只留部分 chamber）時用到 -->
+      <control field="ITEM_GRID"        by="automationId" value="GridNPWMonitorItemInfo" type="grid" />
+      <control field="BTN_ITEM_DEL"     by="automationId" value="cmdNewDel"              type="button" by2="name" value2="DEL" />
     </controls>
 
     <actionGrid mode="cells">

@@ -1145,8 +1145,12 @@ function Find-ItemGrid($scope) {
 # 找表格附近畫面上的 DEL 按鈕（同名多個時取看得到的那一個）
 function Find-ItemDelButton($scope) {
     $def = Get-ControlDef 'BTN_ITEM_DEL'
-    $nm = $(if ($def -and $def.by -eq 'name' -and $def.value) { [string]$def.value } else { 'DEL' })
-    if ($def -and $def.by -eq 'automationId') { $b = Find-ById $scope $def.value; if ($b) { return $b } }
+    $nm = 'DEL'
+    if ($def) {
+        if ($def.by -eq 'name' -and $def.value) { $nm = [string]$def.value } elseif ($def.by2 -eq 'name' -and $def.value2) { $nm = [string]$def.value2 }
+        $b = $null; try { $b = Find-Control $scope 'BTN_ITEM_DEL' } catch { $b = $null }
+        if ($b) { return $b }
+    }
     $c = New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $nm, [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase)
     $first = $null
     foreach ($b in $scope.FindAll($TS::Descendants, $c)) {
@@ -1208,10 +1212,30 @@ function Remove-UnwantedItems($scope, $a) {
         if ($si -lt 0 -and $h -eq $subCol.ToUpper()) { $si = $i }
         if ($ri -lt 0 -and $h -eq $rmCol.ToUpper()) { $ri = $i }
     }
-    if ($si -lt 0) { throw ("NPW MONITOR ITEM INFO 表格沒有 $subCol 欄（欄位：" + ($headers -join ' | ') + "）") }
-    if ($ri -lt 0) { Log "表格沒有 $rmCol 欄，改點每列第一格" 'Yellow'; $ri = 0 }
     $rows = @(Get-GridRows $grid)
-    Log ("MONITOR ITEM 共 " + $rows.Count + " 列；欄位：" + ($headers -join ' | '))
+    $gp0 = Get-GridPattern $grid
+    $colCount = $(if ($gp0) { [int]$gp0.Current.ColumnCount } else { 0 })
+    Log ("MONITOR ITEM 共 " + $rows.Count + " 列、" + $colCount + " 欄（標題 " + $headers.Count + " 個）；欄位：" + ($headers -join ' | '))
+    if ($rows.Count -eq 0) { Log 'MONITOR ITEM 表格沒有任何列，略過' 'Yellow'; return }
+    # 標題數和欄數可能差一（第 0 欄 SYSID 是隱藏欄、沒有標題），所以用第一列的內容核對：
+    # SUBEQPID 欄 = 內容以 EQPID 開頭（NISACVD-B03A）；REMOVE 欄 = 格子裡有 CheckBox
+    $r0 = $rows[0]
+    $isSub = { param($t) $t = ([string]$t).Trim(); ($eqp -and $t.ToUpper().StartsWith($eqp.Trim().ToUpper())) -or ($t -match '^[A-Z0-9]+-B\d+[A-Z]{0,3}$') }
+    if ($si -lt 0 -or -not (& $isSub $r0.Cells[$si])) {
+        $found = -1
+        for ($c = 0; $c -lt $r0.Cells.Count; $c++) { if (& $isSub $r0.Cells[$c]) { $found = $c; break } }
+        if ($found -ge 0) { Log ("  $subCol 欄依標題是第 " + $si + " 欄，但內容不符；改用第一列內容判定為第 " + $found + " 欄") 'Yellow'; $si = $found }
+        elseif ($si -lt 0) { throw ("NPW MONITOR ITEM INFO 表格找不到 $subCol 欄（欄位：" + ($headers -join ' | ') + "；第一列：" + ($r0.Cells -join ' | ') + "）") }
+        else { Log ("  $subCol 欄（第 " + $si + " 欄）內容「" + $r0.Cells[$si] + "」不像 SUBEQPID，仍照標題位置處理") 'Yellow' }
+    }
+    $hasCheck = { param($cell) if (-not $cell) { return $false }; try { return ($cell.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox))).Count -gt 0) } catch { return $false } }
+    $riOk = $false
+    if ($ri -ge 0 -and $gp0) { $c0 = $null; try { $c0 = $gp0.GetItem($r0.Index, $ri) } catch { }; $riOk = (& $hasCheck $c0) }
+    if (-not $riOk -and $gp0) {
+        for ($c = 0; $c -lt $colCount -and $c -lt 6; $c++) { $cc = $null; try { $cc = $gp0.GetItem($r0.Index, $c) } catch { }; if (& $hasCheck $cc) { if ($c -ne $ri) { Log ("  $rmCol 欄改用第一列有勾選框的第 " + $c + " 欄") 'Yellow' }; $ri = $c; $riOk = $true; break } }
+    }
+    if ($ri -lt 0) { Log "表格沒有 $rmCol 欄，改點每列第一格" 'Yellow'; $ri = 0 }
+    Log ("  $subCol = 第 " + $si + " 欄、" + $rmCol + " = 第 " + $ri + " 欄" + $(if ($riOk) { '（有勾選框）' } else { '（格子裡沒看到勾選框，會點格子）' }))
     $drop = @(); $stay = @()
     foreach ($r in $rows) {
         $ch = Get-ChamberOf ([string]$r.Cells[$si]) $eqp
