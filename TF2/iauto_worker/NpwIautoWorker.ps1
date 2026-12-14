@@ -1120,6 +1120,137 @@ function Set-ComboVerified($scope, [string]$fld, [string]$v) {
     Set-FieldValue $scope $fld $v
 }
 
+# 加測第二頁 APPLY 之後右側的「NPW MONITOR ITEM INFO」表格（欄：REMOVE | MONITOR ITEM NAME | … | SUBEQPID | …）。
+# 設定檔 ITEM_GRID 有 automationId 就直接用；沒有就在畫面上找標題同時含 SUBEQPID 與 REMOVE（或 MONITOR ITEM）的表格
+function Find-ItemGrid($scope) {
+    $g = $null
+    try { $g = Find-Control $scope 'ITEM_GRID' } catch { $g = $null }
+    if ($g) { return $g }
+    $ig = $App.itemGrid
+    $subCol = $(if ($ig -and $ig.subEqpColumn) { [string]$ig.subEqpColumn } else { 'SUBEQPID' })
+    $rmCol = $(if ($ig -and $ig.removeColumn) { [string]$ig.removeColumn } else { 'REMOVE' })
+    $actDef = Get-ControlDef 'ACTION_GRID'
+    foreach ($e in $scope.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            if ($e.Current.IsOffscreen) { continue }
+            if ($actDef -and $actDef.by -eq 'automationId' -and $e.Current.AutomationId -eq $actDef.value) { continue }
+            $tp = $null
+            if (-not $e.TryGetCurrentPattern([System.Windows.Automation.TablePattern]::Pattern, [ref]$tp)) { continue }
+            $hs = @(Get-GridHeaders $e) | ForEach-Object { ([string]$_).Trim().ToUpper() }
+            if (($hs -contains $subCol.ToUpper()) -and (($hs -contains $rmCol.ToUpper()) -or (($hs | Where-Object { $_ -match 'MONITOR ITEM' }).Count -gt 0))) { return $e }
+        } catch { }
+    }
+    return $null
+}
+# 找表格附近畫面上的 DEL 按鈕（同名多個時取看得到的那一個）
+function Find-ItemDelButton($scope) {
+    $def = Get-ControlDef 'BTN_ITEM_DEL'
+    $nm = $(if ($def -and $def.by -eq 'name' -and $def.value) { [string]$def.value } else { 'DEL' })
+    if ($def -and $def.by -eq 'automationId') { $b = Find-ById $scope $def.value; if ($b) { return $b } }
+    $c = New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $nm, [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase)
+    $first = $null
+    foreach ($b in $scope.FindAll($TS::Descendants, $c)) {
+        try { if (-not $first) { $first = $b }; if (-not $b.Current.IsOffscreen -and $b.Current.ControlType.ProgrammaticName -eq 'ControlType.Button') { return $b } } catch { }
+    }
+    return $first
+}
+# 由 SUBEQPID 取 chamber 字母：NISACVD-B03A → A；和 EQPID 相同（沒有尾碼）就回 ''
+function Get-ChamberOf([string]$sub, [string]$eqp) {
+    $s = ([string]$sub).Trim()
+    if (-not $s) { return '' }
+    if ($eqp -and $s.ToUpper().StartsWith($eqp.Trim().ToUpper())) { $s = $s.Substring($eqp.Trim().Length) }
+    elseif ($s -match '^(.*?)([A-Za-z]+)$' -and $s -match '-B\d+') { $s = $Matches[2] }
+    $s = $s.Trim(' ', '_', '-')
+    if ($s -match '^[A-Za-z]{1,3}$') { return $s.ToUpper() }
+    return ''
+}
+# 勾一個 REMOVE 格：先找格子裡的 CheckBox（TogglePattern），沒有就點格子中心；回傳 $true / $false / $null（讀不到狀態）
+function Tick-RemoveCell($cell) {
+    if (-not $cell) { return $null }
+    $targets = @($cell)
+    try { foreach ($cb in $cell.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox)))) { $targets = @($cb) + $targets } } catch { }
+    foreach ($t in $targets) {
+        $tp = $null
+        try {
+            if ($t.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$tp)) {
+                if ($tp.Current.ToggleState.ToString() -ne 'On') { $tp.Toggle(); Start-Sleep -Milliseconds 250 }
+                if ($tp.Current.ToggleState.ToString() -eq 'On') { return $true }
+                # Toggle 沒生效：改用滑鼠點
+                $pt = Get-Center $t; if ($pt) { Click-Point $pt; Start-Sleep -Milliseconds 300 }
+                return ($tp.Current.ToggleState.ToString() -eq 'On')
+            }
+        } catch { }
+    }
+    $pt = Get-Center $cell
+    if (-not $pt) { return $false }
+    Click-Point $pt; Start-Sleep -Milliseconds 300
+    return $null
+}
+# KEEP_CHAMBERS（例如 'A'）：APPLY 之後把 NPW MONITOR ITEM INFO 表格裡 chamber 不在名單的列 REMOVE 打勾 → DEL，再核對剩下的列
+function Remove-UnwantedItems($scope, $a) {
+    $keep = ([string]$a['KEEP_CHAMBERS']).Trim().ToUpper()
+    if (-not $keep) { return }
+    $keepList = @($keep.ToCharArray() | ForEach-Object { [string]$_ })
+    $eqp = [string]$a['EQPID']
+    $ig = $App.itemGrid
+    $subCol = $(if ($ig -and $ig.subEqpColumn) { [string]$ig.subEqpColumn } else { 'SUBEQPID' })
+    $rmCol = $(if ($ig -and $ig.removeColumn) { [string]$ig.removeColumn } else { 'REMOVE' })
+    $waitSec = $(if ($ig -and $ig.waitSeconds) { [int]$ig.waitSeconds } else { 10 })
+    Log ("只保留 chamber " + ($keepList -join '/') + "：在 NPW MONITOR ITEM INFO 把其他 chamber 的列 DEL 掉")
+    $grid = $null
+    $until = (Get-Date).AddSeconds($waitSec)
+    while (-not $grid -and (Get-Date) -lt $until) { $grid = Find-ItemGrid $scope; if (-not $grid) { Start-Sleep -Milliseconds 500 } }
+    if (-not $grid) { throw "APPLY 之後找不到 NPW MONITOR ITEM INFO 表格（標題要含 $subCol 與 $rmCol），無法只留 chamber $keep；請把第二頁截圖與 Inspect 的 AutomationId 給我" }
+    $headers = @(Get-GridHeaders $grid)
+    $si = -1; $ri = -1
+    for ($i = 0; $i -lt $headers.Count; $i++) {
+        $h = ([string]$headers[$i]).Trim().ToUpper()
+        if ($si -lt 0 -and $h -eq $subCol.ToUpper()) { $si = $i }
+        if ($ri -lt 0 -and $h -eq $rmCol.ToUpper()) { $ri = $i }
+    }
+    if ($si -lt 0) { throw ("NPW MONITOR ITEM INFO 表格沒有 $subCol 欄（欄位：" + ($headers -join ' | ') + "）") }
+    if ($ri -lt 0) { Log "表格沒有 $rmCol 欄，改點每列第一格" 'Yellow'; $ri = 0 }
+    $rows = @(Get-GridRows $grid)
+    Log ("MONITOR ITEM 共 " + $rows.Count + " 列；欄位：" + ($headers -join ' | '))
+    $drop = @(); $stay = @()
+    foreach ($r in $rows) {
+        $ch = Get-ChamberOf ([string]$r.Cells[$si]) $eqp
+        Log ("  第 " + ($r.Index + 1) + " 列：" + ($r.Cells -join ' | ') + "  → chamber " + $(if ($ch) { $ch } else { '（無）' }))
+        if ($ch -and -not ($keepList -contains $ch)) { $drop += $r } else { $stay += $r }
+    }
+    if ($drop.Count -eq 0) { Log '沒有要移除的列' 'Yellow'; return }
+    if ($stay.Count -eq 0) { throw "表格裡沒有任何 chamber $keep 的列（全部都會被移除），停止；請確認測項名稱 / SUBEQPID" }
+    if ($DryRun) { Log ("[DryRun] 會移除 " + $drop.Count + " 列：" + (($drop | ForEach-Object { $_.Cells[$si] }) -join ' / ')) 'Yellow'; return }
+    $del = Find-ItemDelButton $scope
+    if (-not $del) { throw '找不到 NPW MONITOR ITEM INFO 的 DEL 按鈕' }
+    $gp = Get-GridPattern $grid
+    foreach ($r in $drop) {
+        $cell = $null
+        try { if ($gp) { $cell = $gp.GetItem($r.Index, $ri) } } catch { }
+        if (-not $cell) { $cell = $r.First }
+        $ok = Tick-RemoveCell $cell
+        $msg = "  REMOVE 第 " + ($r.Index + 1) + " 列（" + $r.Cells[$si] + "）"
+        if ($ok -eq $true) { Log ($msg + ' 已勾') } elseif ($ok -eq $false) { throw ($msg + ' 勾不起來（REMOVE 格不在畫面上或不接受點選）') } else { Log ($msg + ' 已點，讀不到勾選狀態，DEL 後核對列數') 'Yellow' }
+    }
+    $before = $rows.Count
+    Log "DEL（目前 $before 列，預計移除 $($drop.Count) 列）"
+    Invoke-Element $del
+    Start-Sleep -Milliseconds 700
+    $dlg = Wait-ResultDialog $scope 2
+    if (-not $dlg.None) { Log "DEL 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "DEL 失敗：$($dlg.Message)" } }
+    $want = $before - $drop.Count
+    $until = (Get-Date).AddSeconds($waitSec)
+    while ((Get-Date) -lt $until) { $grid2 = Find-ItemGrid $scope; if ($grid2 -and (Get-GridRowCount $grid2) -le $want) { $grid = $grid2; break }; Start-Sleep -Milliseconds 400 }
+    $after = @(Get-GridRows $grid)
+    $left = @(); $bad = @()
+    foreach ($r in $after) { $ch = Get-ChamberOf ([string]$r.Cells[$si]) $eqp; $left += $r.Cells[$si]; if ($ch -and -not ($keepList -contains $ch)) { $bad += $r.Cells[$si] } }
+    Log ("DEL 之後剩 " + $after.Count + " 列：" + ($left -join ' / '))
+    if ($after.Count -eq 0) { throw 'DEL 之後 MONITOR ITEM 表格變成 0 列（要留的列也被移掉了），停止；請在 iAUTO 取消這一頁' }
+    if ($bad.Count -gt 0) { throw ("DEL 之後仍有不該留的 chamber：" + ($bad -join ' / ') + "，停止；請在 iAUTO 取消這一頁並把畫面截圖給我") }
+    $missing = @($keepList | Where-Object { $k = $_; -not (@($after | Where-Object { (Get-ChamberOf ([string]$_.Cells[$si]) $eqp) -eq $k }).Count -gt 0) })
+    if ($missing.Count -gt 0) { Log ("要留的 chamber " + ($missing -join '/') + " 在表格裡找不到對應列（可能本來就沒有）") 'Yellow' }
+}
+
 # 加測第二頁：ADD → EQPID / MONITOR NAME … → APPLY → ScheduleTask / COMMENT … → CONFIRM
 function Fill-SubForm($scope, $a) {
     $sf = $App.subForm
@@ -1135,6 +1266,7 @@ function Fill-SubForm($scope, $a) {
     if (-not $apply) { throw '找不到 APPLY 按鈕' }
     if ($DryRun) {
         foreach ($fld in $sf.afterApply.Split(',')) { $fld = $fld.Trim(); if (-not $fld -or -not $a[$fld]) { continue }; $el = Find-Control $scope $fld; Log ("[DryRun] 欄位 $fld = $($a[$fld]) → " + $(if ($el) { '找到控制項' } else { '找不到控制項' })) $(if ($el) { 'Gray' } else { 'Yellow' }) }
+        if ([string]$a['KEEP_CHAMBERS']) { Log "[DryRun] KEEP_CHAMBERS = $($a['KEEP_CHAMBERS'])：APPLY 後會把其他 chamber 的 MONITOR ITEM 列 DEL 掉（DryRun 不按 APPLY，略過）" 'Yellow' }
         $cancel = Find-Control $scope 'BTN_SF_CANCEL'
         if ($cancel) { Log '[DryRun] 第二頁 CANCEL' 'Yellow'; Invoke-Element $cancel; Start-Sleep -Milliseconds 600 } else { Log '[DryRun] 找不到第二頁 CANCEL，請手動關閉' 'Yellow' }
         return
@@ -1144,6 +1276,8 @@ function Fill-SubForm($scope, $a) {
     Start-Sleep -Milliseconds ([int]$sf.applyWaitMs)
     $dlg = Wait-ResultDialog $scope 1
     if (-not $dlg.None) { Log "APPLY 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "APPLY 失敗：$($dlg.Message)" } }
+    # 組合測項（例如 DAILY_AB_PA）只要其中一個 chamber：把其他 chamber 的 MONITOR ITEM 列 DEL 掉
+    Remove-UnwantedItems $scope $a
     foreach ($fld in $sf.afterApply.Split(',')) { $fld = $fld.Trim(); if ($fld) { Set-FieldValue $scope $fld ([string]$a[$fld]) } }
     $confirm = Find-Control $scope 'BTN_CONFIRM'
     if (-not $confirm) { throw '找不到第二頁 CONFIRM 按鈕' }

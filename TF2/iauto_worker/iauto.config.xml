@@ -103,6 +103,10 @@
       <control field="SAME_AS_NEXTRUN"  by="name"       value="起始時間與NextRunTime相同" type="button" />
       <control field="NEW_MONITOR_NAME" by="labelBelow" value="NEW MONITOR NAME" type="edit" />
       <control field="COMMENT"          by="labelBelow" value="COMMENT"          type="edit" />
+      <!-- 第二頁 APPLY 之後右側「NPW MONITOR ITEM INFO」表格與它的 DEL 按鈕（尚未 Inspect：ITEM_GRID 的 automationId 留空時，
+           工具自己找標題含 SUBEQPID + REMOVE 的表格；DEL 以名稱找畫面上的按鈕）。只在網頁送 KEEP_CHAMBERS（組合測項只留部分 chamber）時用到 -->
+      <control field="ITEM_GRID"        by="automationId" value=""    type="grid" />
+      <control field="BTN_ITEM_DEL"     by="name"         value="DEL" type="button" />
     </controls>
 
     <actionGrid mode="cells">
@@ -119,6 +123,9 @@
              beforeApply="EQPID,CHILD_EQPID,MONITOR_NAME,CHECK_EQP_STATUS"
              afterApply="SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
              applyWaitMs="1500" waitSeconds="15" />
+    <!-- NPW MONITOR ITEM INFO 表格：subEqpColumn = 看 chamber 的欄位標題（NISACVD-B03A → A）；removeColumn = 要打勾的欄位標題；
+         waitSeconds = APPLY 後等表格出現 / DEL 後等列數變少的上限 -->
+    <itemGrid subEqpColumn="SUBEQPID" removeColumn="REMOVE" waitSeconds="10" />
 
     <result titleRegex="DIALOGUE|Dialog|訊息|Message|提示|警告|Warning|Confirm|確認" successRegex="成功|Success|SUCCESS|OK|完成" failRegex="失敗|Fail|FAIL|Error|錯誤" waitSeconds="30" closeButtonNames="確定,OK,YES,是" />
   </app>

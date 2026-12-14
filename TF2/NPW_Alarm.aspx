@@ -985,14 +985,27 @@
                 'NISACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER-PORT%'},
                 'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
                 'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},      // NISACVD-B02_DAILY_AC_PA / _BC_PA
-                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AB,C',CHILD_EQPID:'-'}    // NISACVD-B03_DAILY_AB_PA / _C_PA
+                // DAILY_PA：網頁照樣勾 A/B/C；A、B 包在 DAILY_AB_PA（只勾其中一個時，工具在第二頁把另一個 chamber 的列 DEL 掉），C 是 DAILY_C_PA
+                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'}
             }
         };
-        // {CH} 展開：'%_DAILY_{CH}_PA_130' + ['A','B'] → '%_DAILY_A_PA_130;%_DAILY_B_PA_130'（工具以 ; 分隔多個規則）
-        function iautoExpandChambers(rule,chs){
-            rule=String(rule||'');if(rule.indexOf('{CH}')<0)return rule;
-            return (chs||[]).map(c=>rule.split('{CH}').join(c)).join(';');
+        // 規則展開。{CH} = 單一 chamber（A/B/C 各一條）；{GRP} = 腔體組合（GROUPS 例如 'AB,C'：A、B 包在 DAILY_AB_PA，C 在 DAILY_C_PA）
+        // 回傳陣列，每項 = 一條規則（延測）或一張 NC（加測）：{name, ch, keep, sel}
+        //   name = 規則 / 全名（machine 有給時開頭的 % 換成機台）；ch = chamber 或組合；sel = 勾到的字母；
+        //   keep = 組合裡只勾部分 chamber 時要留下的字母（工具在第二頁 NPW MONITOR ITEM INFO 把其他 chamber 的列 DEL 掉），空 = 全留
+        function iautoPlan(rule,chs,groups,machine){
+            rule=String(rule||'');chs=chs||[];
+            const full=t=>machine?t.replace(/^%/,machine):t;
+            if(rule.indexOf('{GRP}')>=0){
+                const out=[];(groups||[]).forEach(gp=>{const sel=chs.filter(c=>gp.indexOf(c)>=0);if(!sel.length)return;
+                    out.push({name:full(rule.split('{GRP}').join(gp)),ch:gp,keep:(sel.length===gp.length)?'':sel.join(''),sel:sel.join('')});});
+                return out;
+            }
+            if(rule.indexOf('{CH}')>=0)return chs.map(c=>({name:full(rule.split('{CH}').join(c)),ch:c,keep:'',sel:c}));
+            return [{name:full(rule),ch:'',keep:'',sel:''}];
         }
+        const iautoHasCh=rule=>/\{CH\}|\{GRP\}/.test(String(rule||''));
+        const iautoGroups=g=>String(g('GROUPS')||'').split(',').map(x=>x.trim()).filter(Boolean);
         const IAUTO_EXAMPLE={
             defaults:{AREA:'',EQPTYPE:'',PURPOSE:'NPW down chart',ISBYEQP:'N',ADHOC_TYPE:'UD_MONITOR',OPERATION_MODE:'',COMMENT:'',SCH_STARTTIME:'08:00',
                 CHILD_EQPID:'',CHECK_EQP_STATUS:'',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'',NEW_MONITOR_NAME:'',
@@ -1007,7 +1020,7 @@
                 'NISACVD|XFER':{MONITOR_NAME:'*_DAILY_XFER-PORT*'},
                 'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
                 'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},
-                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AB,C',CHILD_EQPID:'-'}
+                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'}
             },
             machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''}}
         };
@@ -1087,15 +1100,17 @@
             const monRule=actVal('MONITOR_NAME');
             const chAll=String(g('CHAMBERS')||'A,B,C').split(',').map(s=>s.trim()).filter(Boolean);
             if(!_iautoCtx.chambers)_iautoCtx.chambers=chAll.slice();
-            const hasCh=/\{CH\}/.test(monRule);
+            const hasCh=iautoHasCh(monRule);
             if(hasCh){
                 fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoChambers" style="margin-top:6px;"><span class="hint">Chamber</span> '+chAll.map(c=>'<label style="margin-right:10px;cursor:pointer;"><input type="checkbox" data-ch="'+esc(c)+'"'+(_iautoCtx.chambers.indexOf(c)>=0?' checked':'')+'> '+esc(c.length===1?('CH'+c):c)+'</label>').join('')+'<span class="hint" id="iautoChRule"></span></div>');
                 const upd=()=>{_iautoCtx.chambers=Array.from(fieldsBox.querySelectorAll('#iautoChambers input[data-ch]:checked')).map(i=>i.getAttribute('data-ch'));
                     const r=document.getElementById('iautoChRule');if(!r)return;
-                    if(action==='adhoc'){const names=_iautoCtx.chambers.map(ch=>String(monRule).replace(/^%/,_iautoCtx.machine).split('{CH}').join(ch));
+                    const groups=iautoGroups(g);
+                    if(action==='adhoc'){const plan=iautoPlan(monRule,_iautoCtx.chambers,groups,_iautoCtx.machine);
+                        const names=plan.map(x=>x.name+(x.keep?('（只留 '+x.keep.split('').join('/')+'，其他 chamber 的列 DEL）'):''));
                         const noChild=(g('CHILD_EQPID')==='-'),sfx=String(g('NEW_MONITOR_SUFFIX')||'');
-                        r.textContent='→ 每個 chamber 一張 NC：'+(names.join(' / ')||'（沒有勾選 chamber）')+'（CHILD EQPID '+(noChild?'不填':'= 機台+chamber')+'、NEW MONITOR NAME '+(sfx?('測項後加 '+sfx.split('{CH}').join('chamber')):'不改')+'、COMMENT = '+(g('COMMENT')||'')+'）';}
-                    else r.textContent='→ '+(iautoExpandChambers(monRule,_iautoCtx.chambers)||'（沒有勾選 chamber）');};
+                        r.textContent='→ 每張 NC：'+(names.join(' / ')||'（沒有勾選 chamber）')+'（CHILD EQPID '+(noChild?'不填':'= 機台+chamber')+'、NEW MONITOR NAME '+(sfx?('測項後加 '+sfx.split('{CH}').join('chamber')):'不改')+'、COMMENT = '+(g('COMMENT')||'')+'）';}
+                    else r.textContent='→ '+(iautoPlan(monRule,_iautoCtx.chambers,groups,null).map(x=>x.name).join(';')||'（沒有勾選 chamber）');};
                 fieldsBox.querySelectorAll('#iautoChambers input[data-ch]').forEach(i=>i.addEventListener('change',upd));upd();
             }
             // 欄位固定（延測 / 加測都一樣），預設只顯示摘要；要改例外再展開
@@ -1152,26 +1167,28 @@
             document.querySelectorAll('#iautoFields input[data-head]').forEach(i=>{fields[i.getAttribute('data-head')]=i.value.trim();});
             const act={};document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{act[i.getAttribute('data-act')]=i.value.trim();});
             let actions=[act];
-            const hasCh=/\{CH\}/.test(act.MONITOR_NAME||'');
-            const chs=ctx.chambers||[];
+            const hasCh=iautoHasCh(act.MONITOR_NAME);
+            const {g:gl}=iautoLookup(ctx.machine,ctx.item,action);const groups=iautoGroups(gl);
+            const chs=ctx.chambers||[];let plan=[];
             if(hasCh&&!chs.length){err.textContent='請至少勾選一個 chamber';return;}
             if(action==='extend'){
                 // 延測：{CH} → 勾選的 chamber 展開成多個規則（以 ; 分隔），Query 之後逐列 ADD
-                if(hasCh)act.MONITOR_NAME=iautoExpandChambers(act.MONITOR_NAME,chs);
+                if(hasCh)act.MONITOR_NAME=iautoPlan(act.MONITOR_NAME,chs,groups,null).map(x=>x.name).join(';');
             }else{
                 // 加測：每個 chamber 一次 ADD ACTION（第二頁）。MONITOR NAME 是完整名稱：規則開頭的 % 換成機台；
                 // CHILD EQPID = 機台+chamber；NEW MONITOR NAME = 在預設文字的測項名稱後面插入 chamber（{after:測項}A）
-                const full=(rule,ch)=>String(rule||'').replace(/^%/,ctx.machine).split('{CH}').join(ch);
                 if(hasCh){
-                    const {g:gl}=iautoLookup(ctx.machine,ctx.item,action);
                     const noChild=(act.CHILD_EQPID==='-'||(!act.CHILD_EQPID&&gl('CHILD_EQPID')==='-'));
                     const sfxRule=String(gl('NEW_MONITOR_SUFFIX')||'');
-                    actions=chs.map(ch=>{const mon=full(act.MONITOR_NAME,ch);const a=Object.assign({},act);
-                        a.EQPID=act.EQPID||ctx.machine;a.CHILD_EQPID=noChild?'':(act.CHILD_EQPID||(ctx.machine+ch));a.MONITOR_NAME=mon;
-                        const sfx=sfxRule.split('{CH}').join(ch);
+                    plan=iautoPlan(act.MONITOR_NAME,chs,groups,ctx.machine);
+                    if(!plan.length){err.textContent='勾選的 chamber 沒有對應的測項';return;}
+                    actions=plan.map(x=>{const mon=x.name;const a=Object.assign({},act);
+                        a.EQPID=act.EQPID||ctx.machine;a.CHILD_EQPID=noChild?'':(act.CHILD_EQPID||(ctx.machine+x.ch));a.MONITOR_NAME=mon;
+                        a.KEEP_CHAMBERS=x.keep;   // 組合裡只要部分 chamber：第二頁把其他 chamber 的 MONITOR ITEM 列 DEL 掉
+                        const sfx=sfxRule.split('{CH}').join(x.sel);
                         a.NEW_MONITOR_NAME=(act.NEW_MONITOR_NAME&&act.NEW_MONITOR_NAME!=='-')?act.NEW_MONITOR_NAME:(sfx?('{after:'+mon+'}'+sfx):'');return a;});
                 }else{
-                    act.MONITOR_NAME=full(act.MONITOR_NAME,'');
+                    act.MONITOR_NAME=String(act.MONITOR_NAME||'').replace(/^%/,ctx.machine);
                     // XFER 這種沒有 chamber 的：要加測的 PORT 跟延測一樣 → 從同一格的延測工作結果（延測項目：…）取實際名稱
                     if(/[%*]/.test(act.MONITOR_NAME)){
                         const prev=(_iautoJobs[ctx.machine+'|'+ctx.date+'|'+ctx.item]||[]).find(j=>j.action==='extend'&&/延測項目：/.test(j.phase||''));
@@ -1184,7 +1201,7 @@
             // 加測：一次性測機一張 NC 只能一筆 Action → 一個 chamber 一筆工作（item 加 #chamber），背景工具逐張開單
             const payloads=[];
             if(action==='adhoc'&&hasCh){
-                actions.forEach((a,i)=>payloads.push({user:by,action,machine:ctx.machine,item:ctx.item+'#'+chs[i],date:ctx.date,fields,actions:[a],chambers:[chs[i]]}));
+                actions.forEach((a,i)=>payloads.push({user:by,action,machine:ctx.machine,item:ctx.item+'#'+(plan[i].sel||plan[i].ch),date:ctx.date,fields,actions:[a],chambers:(plan[i].sel||'').split('')}));
             }else{
                 payloads.push({user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions,chambers:chs});
             }
@@ -1271,7 +1288,7 @@
             if(!j)return;m.hidden=true;
             const k=iautoKeyOf(j);const cb=document.querySelector('#downSchedule input[data-k="'+k.replace(/"/g,'\\"')+'"]');
             iautoOpenConfirm(k,cb||{});
-            const sub=iautoSub(j.item);if(sub&&_iautoCtx)_iautoCtx.chambers=[sub];   // 只重做這個 chamber
+            const sub=iautoSub(j.item);if(sub&&_iautoCtx)_iautoCtx.chambers=sub.split('');   // 只重做這個 chamber（組合如 AB 拆成兩個勾選）
             const act=document.querySelector('input[name=iautoAct][value='+j.action+']');if(act){act.checked=true;}iautoFillForm();
             const f=j.fields||{},a=(j.actions||[])[0]||{};
             if(f.START_DATE)document.getElementById('iautoStart').value=f.START_DATE;if(f.END_DATE)document.getElementById('iautoEnd').value=f.END_DATE;
