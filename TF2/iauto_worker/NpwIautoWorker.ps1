@@ -224,7 +224,7 @@ function Test-WildMatch([string]$text, [string]$pattern) {
     $rx = '^' + (([regex]::Escape($pattern.Replace('%', '*'))) -replace '\\\*', '.*') + '$'
     return ($text.Trim() -match $rx)
 }
-function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500, $anchor = $null) {
+function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500, $anchor = $null, [bool]$dump = $false) {
     $until = (Get-Date).AddMilliseconds($waitMs)
     $seen = @()
     $wild = ($name -match '[*%]')
@@ -262,8 +262,56 @@ function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500, $anchor = $nul
     foreach ($e in $win.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::NameProperty, $name)))) {
         try { if ($e.Current.ControlType.ProgrammaticName -match 'ListItem|DataItem|MenuItem' -and -not $e.Current.IsOffscreen) { return $e } } catch { }
     }
-    if ($seen.Count -gt 0) { Log ('  清單項目（前 20 個）：' + (($seen | Select-Object -First 20) -join ' / ')) } else { Log '  沒有看到任何下拉清單項目'; Dump-DropdownDebug $win }
+    # 診斷傾印很花時間（約 1 秒）又洗 log，只在呼叫端說要（最後一種方式也失敗）時才印
+    if ($seen.Count -gt 0) { Log ('  清單項目（前 20 個）：' + (($seen | Select-Object -First 20) -join ' / ')) } else { Log '  沒有看到任何下拉清單項目'; if ($dump) { Dump-DropdownDebug $win } }
     return $null
+}
+# 第二頁的 EQPID / MONITOR NAME 下拉在頁面開啟（或選完 EQPID）後要背景載入清單 10-30 秒，載完前填什麼都會被清掉。
+# 這裡每隔一段時間按一下下拉鈕看清單有沒有項目，有了才回 $true（之後用 typeList 一次填好）；等超過上限回 $false（照舊輪流試）
+function Wait-ComboReady($root, $el, [string]$field, [int]$maxSec) {
+    $btn = Find-RowButton $root $el
+    if (-not $btn) { Log "  $field 沒有下拉鈕，無法探測清單，直接填" 'Yellow'; return $false }
+    $t0 = Get-Date; $n = 0
+    while ($true) {
+        $n++
+        try {
+            if ($field) { try { $fresh = Find-Control $root $field; if ($fresh) { $el = $fresh; $b2 = Find-RowButton $root $el; if ($b2) { $btn = $b2 } } } catch { } }
+            Click-At $btn; Start-Sleep -Milliseconds 600
+            $items = Get-PopupItems $root $el
+            $cnt = @($items).Count
+            Close-Popup $root $el $btn
+            if ($cnt -gt 0) { Log ("  清單已載入（第 $n 次探測，" + [int]((Get-Date) - $t0).TotalSeconds + " 秒，看到 $cnt 項）"); return $true }
+        } catch { Log "  探測清單出錯：$($_.Exception.Message)" 'Yellow' }
+        if (((Get-Date) - $t0).TotalSeconds -ge $maxSec) { Log "  等了 $maxSec 秒清單還是空的，改用輪流方式填" 'Yellow'; return $false }
+        if ($n -eq 1) { Log "  清單還在載入，每 2 秒探測一次（最多 $maxSec 秒）…" }
+        Start-Sleep -Milliseconds 1400
+    }
+}
+# 每個欄位各自記住成功的填法（第一頁 typeTab、第二頁 typeList…），存在使用者佇列的 strategy.json，重啟還在
+function Get-StrategyFile { return (Join-Path $UserRoot 'strategy.json') }
+function Load-FieldStrategy {
+    $script:FieldStrategy = @{}
+    try {
+        $p = Get-StrategyFile
+        if (Test-Path $p) {
+            $raw = Get-Content $p -Raw -Encoding UTF8
+            if ($raw -and $raw.Trim()) {
+                $obj = $raw | ConvertFrom-Json
+                foreach ($prop in $obj.PSObject.Properties) { if ($prop.Value) { $script:FieldStrategy[[string]$prop.Name] = [string]$prop.Value } }
+            }
+        }
+    } catch { Log "讀取 strategy.json 失敗（忽略）：$($_.Exception.Message)" 'Yellow'; $script:FieldStrategy = @{} }
+}
+function Save-FieldStrategy([string]$field, [string]$st) {
+    if (-not $field -or -not $st) { return }
+    if (-not $script:FieldStrategy) { $script:FieldStrategy = @{} }
+    if ($script:FieldStrategy[$field] -eq $st) { return }
+    $script:FieldStrategy[$field] = $st
+    try {
+        $o = New-Object PSObject
+        foreach ($k in ($script:FieldStrategy.Keys | Sort-Object)) { $o | Add-Member -NotePropertyName $k -NotePropertyValue $script:FieldStrategy[$k] }
+        [IO.File]::WriteAllText((Get-StrategyFile), ($o | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
+    } catch { Log "寫入 strategy.json 失敗（忽略）：$($_.Exception.Message)" 'Yellow' }
 }
 # 診斷：下拉鈕按下後把同程序的其他視窗、以及主視窗內所有 List / ListItem / Popup 類型的控制項印進 log
 function Dump-DropdownDebug($win) {
@@ -568,11 +616,23 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
     if ($ct -eq 'ControlType.Edit') {
         # 幾種方式輪流試，每種都在焦點離開（Tab）後讀回驗證；成功的方式記住，下次優先用
         $strategies = @('list', 'typeList', 'typeTab', 'typeDownTab', 'typeDownEnter', 'value')
-        if ($script:ComboStrategy) { $strategies = @($script:ComboStrategy) + @($strategies | Where-Object { $_ -ne $script:ComboStrategy }) }
+        # 優先順序：這次指定的一次性方式（$script:ForceStrategy，例如驗證沒留住要改用 list）> 這個欄位上次成功的方式 > 預設順序
+        $pref = ''
+        if ($script:ForceStrategy) { $pref = $script:ForceStrategy; $script:ForceStrategy = '' }
+        elseif ($field -and $script:FieldStrategy -and $script:FieldStrategy[$field]) { $pref = [string]$script:FieldStrategy[$field] }
+        # 設定檔 probe="Y" 的欄位（第二頁 EQPID / MONITOR NAME）：先等清單載入，載好後 typeList 一次就中
+        $def0 = $null; if ($field) { $def0 = Get-ControlDef $field }
+        if ($def0 -and [string]$def0.probe -match '^(Y|1|true)$') {
+            $maxSec = 45; try { if ($App.subForm.probeSeconds) { $maxSec = [int]$App.subForm.probeSeconds } } catch { }
+            if (Wait-ComboReady $root $el $field $maxSec) { $pref = 'typeList' }
+        }
+        if ($pref) { $strategies = @($pref) + @($strategies | Where-Object { $_ -ne $pref }) }
         # 值含萬用字元（% / *）：只能從清單挑，不能用打字
         $wild = ($value -match '[*%]')
         if ($wild) { $strategies = @('list') }
+        $last = $strategies[$strategies.Count - 1]
         foreach ($st in $strategies) {
+            $dump = ($st -eq $last)   # 最後一種也失敗才印診斷
             try {
                 # 下拉開合後原本的元素可能失效（座標變空），每種方式前重新找一次
                 if ($field) { try { $fresh = Find-Control $root $field; if ($fresh) { $el = $fresh } } catch { } }
@@ -584,7 +644,7 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
                         $btn = Find-RowButton $root $el
                         if (-not $btn) { Log '  沒有下拉鈕，略過 list 方式'; $skip = $true; break }
                         Click-At $btn; Start-Sleep -Milliseconds 700
-                        $item = Find-PopupItem $root $value 2500 $el
+                        $item = Find-PopupItem $root $value 2500 $el $dump
                         if (-not $item) { Close-Popup $root $el $btn; $skip = $true; break }
                         $pt = Get-Center $item
                         if ($pt) { Click-Point $pt } else { Invoke-Element $item }
@@ -594,7 +654,7 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
                         # 長清單（例如 MONITOR NAME）：先在文字框打字讓清單過濾，再從清單挑
                         Click-At $el; Send-Keys('^a'); Start-Sleep -Milliseconds 80
                         Send-Text $value; Start-Sleep -Milliseconds 900
-                        $item = Find-PopupItem $root $value 2000 $el
+                        $item = Find-PopupItem $root $value 2000 $el $dump
                         if ($item) { $pt = Get-Center $item; if ($pt) { Click-Point $pt } else { Invoke-Element $item }; Start-Sleep -Milliseconds 400 }
                         else { Log '  打字後清單裡沒有這個項目，直接 Tab 試試'; $btn = Find-RowButton $root $el; Close-Popup $root $el $btn }
                     }
@@ -623,7 +683,7 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
                 Send-Keys('{TAB}'); Start-Sleep -Milliseconds 900
                 if ($field) { try { $fresh = Find-Control $root $field; if ($fresh) { $el = $fresh } } catch { } }
                 $now = [string](Get-ElementValue $el)
-                if ($now.Trim() -eq $value.Trim() -or ($wild -and (Test-WildMatch $now $value))) { Log "  方式 $st 成功"; if (-not $wild) { $script:ComboStrategy = $st }; return }
+                if ($now.Trim() -eq $value.Trim() -or ($wild -and (Test-WildMatch $now $value))) { Log "  方式 $st 成功"; if (-not $wild -and $field) { Save-FieldStrategy $field $st }; return }
                 Log "  方式 $st 之後畫面值 = '$now'" 'Yellow'
             } catch { Log "  方式 $st 失敗：$($_.Exception.Message)" 'Yellow' }
         }
@@ -1099,7 +1159,8 @@ function Fill-QueryAdd($scope, $a) {
             if (-not $cur) { Log "  找不到列「$key」（可能已加入），略過" 'Yellow'; break }
             Log ("選取第 " + ($cur.Index + 1) + " 列：" + ($cur.Cells -join ' | '))
             # 依序試三種選取方式，每種做完都驗證是不是真的選到這一列
-            $hows = @('select', 'click', 'keys'); if ($script:RowSelectHow) { $hows = @($script:RowSelectHow) + ($hows | Where-Object { $_ -ne $script:RowSelectHow }) }
+            # select（SelectionItemPattern）在 iAUTO 從來沒成功過，先用真的滑鼠點
+            $hows = @('click', 'select', 'keys'); if ($script:RowSelectHow) { $hows = @($script:RowSelectHow) + ($hows | Where-Object { $_ -ne $script:RowSelectHow }) }
             $ok = $null
             foreach ($how in $hows) {
                 try { Select-GridRow $resGrid $cur $cc $how } catch { Log "  方式 $how 失敗：$($_.Exception.Message)" 'Yellow'; continue }
@@ -1157,7 +1218,7 @@ function Set-ComboVerified($scope, [string]$fld, [string]$v) {
     $now = [string](Get-ElementValue $el)
     if ($now.Trim() -eq $v.Trim()) { return }
     Log "欄位 $fld 沒有留住（畫面值 '$now'），改用清單方式重填" 'Yellow'
-    $script:ComboStrategy = 'list'
+    $script:ForceStrategy = 'list'
     Set-FieldValue $scope $fld $v
 }
 
@@ -1415,7 +1476,7 @@ function Fill-SubForm($scope, $a) {
         Log ("iAUTO 拒絕 CONFIRM → 把 " + $fx.field + " 改成 " + $fx.value + " 再 CONFIRM 一次") 'Yellow'
         Set-FieldValue $scope ([string]$fx.field) ([string]$fx.value)
         $el = Find-Control $scope ([string]$fx.field)
-        if ($el) { $now = [string](Get-ElementValue $el); if ($now.Trim() -ne ([string]$fx.value).Trim()) { Log "  $($fx.field) 畫面值仍是「$now」，改用清單方式重填" 'Yellow'; $script:ComboStrategy = 'list'; Set-FieldValue $scope ([string]$fx.field) ([string]$fx.value) } }
+        if ($el) { $now = [string](Get-ElementValue $el); if ($now.Trim() -ne ([string]$fx.value).Trim()) { Log "  $($fx.field) 畫面值仍是「$now」，改用清單方式重填" 'Yellow'; $script:ForceStrategy = 'list'; Set-FieldValue $scope ([string]$fx.field) ([string]$fx.value) } }
     }
     $back = Wait-Control $scope 'BTN_ADD_ACTION' $wait
     if (-not $back) { throw 'CONFIRM 之後沒有回到第一頁（找不到 ADD ACTION 按鈕）' }
@@ -1492,6 +1553,10 @@ function Run-Job($claim) {
     # 使用者還在操作電腦時先不要動（會點歪、鍵盤會打到別的視窗）：等閒置 3 秒再開始，最多等 60 秒
     if ((Get-UserIdleMs) -lt 3000) { Log '使用者正在操作電腦，等停下 3 秒再開始（最多等 60 秒）…' 'Yellow'; Wait-UserIdle 3000 60 }
     Bring-ToFront $win
+    # Caps Lock 開著時 SendKeys 打出來的字母大小寫會反過來（COMMENT 變成 dOWN MONITOR）：先關掉，工作結束再還原
+    try {
+        if ([System.Console]::CapsLock) { Log 'Caps Lock 是開的，先關掉（工作結束會還原）' 'Yellow'; Send-Keys('{CAPSLOCK}'); Start-Sleep -Milliseconds 150; $script:CapsLockRestore = $true }
+    } catch { }
 
     # stage 可以整體一個值（<stage>full</stage>）或分別設定（<stage extend="full" adhoc="firstPage" />）
     $stageNode = $App.stage
@@ -1535,8 +1600,7 @@ function Run-Job($claim) {
             Invoke-Element $btn; Start-Sleep -Milliseconds 1000
             # NEW 之後 iAUTO 可能跳錯誤（例如 Area不可為空值!）：有就關掉並直接失敗
             $dn = Wait-ResultDialog $scope 1
-            if (-not $dn.None) { Log "NEW 後訊息：$($dn.Message)"; if (-not $dn.Ok) { throw "NEW 失敗：$($dn.Message)" } }
-            Read-HeadValues '按 NEW 後'
+            if (-not $dn.None) { Log "NEW 後訊息：$($dn.Message)"; Read-HeadValues '按 NEW 後'; if (-not $dn.Ok) { throw "NEW 失敗：$($dn.Message)" } }
         }
     }
     if ($newWhen -eq 'first') { Click-New }
@@ -1544,15 +1608,31 @@ function Run-Job($claim) {
     # 加測：第二頁 CONFIRM 若被 iAUTO 拒絕「超過NC單有效時間」，回第一頁 RESET，把 Life Time 改成網頁給的備用日期（RETRY_START_DATE ~ RETRY_END_DATE）再做一次
     $lifeRx = [string]$App.subForm.lifeTimeErrorRegex; if (-not $lifeRx) { $lifeRx = '超過NC單有效時間' }
     $script:RetryNote = ''
-    # 同一台機台、同一個排程日已經有加測被擋過「超過NC單有效時間」→ 後面的 chamber 一開始就用改過的日期，不再先撞一次
+    # 同一個排程日已經有加測被擋過「超過NC單有效時間」→ 後面的（不分機台）一開始就用改過的日期，不再先撞一次
     if (-not $script:LifeTimeFallback) { $script:LifeTimeFallback = @{} }
-    $ltKey = ([string]$job.machine) + '|' + ([string]$job.date)
+    $ltKey = [string]$job.date
     $usedFallback = $false
     if ($action -eq 'adhoc' -and $script:LifeTimeFallback.ContainsKey($ltKey)) {
         $fb = $script:LifeTimeFallback[$ltKey]
-        Log ("同機台同日期先前的加測被擋「超過NC單有效時間」，Life Time 直接用 " + $fb.Start + " ~ " + $fb.End) 'Yellow'
+        Log ("同日期先前的加測被擋「超過NC單有效時間」，Life Time 直接用 " + $fb.Start + " ~ " + $fb.End) 'Yellow'
         $F['START_DATE'] = $fb.Start; $F['END_DATE'] = $fb.End; $usedFallback = $true
-        $script:RetryNote = "　（Life Time 沿用同機台同日期改過的 " + $fb.Start + " ~ " + $fb.End + "）"
+        $script:RetryNote = "　（Life Time 沿用同日期改過的 " + $fb.Start + " ~ " + $fb.End + "）"
+    }
+    # 事前判斷：三次實測都是「起始日 = 今天+2 被擋、今天+1 可以」，所以起始日晚於明天就直接用備用日期（排程日-1 ~ 排程日），省掉 RESET 重做
+    # 規則猜錯也沒關係，頂多像以前一樣被擋一次再重做
+    if ($action -eq 'adhoc' -and -not $usedFallback -and -not $DryRun) {
+        try {
+            $sd = [DateTime]::ParseExact([string]$F['START_DATE'], 'yyyy-MM-dd', $null)
+            $maxStart = (Get-Date).Date.AddDays(1)
+            if ($sd -gt $maxStart) {
+                $rs0 = [string]$F['RETRY_START_DATE']; $re0 = [string]$F['RETRY_END_DATE']
+                if (-not $rs0 -or -not $re0) { $d0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null); $rs0 = $d0.AddDays(-1).ToString('yyyy-MM-dd'); $re0 = $d0.ToString('yyyy-MM-dd') }
+                Log ("Life Time 起始日 " + $F['START_DATE'] + " 晚於明天（iAUTO 會擋「超過NC單有效時間」），直接改用 $rs0 ~ $re0") 'Yellow'
+                $F['START_DATE'] = $rs0; $F['END_DATE'] = $re0; $usedFallback = $true
+                $script:LifeTimeFallback[$ltKey] = @{ Start = $rs0; End = $re0 }
+                $script:RetryNote = "　（起始日晚於明天，Life Time 直接用 $rs0 ~ $re0）"
+            }
+        } catch { }
     }
     for ($attempt = 1; $attempt -le 2; $attempt++) {
       try {
@@ -1569,7 +1649,7 @@ function Run-Job($claim) {
                 $now = [string](Get-ElementValue $el)
                 if ($now.Trim() -eq $v.Trim()) { continue }
                 Log "欄位 $fld 沒有留住（畫面值 '$now'），改用清單方式重填" 'Yellow'
-                $script:ComboStrategy = 'list'
+                $script:ForceStrategy = 'list'
                 Set-FieldValue $scope $fld $v
             }
         }
@@ -1707,6 +1787,8 @@ function Run-Job($claim) {
 # ---------- 主迴圈 ----------
 Log "NPW iAUTO 背景工具 $ToolVersion 啟動：使用者 $UserName（$($OwnerKey.Substring(0,8))…）佇列 $UserRoot" 'Green'
 if ($DryRun) { Log 'DryRun 模式：只找控制項與填表，不按 SUBMIT' 'Yellow' }
+Load-FieldStrategy
+if ($script:FieldStrategy.Count -gt 0) { Log ('已記住的欄位填法：' + (($script:FieldStrategy.Keys | Sort-Object | ForEach-Object { "$_=$($script:FieldStrategy[$_])" }) -join ' | ')) 'Gray' }
 # 上次中斷留下的 running ticket → 標記失敗
 foreach ($t in Get-ChildItem (Join-Path $UserRoot 'running') -Filter '*.ticket' -ErrorAction SilentlyContinue) {
     if ($t.Name -match '-([a-f0-9]{32})\.ticket$') { try { Update-Job $Matches[1] 'failed' '上次執行中斷' '背景工具重新啟動，未自動重跑' } catch { } }
@@ -1748,6 +1830,7 @@ try {
             } catch { Log "回寫狀態失敗：$($_.Exception.Message)" 'Red' }
             Clear-CancelFlag $claim.Id
             $script:CurrentJobId = ''
+            if ($script:CapsLockRestore) { try { if (-not [System.Console]::CapsLock) { Send-Keys('{CAPSLOCK}'); Log 'Caps Lock 還原為開啟' } } catch { }; $script:CapsLockRestore = $false }
             Remove-Item $claim.Ticket -Force -ErrorAction SilentlyContinue
             $script:LogFile = $null
             Write-Heartbeat 'idle'; $lastHb = Get-Date

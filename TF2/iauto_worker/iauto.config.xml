@@ -90,9 +90,10 @@
       <control field="BTN_APPLY"        by="automationId" value="cmdApply"          type="button" by2="name" value2="APPLY" />
       <control field="BTN_CONFIRM"      by="automationId" value="cmdConfirm"        type="button" by2="name" value2="CONFIRM" />
       <control field="BTN_SF_CANCEL"    by="automationId" value="cmdCancel"         type="button" by2="name" value2="CANCEL" />
-      <control field="EQPID"            by="labelNext"    value="EQPID"             type="combo" />
+      <!-- probe="Y"：這兩個下拉在第二頁開啟 / 選完 EQPID 之後要背景載入清單 10-30 秒，填之前先探測清單載好了沒（subForm 的 probeSeconds 是上限） -->
+      <control field="EQPID"            by="labelNext"    value="EQPID"             type="combo" probe="Y" />
       <control field="CHILD_EQPID"      by="labelNext"    value="CHILD EQPID"       type="combo" />
-      <control field="MONITOR_NAME"     by="labelNext"    value="MONITOR NAME"      type="combo" />
+      <control field="MONITOR_NAME"     by="labelNext"    value="MONITOR NAME"      type="combo" probe="Y" />
       <control field="CHECK_EQP_STATUS" by="automationId" value="chkCheckEqpStatus" type="check" by2="labelNext" value2="CHECK EQP STATUS" />
       <control field="SCH_MODIFY"       by="automationId" value="cboSchModify"      type="combo" by2="labelNext" value2="SCH_MODIFY" />
       <control field="SCH_TYPE"         by="automationId" value="cboSchType"        type="combo" by2="labelNext" value2="SCH_TYPE" />
@@ -125,7 +126,7 @@
     <subForm radio="ADD"
              beforeApply="EQPID,CHILD_EQPID,MONITOR_NAME,CHECK_EQP_STATUS"
              afterApply="MONITOR_GRACE_PERIOD,SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
-             applyWaitMs="1500" waitSeconds="15"
+             applyWaitMs="1500" waitSeconds="15" probeSeconds="45"
              lifeTimeErrorRegex="超過NC單有效時間">
       <!-- APPLY 之後固定要填的值（網頁有送同名欄位時以網頁為準）：Monitor Grace Period (mins) 一律 120 -->
       <set field="MONITOR_GRACE_PERIOD" value="120" />
