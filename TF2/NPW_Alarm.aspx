@@ -988,7 +988,7 @@
                 'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_{CH}_PA_PEOX'},
                 'NISACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER-PORT%'},
                 'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
-                'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},      // NISACVD-B02_DAILY_AC_PA / _BC_PA
+                'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_FSPUMP_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},      // NISACVD-B04_DAILY_FSPUMP_AC_PA / _FSPUMP_BC_PA
                 // DAILY_PA：網頁照樣勾 A/B/C；A、B 包在 DAILY_AB_PA（只勾其中一個時，工具在第二頁把另一個 chamber 的列 DEL 掉），C 是 DAILY_C_PA
                 'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'}
             },
@@ -1032,7 +1032,7 @@
                 'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_{CH}_PA_PEOX'},
                 'NISACVD|XFER':{MONITOR_NAME:'*_DAILY_XFER-PORT*'},
                 'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
-                'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},
+                'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_FSPUMP_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},
                 'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'}
             },
             machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''}}
