@@ -1272,7 +1272,7 @@
                         const m=prev&&/延測項目：([^\s　]+)/.exec(prev.phase||'');
                         if(m){act.MONITOR_NAME=m[1].split('/')[0].trim();}
                         else if(extendJobId){act.PORT_FROM_EXTEND=extendJobId;}   // 延測還在排隊：背景工具執行時再從那筆延測的結果取 PORT
-                        // 都沒有就留萬用字元，工具會從下拉清單挑第一個符合的，並在 log 列出全部
+                        else return {error:'這一格還沒有完成的延測，加測的 PORT 無法決定（iAUTO 的下拉清單只能看到前面幾筆，萬用字元找不到）：請先送延測，或選「延測 + 加測」一起送'};
                     }
                 }
             }

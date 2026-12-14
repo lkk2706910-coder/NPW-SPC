@@ -1360,16 +1360,39 @@ function Run-Job($claim) {
     $script:PickedNames = @()
     # 「延測 + 加測」一起送出時，加測的 MONITOR NAME 可能還是萬用字元（XFER 的 PORT 要跟延測一樣）：
     # 網頁會在加測 action 放 PORT_FROM_EXTEND = 延測工作的 id，這裡讀那筆工作的結果（延測項目：…）取實際名稱
+    # 沒帶 PORT_FROM_EXTEND（例如加測是另外送的）就自己在佇列裡找同一格（機台 / 測項 / 日期）最近一筆已完成的延測。
+    # 下拉清單是虛擬化的（UIA 只看得到畫面上的 20 筆左右），萬用字元在清單裡找不可靠，所以找不到延測結果就直接失敗
+    $baseItem = ([string]$job.item) -replace '#.*$', ''
     foreach ($a in $acts) {
-        $ref = [string]$a['PORT_FROM_EXTEND']
-        if (-not $ref) { continue }
+        if ($action -ne 'adhoc') { continue }
         $mon = [string]$a['MONITOR_NAME']
         if ($mon -notmatch '[%*]') { continue }
-        $refPath = Join-Path (Join-Path $UserRoot 'jobs') "$ref.xml"
-        if (-not (Test-Path $refPath)) { throw "找不到對應的延測工作 $ref，無法決定加測的 PORT（MONITOR NAME $mon）" }
-        [xml]$refJob = Get-Content $refPath -Encoding UTF8
-        $st = [string]$refJob.job.state; $ph = [string]$refJob.job.phase
-        if ($st -ne 'completed') { throw "延測工作 $ref 狀態為 $st（$ph $($refJob.job.error)），加測的 PORT 無法決定，這筆加測不執行；延測成功後請在網頁重送加測" }
+        $ref = [string]$a['PORT_FROM_EXTEND']
+        $refJob = $null
+        if ($ref) {
+            $refPath = Join-Path (Join-Path $UserRoot 'jobs') "$ref.xml"
+            if (-not (Test-Path $refPath)) { throw "找不到對應的延測工作 $ref，無法決定加測的 PORT（MONITOR NAME $mon）" }
+            [xml]$refJob = Get-Content $refPath -Encoding UTF8
+            $st = [string]$refJob.job.state
+            if ($st -ne 'completed') { throw "延測工作 $ref 狀態為 $st（$($refJob.job.phase) $($refJob.job.error)），加測的 PORT 無法決定，這筆加測不執行；延測成功後請在網頁重送加測" }
+        } else {
+            $best = $null; $bestT = [DateTime]::MinValue
+            foreach ($f in Get-ChildItem (Join-Path $UserRoot 'jobs') -Filter '*.xml' -ErrorAction SilentlyContinue) {
+                try {
+                    [xml]$j = Get-Content $f.FullName -Encoding UTF8
+                    if ([string]$j.job.action -ne 'extend' -or [string]$j.job.state -ne 'completed') { continue }
+                    if ([string]$j.job.machine -ne [string]$job.machine -or [string]$j.job.date -ne [string]$job.date) { continue }
+                    if ((([string]$j.job.item) -replace '#.*$', '') -ne $baseItem) { continue }
+                    if ([string]$j.job.phase -notmatch '延測項目：') { continue }
+                    $t = [DateTime]::MinValue; try { $t = [DateTime]::Parse([string]$j.job.updatedUtc) } catch { }
+                    if ($t -gt $bestT) { $bestT = $t; $best = $j; $ref = $f.BaseName }
+                } catch { }
+            }
+            if (-not $best) { throw "加測 MONITOR NAME「$mon」含萬用字元（PORT 要跟延測一樣），但佇列裡找不到這一格（$($job.machine) / $baseItem / $($job.date)）已完成的延測工作；請先做延測，或在網頁選「延測 + 加測」一起送" }
+            $refJob = $best
+            Log "沒帶 PORT_FROM_EXTEND，自動找到同一格的延測工作 $ref（$bestT）"
+        }
+        $ph = [string]$refJob.job.phase
         $m = [regex]::Match($ph, '延測項目：([^\s　]+)')
         if (-not $m.Success) { throw "延測工作 $ref 已完成，但結果裡沒有「延測項目」，加測的 PORT 無法決定（$ph）" }
         $picked = $m.Groups[1].Value.Split('/')[0].Trim()
