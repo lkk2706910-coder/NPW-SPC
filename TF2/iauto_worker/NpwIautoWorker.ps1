@@ -41,8 +41,18 @@ public static class NpwNative {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 }
 "@
+# 切換 Caps Lock：SendKeys 的 {CAPSLOCK} 在 iAUTO 視窗上有時沒效（關了還是打出小寫），改用 keybd_event 直接按一下 Caps Lock 鍵，之後讀回狀態確認
+function Set-CapsLock([bool]$on) {
+    for ($try = 0; $try -lt 2; $try++) {
+        if ([System.Console]::CapsLock -eq $on) { return $true }
+        [NpwNative]::keybd_event(0x14, 0x45, 0x1, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40
+        [NpwNative]::keybd_event(0x14, 0x45, 0x3, [UIntPtr]::Zero); Start-Sleep -Milliseconds 150
+    }
+    return ([System.Console]::CapsLock -eq $on)
+}
 
 # ---------- 設定 ----------
 [xml]$Cfg = Get-Content -Path $ConfigPath -Encoding UTF8
@@ -97,6 +107,56 @@ function Update-Job([string]$id, [string]$state, [string]$phase, [string]$error)
     if ($state -eq 'running') { Set-JobStamp $doc 'startedUtc' $now $false }
     elseif ($state -eq 'completed' -or $state -eq 'failed') { Set-JobStamp $doc 'finishedUtc' $now $true }
     Save-Xml $doc $path
+}
+# ---------- 測項排程時刻快取（sched_cache.json）----------
+# 延測的 QUERY 結果有每個測項的 SCHSTARTDATE / SCHSTARTTIME；加測決定 Life Time 要知道這個時刻，所以每次查詢都記下來，
+# key = EQPID|MONITOR NAME，值 = 日期、時刻、記錄時間（超過 3 天的不用）
+function Get-SchedCachePath { return (Join-Path $UserRoot 'sched_cache.json') }
+function Load-SchedCache {
+    $h = @{}
+    try {
+        $p = Get-SchedCachePath
+        if (Test-Path $p) { $raw = Get-Content $p -Raw -Encoding UTF8; if ($raw -and $raw.Trim()) { $obj = $raw | ConvertFrom-Json; foreach ($prop in $obj.PSObject.Properties) { $h[[string]$prop.Name] = $prop.Value } } }
+    } catch { }
+    return $h
+}
+function Save-SchedCache($headers, $rows) {
+    $ci = -1; $cn = -1; $cd = -1; $ct = -1
+    for ($i = 0; $i -lt $headers.Count; $i++) {
+        $h = ([string]$headers[$i]).Trim().ToUpper()
+        if ($h -eq 'EQPID') { $ci = $i } elseif ($h -eq 'MONITOR NAME') { $cn = $i } elseif ($h -eq 'SCHSTARTDATE') { $cd = $i } elseif ($h -eq 'SCHSTARTTIME') { $ct = $i }
+    }
+    if ($ci -lt 0 -or $cn -lt 0 -or $cd -lt 0 -or $ct -lt 0) { return }
+    $cache = Load-SchedCache
+    $now = [DateTime]::Now.ToString('o'); $n = 0
+    foreach ($r in $rows) {
+        if ($r.Cells.Count -le [Math]::Max([Math]::Max($ci, $cn), [Math]::Max($cd, $ct))) { continue }
+        $eqp = ([string]$r.Cells[$ci]).Trim(); $nm = ([string]$r.Cells[$cn]).Trim(); $d = ([string]$r.Cells[$cd]).Trim(); $t = ([string]$r.Cells[$ct]).Trim()
+        if (-not $eqp -or -not $nm -or $d -notmatch '^\d{8}$' -or $t -notmatch '^\d{1,6}$') { continue }
+        $cache[($eqp + '|' + $nm).ToUpper()] = @{ d = $d; t = $t.PadLeft(6, '0'); at = $now }; $n++
+    }
+    if ($n -eq 0) { return }
+    $sb = New-Object System.Text.StringBuilder; [void]$sb.Append('{')
+    $first = $true
+    foreach ($k in $cache.Keys) {
+        $v = $cache[$k]
+        if (-not $first) { [void]$sb.Append(',') }; $first = $false
+        [void]$sb.Append('"' + $k.Replace('\', '\\').Replace('"', '\"') + '":{"d":"' + [string]$v.d + '","t":"' + [string]$v.t + '","at":"' + [string]$v.at + '"}')
+    }
+    [void]$sb.Append('}')
+    [System.IO.File]::WriteAllText((Get-SchedCachePath), $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+    Log "已記下 $n 個測項的排程時刻（加測決定 Life Time 用）" 'Gray'
+}
+# 回傳測項的排程時刻 [DateTime]，沒有或太舊回 $null
+function Get-SchedTime([string]$eqp, [string]$name) {
+    if (-not $eqp -or -not $name) { return $null }
+    $cache = Load-SchedCache
+    $v = $cache[($eqp.Trim() + '|' + $name.Trim()).ToUpper()]
+    if (-not $v) { return $null }
+    try {
+        $at = [DateTime]::Parse([string]$v.at); if (((Get-Date) - $at).TotalDays -gt 3) { return $null }
+        return [DateTime]::ParseExact(([string]$v.d) + ([string]$v.t).PadLeft(6, '0'), 'yyyyMMddHHmmss', $null)
+    } catch { return $null }
 }
 function Set-JobStamp([xml]$doc, [string]$name, [string]$value, [bool]$overwrite) {
     $n = $doc.job.SelectSingleNode($name)
@@ -1159,6 +1219,8 @@ function Fill-QueryAdd($scope, $a) {
     for ($i = 0; $i -lt $headers.Count; $i++) { if ($headers[$i] -eq $q.matchColumn) { $col = $i; break } }
     Log ("查詢結果 " + $rows.Count + " 列；欄位：" + ($headers -join ' | '))
     foreach ($r in $rows) { Log ("  第 " + ($r.Index + 1) + " 列：" + ($r.Cells -join ' | ')) }
+    # 把每個測項的排程日期 / 時刻（SCHSTARTDATE / SCHSTARTTIME）記進 sched_cache.json：加測決定 Life Time 要用（見 Run-Job 的說明）
+    try { Save-SchedCache $headers $rows } catch { Log "排程時刻快取寫入失敗：$($_.Exception.Message)" 'Yellow' }
     # 比對規則：MONITOR_NAME 可用 * 當萬用字元，多個規則用 ; 分隔（例如 *_DAILY_*_PA_*;*XFER*）；
     # 先找完全相同，再找萬用字元 / 包含；符合的列全部加入（逐列 選取 → ADD）
     $picks = @()
@@ -1594,7 +1656,11 @@ function Run-Job($claim) {
     Bring-ToFront $win
     # Caps Lock 開著時 SendKeys 打出來的字母大小寫會反過來（COMMENT 變成 dOWN MONITOR）：先關掉，工作結束再還原
     try {
-        if ([System.Console]::CapsLock) { Log 'Caps Lock 是開的，先關掉（工作結束會還原）' 'Yellow'; Send-Keys('{CAPSLOCK}'); Start-Sleep -Milliseconds 150; $script:CapsLockRestore = $true }
+        if ([System.Console]::CapsLock) {
+            $script:CapsLockRestore = $true
+            if (Set-CapsLock $false) { Log 'Caps Lock 是開的，先關掉（工作結束會還原）' 'Yellow' }
+            else { Log 'Caps Lock 是開的，但關不掉（打出來的字母大小寫會反過來）' 'Yellow' }
+        }
     } catch { }
 
     # stage 可以整體一個值（<stage>full</stage>）或分別設定（<stage extend="full" adhoc="firstPage" />）
@@ -1644,36 +1710,42 @@ function Run-Job($claim) {
     }
     if ($newWhen -eq 'first') { Click-New }
 
-    # 加測：第二頁 CONFIRM 若被 iAUTO 拒絕「超過NC單有效時間」，回第一頁 RESET，把 Life Time 改成網頁給的備用日期（RETRY_START_DATE ~ RETRY_END_DATE）再做一次
+    # 加測的 Life Time（今天 13 筆實測整理出來的規則）：
+    #  1. 一次性測機的 Life Time 只能一天（END = START + 1，給兩天會被擋「一次性測機限制只可設定一天」）
+    #  2. iAUTO 拿測項的排程「時刻」（例如 12-15 19:05）比對 NC 的有效區間，而有效區間是 START 日 / END 日各加上「送單當下的時刻」：
+    #     12-14 ~ 12-15 在 17:22 送：06:50 的測項過、19:05 / 21:36 的被擋；12-15 ~ 12-16 在 17:21 送：06:50 的被擋。
+    #     所以：排程時刻晚於現在時刻 → START = 排程日；早於 → START = 排程日 - 1。
+    #  排程時刻從延測 QUERY 結果記下的 sched_cache.json 查（延測 + 加測一起送時延測先跑，一定有）；沒有資料就先用 排程日-1，
+    #  被擋「超過NC單有效時間」就 RESET 換成另一天（只有兩種可能）再做一次
     $lifeRx = [string]$App.subForm.lifeTimeErrorRegex; if (-not $lifeRx) { $lifeRx = '超過NC單有效時間' }
     $script:RetryNote = ''
-    # 同一個排程日已經有加測靠「改過的 Life Time」送出成功 → 後面的（不分機台）一開始就用那組日期；
-    # 只記成功過的（以前連沒驗證過的也記，結果一筆錯整批跟著錯）
-    if (-not $script:LifeTimeFallback) { $script:LifeTimeFallback = @{} }
-    $ltKey = [string]$job.date
-    $usedFallback = $false
-    if ($action -eq 'adhoc' -and $script:LifeTimeFallback.ContainsKey($ltKey)) {
-        $fb = $script:LifeTimeFallback[$ltKey]
-        Log ("同排程日先前的加測用 Life Time " + $fb.Start + " ~ " + $fb.End + " 送出成功，直接沿用") 'Yellow'
-        $F['START_DATE'] = $fb.Start; $F['END_DATE'] = $fb.End; $usedFallback = $true
-        $script:RetryNote = "　（Life Time 沿用同排程日成功過的 " + $fb.Start + " ~ " + $fb.End + "）"
-    }
-    # 事前判斷「超過NC單有效時間」：今天 12 筆實測整理後，iAUTO 是拿測項的排程「時刻」（例如 12-15 19:05）比對 NC 的 Life Time，
-    # 而 Life Time 的起訖不是整日 00:00，所以 起始日 = 排程日（12-15 06:50 被擋）或 結束日 = 排程日（12-15 19:05、21:36 被擋，06:50 沒被擋）都可能出事；
-    # 唯一每次都過的是 排程日-1 ~ 排程日+1（和延測一樣）。這裡把不符合「起始日 < 排程日 < 結束日」的日期直接改掉，省掉被擋一次再 RESET 重做（約 90 秒）
-    if ($action -eq 'adhoc' -and -not $usedFallback -and -not $DryRun) {
+    $lifeDay0 = $null
+    if ($action -eq 'adhoc' -and -not $DryRun) {
         try {
+            $lifeDay0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null)
             $sd = [DateTime]::ParseExact([string]$F['START_DATE'], 'yyyy-MM-dd', $null)
             $ed = [DateTime]::ParseExact([string]$F['END_DATE'], 'yyyy-MM-dd', $null)
-            $d0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null)
-            if ($sd -ge $d0 -or $ed -le $d0) {
-                $rs0 = $(if ($sd -ge $d0) { $d0.AddDays(-1) } else { $sd }).ToString('yyyy-MM-dd')
-                $re0 = $(if ($ed -le $d0) { $d0.AddDays(1) } else { $ed }).ToString('yyyy-MM-dd')
-                Log ("Life Time " + $F['START_DATE'] + " ~ " + $F['END_DATE'] + " 沒有把排程日 " + $job.date + " 整天包在裡面（iAUTO 會擋「超過NC單有效時間」），直接改用 $rs0 ~ $re0") 'Yellow'
-                $F['START_DATE'] = $rs0; $F['END_DATE'] = $re0; $usedFallback = $true
-                $script:RetryNote = "　（Life Time 改用 $rs0 ~ $re0，讓排程日整天落在裡面）"
+            $eqp = [string]$acts[0]['EQPID']; if (-not $eqp) { $eqp = [string]$job.machine }
+            $monName = [string]$acts[0]['MONITOR_NAME']
+            $schedAt = Get-SchedTime $eqp $monName
+            $want = $null
+            if ($schedAt) {
+                $lifeDay0 = $schedAt.Date
+                $nowT = (Get-Date).TimeOfDay
+                if ($schedAt.TimeOfDay -gt $nowT) { $want = $schedAt.Date; $why = '晚於現在時刻 → Life Time 從排程日當天起' }
+                else { $want = $schedAt.Date.AddDays(-1); $why = '早於現在時刻 → Life Time 從排程日前一天起' }
+                Log ("測項 $monName 的排程時刻 " + $schedAt.ToString('yyyy-MM-dd HH:mm') + "（延測查詢結果）$why")
+            } elseif ($ed -ne $sd.AddDays(1) -or ($sd -ne $lifeDay0 -and $sd -ne $lifeDay0.AddDays(-1))) {
+                $want = $lifeDay0.AddDays(-1)
+                Log "沒有這個測項的排程時刻資料（還沒做過延測查詢），Life Time 先用排程日前一天起；被擋再換排程日當天" 'Yellow'
             }
-        } catch { }
+            if ($want -and ($sd -ne $want -or $ed -ne $want.AddDays(1))) {
+                $rs0 = $want.ToString('yyyy-MM-dd'); $re0 = $want.AddDays(1).ToString('yyyy-MM-dd')
+                Log ("Life Time " + $F['START_DATE'] + " ~ " + $F['END_DATE'] + " 改成 $rs0 ~ $re0（一次性測機只能一天）") 'Yellow'
+                $F['START_DATE'] = $rs0; $F['END_DATE'] = $re0
+                $script:RetryNote = "　（Life Time 改用 $rs0 ~ $re0）"
+            }
+        } catch { Log "Life Time 事前判斷出錯：$($_.Exception.Message)" 'Yellow' }
     }
     for ($attempt = 1; $attempt -le 2; $attempt++) {
       try {
@@ -1780,17 +1852,13 @@ function Run-Job($claim) {
       } catch {
         $msg = $_.Exception.Message
         if ($msg -eq $script:CancelMsg) { throw }
-        $rs = [string]$F['RETRY_START_DATE']; $re = [string]$F['RETRY_END_DATE']
-        # 被擋「超過NC單有效時間」：先把同排程日記住的日期作廢（顯然不對了），備用日期要比現在的更寬才有意義；
-        # 網頁沒給備用日期（舊版網頁）或備用的沒比較寬，就自己算：排程日-2 ~ 排程日+2
-        if ($action -eq 'adhoc' -and $msg -match $lifeRx) {
-            $script:LifeTimeFallback.Remove($ltKey)
+        # 被擋「超過NC單有效時間」：Life Time 只能一天，只有「排程日前一天起」和「排程日當天起」兩種可能，換成另一種再做一次
+        $rs = ''; $re = ''
+        if ($action -eq 'adhoc' -and $msg -match $lifeRx -and $lifeDay0) {
             try {
-                $d0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null)
-                $cs = [DateTime]::ParseExact([string]$F['START_DATE'], 'yyyy-MM-dd', $null); $ce = [DateTime]::ParseExact([string]$F['END_DATE'], 'yyyy-MM-dd', $null)
-                $wider = $false
-                if ($rs -and $re) { $trs = [DateTime]::ParseExact($rs, 'yyyy-MM-dd', $null); $tre = [DateTime]::ParseExact($re, 'yyyy-MM-dd', $null); $wider = ($trs -le $cs -and $tre -ge $ce -and ($trs -lt $cs -or $tre -gt $ce)) }
-                if (-not $wider) { $rs = [Math]::Min($cs.Ticks, $d0.AddDays(-2).Ticks); $rs = ([DateTime]$rs).ToString('yyyy-MM-dd'); $re = [Math]::Max($ce.Ticks, $d0.AddDays(2).Ticks); $re = ([DateTime]$re).ToString('yyyy-MM-dd'); Log "備用 Life Time 改用更寬的 $rs ~ $re" 'Yellow' }
+                $cs = [DateTime]::ParseExact([string]$F['START_DATE'], 'yyyy-MM-dd', $null)
+                $ns = $(if ($cs -eq $lifeDay0.AddDays(-1)) { $lifeDay0 } else { $lifeDay0.AddDays(-1) })
+                $rs = $ns.ToString('yyyy-MM-dd'); $re = $ns.AddDays(1).ToString('yyyy-MM-dd')
             } catch { }
         }
         $canRetry = ($attempt -eq 1 -and $action -eq 'adhoc' -and -not $DryRun -and $msg -match $lifeRx -and $rs -and $re)
@@ -1828,8 +1896,6 @@ function Run-Job($claim) {
     # 延測選到的測項名稱也記進結果（之後加測 XFER 要用同一個 PORT）
     if ($script:PickedNames -and $script:PickedNames.Count -gt 0) { $result.Message = $result.Message + '　延測項目：' + ($script:PickedNames -join ' / ') }
     if ($script:RetryNote) { $result.Message = $result.Message + $script:RetryNote }
-    # 加測靠改過的 Life Time 送出成功 → 記住，同排程日後面的加測直接用（失敗的不記）
-    if ($result.Ok -and $action -eq 'adhoc' -and $script:RetryNote) { $script:LifeTimeFallback[$ltKey] = @{ Start = [string]$F['START_DATE']; End = [string]$F['END_DATE'] } }
     Log ("SUBMIT 結果：" + $(if ($result.Ok) { '成功' } else { '失敗' }) + ' ' + $result.Message) $(if ($result.Ok) { 'Green' } else { 'Red' })
     return $result
 }
@@ -1880,7 +1946,7 @@ try {
             } catch { Log "回寫狀態失敗：$($_.Exception.Message)" 'Red' }
             Clear-CancelFlag $claim.Id
             $script:CurrentJobId = ''
-            if ($script:CapsLockRestore) { try { if (-not [System.Console]::CapsLock) { Send-Keys('{CAPSLOCK}'); Log 'Caps Lock 還原為開啟' } } catch { }; $script:CapsLockRestore = $false }
+            if ($script:CapsLockRestore) { try { if (Set-CapsLock $true) { Log 'Caps Lock 還原為開啟' } } catch { }; $script:CapsLockRestore = $false }
             Remove-Item $claim.Ticket -Force -ErrorAction SilentlyContinue
             $script:LogFile = $null
             Write-Heartbeat 'idle'; $lastHb = Get-Date
