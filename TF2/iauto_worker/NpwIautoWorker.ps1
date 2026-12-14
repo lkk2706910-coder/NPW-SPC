@@ -1324,6 +1324,24 @@ function Run-Job($claim) {
     $action = $job.action
     Log "開始工作 $id：$action $($job.machine) / $($job.item) / $($job.date)" 'Cyan'
     $script:PickedNames = @()
+    # 「延測 + 加測」一起送出時，加測的 MONITOR NAME 可能還是萬用字元（XFER 的 PORT 要跟延測一樣）：
+    # 網頁會在加測 action 放 PORT_FROM_EXTEND = 延測工作的 id，這裡讀那筆工作的結果（延測項目：…）取實際名稱
+    foreach ($a in $acts) {
+        $ref = [string]$a['PORT_FROM_EXTEND']
+        if (-not $ref) { continue }
+        $mon = [string]$a['MONITOR_NAME']
+        if ($mon -notmatch '[%*]') { continue }
+        $refPath = Join-Path (Join-Path $UserRoot 'jobs') "$ref.xml"
+        if (-not (Test-Path $refPath)) { throw "找不到對應的延測工作 $ref，無法決定加測的 PORT（MONITOR NAME $mon）" }
+        [xml]$refJob = Get-Content $refPath -Encoding UTF8
+        $st = [string]$refJob.job.state; $ph = [string]$refJob.job.phase
+        if ($st -ne 'completed') { throw "延測工作 $ref 狀態為 $st（$ph $($refJob.job.error)），加測的 PORT 無法決定，這筆加測不執行；延測成功後請在網頁重送加測" }
+        $m = [regex]::Match($ph, '延測項目：([^\s　]+)')
+        if (-not $m.Success) { throw "延測工作 $ref 已完成，但結果裡沒有「延測項目」，加測的 PORT 無法決定（$ph）" }
+        $picked = $m.Groups[1].Value.Split('/')[0].Trim()
+        Log "加測 MONITOR NAME「$mon」→ 取延測工作 $ref 選到的「$picked」"
+        $a['MONITOR_NAME'] = $picked
+    }
     Update-Job $id 'running' '背景工具已接手，尋找 iAUTO 視窗' ''
 
     $win = Find-MainWindow

@@ -437,6 +437,7 @@
             <div class="row">
                 <label><input type="radio" name="iautoAct" value="extend" checked /> 延測（NPW Customization 延測）</label>
                 <label><input type="radio" name="iautoAct" value="adhoc" /> 加測備控片（NPW Customization 加測）</label>
+                <label><input type="radio" name="iautoAct" value="both" /> 延測 + 加測（排隊依序：先延測，再加測）</label>
                 <label><input type="radio" name="iautoAct" value="none" /> 只記錄完成，不送 iAUTO</label>
             </div>
             <div class="row" id="iautoCommon">
@@ -1068,11 +1069,50 @@
             const m=document.getElementById('iautoModal');m.hidden=false;
             iautoRefreshWorkerHint();
         }
+        // 某個動作（extend / adhoc）不經過畫面輸入框時的預設表單值（延測+加測一起送時用；邏輯與 iautoFillForm 相同）
+        function iautoFormDefaults(action){
+            const ctx=_iautoCtx;const F=IAUTO_FORMS[action];const {g,defaults}=iautoLookup(ctx.machine,ctx.item,action);
+            const sfx=(ctx.shift==='夜')?'_NIGHT':'_DAY';const num=(v,dflt)=>(v==null||v==='')?dflt:Number(v);
+            const pre=(action==='adhoc')?'ADHOC_':'';
+            const so=num(defaults[pre+'LIFE_START_OFFSET'+sfx],(action==='adhoc')?0:-1),eo=num(defaults[pre+'LIFE_END_OFFSET'+sfx],1);
+            const d0=new Date(ctx.date+'T00:00:00');const ds=new Date(d0);ds.setDate(d0.getDate()+so);const de=new Date(d0);de.setDate(d0.getDate()+eo);
+            const fields={START_DATE:fmtYMDDash(ds),END_DATE:fmtYMDDash(de),NC_TYPE:g(action==='extend'?'NC_TYPE_EXTEND':'NC_TYPE_ADHOC')||F.ncTypes[0],PURPOSE:g('PURPOSE')||''};
+            F.head.forEach(h=>{fields[h]=String(g(h)||'').trim();});
+            const act={};F.act.forEach(h=>{let v=g(h);if(h==='EQPID'&&!v)v=ctx.machine;if(h==='MONITOR_NAME'&&!v)v=ctx.item;act[h]=String(v||'').trim();});
+            return {fields,act,g,F};
+        }
         function iautoFillForm(){
             if(!_iautoCtx)return;
             const action=(document.querySelector('input[name=iautoAct]:checked')||{}).value||'extend';
             const common=document.getElementById('iautoCommon'),fieldsBox=document.getElementById('iautoFields');
             if(action==='none'){common.style.display='none';fieldsBox.innerHTML='<div class="hint">只在作業區記錄「已完成」，不會送到 iAUTO。</div>';return;}
+            if(action==='both'){
+                // 延測 + 加測：兩張表單都用預設值（要改欄位請分開送），只讓使用者勾 chamber；工作排隊依序執行
+                common.style.display='none';
+                const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+                const E=iautoFormDefaults('extend'),A=iautoFormDefaults('adhoc');
+                const monRule=E.act.MONITOR_NAME;const groups=iautoGroups(E.g);
+                const chAll=String(E.g('CHAMBERS')||'A,B,C').split(',').map(x=>x.trim()).filter(Boolean);
+                if(!_iautoCtx.chambers)_iautoCtx.chambers=chAll.slice();
+                const hasCh=iautoHasCh(monRule);
+                fieldsBox.innerHTML=(hasCh?('<div id="iautoChambers" style="margin-top:6px;"><span class="hint">Chamber</span> '+chAll.map(c=>'<label style="margin-right:10px;cursor:pointer;"><input type="checkbox" data-ch="'+esc(c)+'"'+(_iautoCtx.chambers.indexOf(c)>=0?' checked':'')+'> '+esc(c.length===1?('CH'+c):c)+'</label>').join('')+'</div>'):'')
+                    +'<div id="iautoBothSummary" style="margin-top:6px;line-height:1.7;"></div>';
+                const upd=()=>{
+                    if(hasCh)_iautoCtx.chambers=Array.from(fieldsBox.querySelectorAll('#iautoChambers input[data-ch]:checked')).map(i=>i.getAttribute('data-ch'));
+                    const chs=_iautoCtx.chambers||[];
+                    const exRule=hasCh?(iautoPlan(monRule,chs,groups,null).map(x=>x.name).join(';')||'（沒有勾選 chamber）'):(monRule||'（未設定：只有一列時自動選）');
+                    let adNames;
+                    if(hasCh){adNames=iautoPlan(A.act.MONITOR_NAME,chs,groups,_iautoCtx.machine).map(x=>x.name+(x.keep?('（只留 '+x.keep.split('').join('/')+'）'):'')).join(' / ')||'（沒有勾選 chamber）';}
+                    else{const full=String(A.act.MONITOR_NAME||'').replace(/^%/,_iautoCtx.machine);adNames=/[%*]/.test(full)?(full+'（PORT 依延測實際選到的項目）'):full;}
+                    const line=(t,arr)=>'<div><b>'+esc(t)+'</b>　'+arr.map(p=>'<span style="display:inline-block;margin-right:14px;"><span class="hint">'+esc(p[0])+'</span> <b>'+esc(p[1])+'</b></span>').join('')+'</div>';
+                    document.getElementById('iautoBothSummary').innerHTML=
+                        line('① 延測',[['Life Time',E.fields.START_DATE+' ~ '+E.fields.END_DATE],['NC Type',E.fields.NC_TYPE],['MONITOR NAME 規則',exRule]])
+                        +line('② 加測',[['Life Time',A.fields.START_DATE+' ~ '+A.fields.END_DATE],['NC Type',A.fields.NC_TYPE],['每張 NC',adNames]])
+                        +'<div class="hint">兩者都用公版欄位（PURPOSE '+esc(E.fields.PURPOSE)+'）；工作會排隊，先做延測，做完才做加測。要改欄位請分開送。</div>';
+                };
+                fieldsBox.querySelectorAll('#iautoChambers input[data-ch]').forEach(i=>i.addEventListener('change',upd));upd();
+                return;
+            }
             common.style.display='';
             const F=IAUTO_FORMS[action];const {g,defaults}=iautoLookup(_iautoCtx.machine,_iautoCtx.item,action);
             // Life Time：延測 = 排程日-1 ~ 排程日+1（12/15 → 12/14~12/16）；加測 = 排程日 ~ 排程日+1（12/15 → 12/15~12/16）
@@ -1163,14 +1203,44 @@
             // 先記錄勾選（與原本行為相同）
             schedChecks[ctx.k]=1;ctx.cb.checked=true;await saveSchedCheck(ctx.k,true);
             if(action==='none'){iautoCloseConfirm();return;}
-            const fields={START_DATE:document.getElementById('iautoStart').value,END_DATE:document.getElementById('iautoEnd').value,NC_TYPE:document.getElementById('iautoNc').value,PURPOSE:document.getElementById('iautoPurpose').value};
-            document.querySelectorAll('#iautoFields input[data-head]').forEach(i=>{fields[i.getAttribute('data-head')]=i.value.trim();});
-            const act={};document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{act[i.getAttribute('data-act')]=i.value.trim();});
+            const btn=document.getElementById('iautoSubmit');btn.disabled=true;
+            let sent=0,workerOnline=true;
+            try{
+                const send=async payloads=>{let lastId='';for(const payload of payloads){
+                    const r=await fetch(PAGE+'?op=iautocreate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+                    const d=await r.json();if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                    iautoPutJob(d.job);sent++;workerOnline=!!d.workerOnline;lastId=d.job.id;}return lastId;};
+                let label;
+                if(action==='both'){
+                    // 先送延測，再送加測（加測若還不知道 PORT，就帶延測工作 id，背景工具執行時再從延測結果取）
+                    const E=iautoFormDefaults('extend'),A=iautoFormDefaults('adhoc');
+                    const pe=iautoBuildPayloads('extend',ctx,by,E.fields,E.act,'');if(pe.error){err.textContent=pe.error;return;}
+                    const exId=await send(pe.payloads);
+                    const pa=iautoBuildPayloads('adhoc',ctx,by,A.fields,A.act,exId);if(pa.error){err.textContent=pa.error+'（延測已送出）';return;}
+                    await send(pa.payloads);
+                    label='延測 + 加測備控片，'+sent+' 筆工作排隊依序執行';
+                }else{
+                    const fields={START_DATE:document.getElementById('iautoStart').value,END_DATE:document.getElementById('iautoEnd').value,NC_TYPE:document.getElementById('iautoNc').value,PURPOSE:document.getElementById('iautoPurpose').value};
+                    document.querySelectorAll('#iautoFields input[data-head]').forEach(i=>{fields[i.getAttribute('data-head')]=i.value.trim();});
+                    const act={};document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{act[i.getAttribute('data-act')]=i.value.trim();});
+                    const pb=iautoBuildPayloads(action,ctx,by,fields,act,'');if(pb.error){err.textContent=pb.error;return;}
+                    await send(pb.payloads);
+                    label=(action==='extend'?'延測':'加測備控片')+(sent>1?('，'+sent+' 張 NC'):'');
+                }
+                iautoApplyBadges();iautoStartPolling();
+                setSaveStatus('已送出 iAUTO 工作（'+label+'）'+(workerOnline?'':'，背景工具未連線，先排隊'),'#15803d',true);
+                iautoCloseConfirm();
+            }catch(e){err.textContent='送出失敗：'+e.message+(sent?('（已送出 '+sent+' 筆）'):'');iautoApplyBadges();}
+            finally{btn.disabled=false;}
+        }
+        // 把一個動作的表單值整理成要 POST 的工作（可能多筆：加測一個 chamber 一筆）。extendJobId = 同時送出的延測工作 id（延測+加測時）
+        function iautoBuildPayloads(action,ctx,by,fields,act,extendJobId){
+            act=Object.assign({},act);
             let actions=[act];
             const hasCh=iautoHasCh(act.MONITOR_NAME);
             const {g:gl}=iautoLookup(ctx.machine,ctx.item,action);const groups=iautoGroups(gl);
             const chs=ctx.chambers||[];let plan=[];
-            if(hasCh&&!chs.length){err.textContent='請至少勾選一個 chamber';return;}
+            if(hasCh&&!chs.length)return {error:'請至少勾選一個 chamber'};
             if(action==='extend'){
                 // 延測：{CH} → 勾選的 chamber 展開成多個規則（以 ; 分隔），Query 之後逐列 ADD
                 if(hasCh)act.MONITOR_NAME=iautoPlan(act.MONITOR_NAME,chs,groups,null).map(x=>x.name).join(';');
@@ -1181,7 +1251,7 @@
                     const noChild=(act.CHILD_EQPID==='-'||(!act.CHILD_EQPID&&gl('CHILD_EQPID')==='-'));
                     const sfxRule=String(gl('NEW_MONITOR_SUFFIX')||'');
                     plan=iautoPlan(act.MONITOR_NAME,chs,groups,ctx.machine);
-                    if(!plan.length){err.textContent='勾選的 chamber 沒有對應的測項';return;}
+                    if(!plan.length)return {error:'勾選的 chamber 沒有對應的測項'};
                     actions=plan.map(x=>{const mon=x.name;const a=Object.assign({},act);
                         a.EQPID=act.EQPID||ctx.machine;a.CHILD_EQPID=noChild?'':(act.CHILD_EQPID||(ctx.machine+x.ch));a.MONITOR_NAME=mon;
                         a.KEEP_CHAMBERS=x.keep;   // 組合裡只要部分 chamber：第二頁把其他 chamber 的 MONITOR ITEM 列 DEL 掉
@@ -1194,7 +1264,8 @@
                         const prev=(_iautoJobs[ctx.machine+'|'+ctx.date+'|'+ctx.item]||[]).find(j=>j.action==='extend'&&/延測項目：/.test(j.phase||''));
                         const m=prev&&/延測項目：([^\s　]+)/.exec(prev.phase||'');
                         if(m){act.MONITOR_NAME=m[1].split('/')[0].trim();}
-                        // 找不到就留萬用字元，工具會從下拉清單挑第一個符合的，並在 log 列出全部
+                        else if(extendJobId){act.PORT_FROM_EXTEND=extendJobId;}   // 延測還在排隊：背景工具執行時再從那筆延測的結果取 PORT
+                        // 都沒有就留萬用字元，工具會從下拉清單挑第一個符合的，並在 log 列出全部
                     }
                 }
             }
@@ -1205,19 +1276,7 @@
             }else{
                 payloads.push({user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions,chambers:chs});
             }
-            const btn=document.getElementById('iautoSubmit');btn.disabled=true;
-            let sent=0,workerOnline=true;
-            try{
-                for(const payload of payloads){
-                    const r=await fetch(PAGE+'?op=iautocreate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-                    const d=await r.json();if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
-                    iautoPutJob(d.job);sent++;workerOnline=!!d.workerOnline;
-                }
-                iautoApplyBadges();iautoStartPolling();
-                setSaveStatus('已送出 iAUTO 工作（'+(action==='extend'?'延測':'加測備控片')+(sent>1?('，'+sent+' 張 NC'):'')+'）'+(workerOnline?'':'，背景工具未連線，先排隊'),'#15803d',true);
-                iautoCloseConfirm();
-            }catch(e){err.textContent='送出失敗：'+e.message+(sent?('（已送出 '+sent+' 筆）'):'');iautoApplyBadges();}
-            finally{btn.disabled=false;}
+            return {payloads};
         }
         function iautoBadgeHtml(j){
             const lab={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state;
