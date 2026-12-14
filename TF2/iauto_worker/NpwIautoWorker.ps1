@@ -508,6 +508,21 @@ function Set-EditValue($el, [string]$value) {
     Send-Keys('^a'); Start-Sleep -Milliseconds 80
     Send-Text $value
 }
+# 關掉打開的下拉清單：不用 ESC（第二頁是對話框，ESC 會把整頁關掉）。先再點一次下拉鈕，不行就用程式收合
+function Close-Popup($root, $el, $btn) {
+    $open = { param($w) (@(Get-ProcessPopups $w)).Count -gt 0 }
+    if (-not (& $open $root)) { return }
+    if ($btn) { try { Click-At $btn; Start-Sleep -Milliseconds 300 } catch { } }
+    if (-not (& $open $root)) { return }
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $node = $el
+    for ($i = 0; $i -lt 4 -and $node; $i++) {
+        $ec = $null
+        try { if ($node.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ec)) { $ec.Collapse(); Start-Sleep -Milliseconds 300; break } } catch { }
+        try { $node = $walker.GetParent($node) } catch { $node = $null }
+    }
+    if (& $open $root) { Log '  下拉清單沒關起來（不送 ESC，避免關掉整頁）' 'Yellow' }
+}
 function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '') {
     if (-not $value) { return }
     if (-not $root) { $root = $script:MainWin }
@@ -516,7 +531,7 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
     # 先按右邊的下拉鈕從清單點選；清單裡沒有就直接打字 + Tab
     if ($ct -eq 'ControlType.Edit') {
         # 幾種方式輪流試，每種都在焦點離開（Tab）後讀回驗證；成功的方式記住，下次優先用
-        $strategies = @('list', 'typeTab', 'typeDownTab', 'typeDownEnter', 'value')
+        $strategies = @('list', 'typeList', 'typeTab', 'typeDownTab', 'typeDownEnter', 'value')
         if ($script:ComboStrategy) { $strategies = @($script:ComboStrategy) + @($strategies | Where-Object { $_ -ne $script:ComboStrategy }) }
         # 值含萬用字元（% / *）：只能從清單挑，不能用打字
         $wild = ($value -match '[*%]')
@@ -534,10 +549,18 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
                         if (-not $btn) { Log '  沒有下拉鈕，略過 list 方式'; $skip = $true; break }
                         Click-At $btn; Start-Sleep -Milliseconds 700
                         $item = Find-PopupItem $root $value 2500 $el
-                        if (-not $item) { Send-Keys('{ESC}'); Start-Sleep -Milliseconds 200; $skip = $true; break }
+                        if (-not $item) { Close-Popup $root $el $btn; $skip = $true; break }
                         $pt = Get-Center $item
                         if ($pt) { Click-Point $pt } else { Invoke-Element $item }
                         Start-Sleep -Milliseconds 400
+                    }
+                    'typeList' {
+                        # 長清單（例如 MONITOR NAME）：先在文字框打字讓清單過濾，再從清單挑
+                        Click-At $el; Send-Keys('^a'); Start-Sleep -Milliseconds 80
+                        Send-Text $value; Start-Sleep -Milliseconds 900
+                        $item = Find-PopupItem $root $value 2000 $el
+                        if ($item) { $pt = Get-Center $item; if ($pt) { Click-Point $pt } else { Invoke-Element $item }; Start-Sleep -Milliseconds 400 }
+                        else { Log '  打字後清單裡沒有這個項目，直接 Tab 試試'; $btn = Find-RowButton $root $el; Close-Popup $root $el $btn }
                     }
                     'typeTab' {
                         Click-At $el; Send-Keys('^a'); Start-Sleep -Milliseconds 80
