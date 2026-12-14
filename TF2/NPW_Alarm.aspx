@@ -435,7 +435,7 @@
                 </details>
                 <details style="margin-top:6px;">
                     <summary>iAUTO 表單欄位對照設定（機台 / 測項 → AREA、EQPTYPE、EQPID、MONITOR NAME…）</summary>
-                    <div class="hint" style="margin-top:6px;">JSON 格式：<code>defaults</code>（所有工作共用的預設值；<code>LIFE_START_OFFSET_DAY / LIFE_END_OFFSET_DAY</code> 與 <code>_NIGHT</code> 是延測 Life Time 相對排程日的天數，預設 -1 / +1；加測用 <code>ADHOC_LIFE_START_OFFSET_DAY</code> 等，預設 0 / +1）、<code>machines["機台"]</code>（AREA、EQPTYPE、EQPID、SUBEQPID、ISBYEQP）、<code>items["測項"]</code>（MONITOR_NAME：延測時用來在 QUERY 結果的 MONITOR NAME 欄挑列，可用 <code>*</code> 萬用字元、<code>;</code> 分隔多個，符合的列全部加入；另有 CHAMBERS（該測項可勾的 chamber，例如 <code>AC,BC</code>）、CHILD_EQPID <code>-</code> 表示加測第二頁不填、NEW_MONITOR_SUFFIX、COMMENT）、<code>typeItems["EQPTYPE|測項"]</code>（依機型，例如 <code>NISACVD|XFER</code>）、<code>machineItems["機台|測項"]</code>（同時指定時優先）。送出前視窗內仍可逐格修改。</div>
+                    <div class="hint" style="margin-top:6px;">JSON 格式：<code>defaults</code>（所有工作共用的預設值；<code>LIFE_START_OFFSET_DAY / LIFE_END_OFFSET_DAY</code> 與 <code>_NIGHT</code> 是延測 Life Time 相對排程日的天數，預設 -1 / +1；加測用 <code>ADHOC_LIFE_START_OFFSET_DAY</code> 等，也是 -1 / +1）、<code>machines["機台"]</code>（AREA、EQPTYPE、EQPID、SUBEQPID、ISBYEQP）、<code>items["測項"]</code>（MONITOR_NAME：延測時用來在 QUERY 結果的 MONITOR NAME 欄挑列，可用 <code>*</code> 萬用字元、<code>;</code> 分隔多個，符合的列全部加入；另有 CHAMBERS（該測項可勾的 chamber，例如 <code>AC,BC</code>）、CHILD_EQPID <code>-</code> 表示加測第二頁不填、NEW_MONITOR_SUFFIX、COMMENT）、<code>typeItems["EQPTYPE|測項"]</code>（依機型，例如 <code>NISACVD|XFER</code>）、<code>machineItems["機台|測項"]</code>（同時指定時優先）。送出前視窗內仍可逐格修改。</div>
                     <textarea id="iautoMapText" spellcheck="false"></textarea>
                     <div style="margin-top:6px;display:flex;gap:8px;align-items:center;">
                         <button type="button" id="iautoMapSave" class="iauto-sbtn">儲存設定</button>
@@ -1030,8 +1030,8 @@
         const IAUTO_BUILTIN={
             defaults:{AREA:'TF1',PURPOSE:'DOWN MONITOR',NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',ADHOC_TYPE:'UD_MONITOR',
                 LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:1,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:1,               // 延測 Life Time：排程日-1 ~ 排程日+1
-                ADHOC_LIFE_START_OFFSET_DAY:0,ADHOC_LIFE_END_OFFSET_DAY:1,ADHOC_LIFE_START_OFFSET_NIGHT:0,ADHOC_LIFE_END_OFFSET_NIGHT:1,   // 加測 Life Time：排程日 ~ 排程日+1
-                ADHOC_RETRY_LIFE_START_OFFSET_DAY:-1,ADHOC_RETRY_LIFE_END_OFFSET_DAY:0,   // 加測被拒「超過NC單有效時間」時的備用 Life Time：排程日-1 ~ 排程日
+                ADHOC_LIFE_START_OFFSET_DAY:-1,ADHOC_LIFE_END_OFFSET_DAY:1,ADHOC_LIFE_START_OFFSET_NIGHT:-1,ADHOC_LIFE_END_OFFSET_NIGHT:1,   // 加測 Life Time：排程日-1 ~ 排程日+1（iAUTO 拿測項的排程時刻比對，必須整天落在 Life Time 裡；只給 排程日 ~ 排程日+1 或 排程日-1 ~ 排程日 都會被擋「超過NC單有效時間」）
+                ADHOC_RETRY_LIFE_START_OFFSET_DAY:-2,ADHOC_RETRY_LIFE_END_OFFSET_DAY:2,   // 加測仍被拒「超過NC單有效時間」時的備用 Life Time：再放寬成 排程日-2 ~ 排程日+2
                 CHAMBERS:'A,B,C',   // MONITOR NAME 規則裡的 {CH} 會展開成這些 chamber（確認視窗可臨時取消勾選）
                 COMMENT:'Down monitor',SAME_AS_NEXTRUN:'Y',   // 加測第二頁：COMMENT 固定、按「起始時間與NextRunTime相同」
                 MONITOR_GRACE_PERIOD:'120',                    // 加測第二頁 APPLY 後：Monitor Grace Period (mins) 一律 120（iAUTO 帶出的 300 不在清單裡會被擋）
@@ -1081,7 +1081,7 @@
                 CHILD_EQPID:'',CHECK_EQP_STATUS:'',MONITOR_GRACE_PERIOD:'120',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'Y',NEW_MONITOR_NAME:'',
                 NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',
                 LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:1,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:1,
-                ADHOC_LIFE_START_OFFSET_DAY:0,ADHOC_LIFE_END_OFFSET_DAY:1,ADHOC_LIFE_START_OFFSET_NIGHT:0,ADHOC_LIFE_END_OFFSET_NIGHT:1,CHAMBERS:'A,B,C',
+                ADHOC_LIFE_START_OFFSET_DAY:-1,ADHOC_LIFE_END_OFFSET_DAY:1,ADHOC_LIFE_START_OFFSET_NIGHT:-1,ADHOC_LIFE_END_OFFSET_NIGHT:1,CHAMBERS:'A,B,C',
                 NEW_MONITOR_SUFFIX:'{CH}',NEW_MONITOR_SUFFIX_NOCH:'A'},
             machines:{'SACVD-B10':{AREA:'',EQPTYPE:'SACVD',EQPID:'SACVD-B10',SUBEQPID:''},'NISACVD-B01':{AREA:'',EQPTYPE:'NISACVD',EQPID:'NISACVD-B01',SUBEQPID:''}},
             items:{'XFER':{MONITOR_NAME:''},'5.5K':{MONITOR_NAME:''},'DAILY_PA':{MONITOR_NAME:''}},
@@ -1185,7 +1185,7 @@
             }
             common.style.display='';
             const F=IAUTO_FORMS[action];const {g,defaults}=iautoLookup(_iautoCtx.machine,_iautoCtx.item,action);
-            // Life Time：延測 = 排程日-1 ~ 排程日+1（12/15 → 12/14~12/16）；加測 = 排程日 ~ 排程日+1（12/15 → 12/15~12/16）
+            // Life Time：延測、加測都是 排程日-1 ~ 排程日+1（12/15 → 12/14~12/16）；加測 iAUTO 會拿測項排程時刻比對，排程日要整天落在裡面
             const sfx=(_iautoCtx.shift==='夜')?'_NIGHT':'_DAY';const num=(v,dflt)=>(v==null||v==='')?dflt:Number(v);
             const pre=(action==='adhoc')?'ADHOC_':'';
             const so=num(defaults[pre+'LIFE_START_OFFSET'+sfx],(action==='adhoc')?0:-1),eo=num(defaults[pre+'LIFE_END_OFFSET'+sfx],1);
@@ -1309,9 +1309,9 @@
         function iautoBuildPayloads(action,ctx,by,fields,act,extendJobId){
             act=Object.assign({},act);fields=Object.assign({},fields);
             if(action==='adhoc'){
-                // 備用 Life Time：第二頁 CONFIRM 被 iAUTO 拒絕「超過NC單有效時間」時，背景工具會 RESET 後改用這組日期重做（預設 排程日-1 ~ 排程日）
+                // 備用 Life Time：第二頁 CONFIRM 被 iAUTO 拒絕「超過NC單有效時間」時，背景工具會 RESET 後改用這組日期重做（預設再放寬成 排程日-2 ~ 排程日+2）
                 const {defaults:dd}=iautoLookup(ctx.machine,ctx.item,action);const num=(v,dflt)=>(v==null||v==='')?dflt:Number(v);
-                const d0=new Date(ctx.date+'T00:00:00');const rs=new Date(d0);rs.setDate(d0.getDate()+num(dd.ADHOC_RETRY_LIFE_START_OFFSET_DAY,-1));const re=new Date(d0);re.setDate(d0.getDate()+num(dd.ADHOC_RETRY_LIFE_END_OFFSET_DAY,0));
+                const d0=new Date(ctx.date+'T00:00:00');const rs=new Date(d0);rs.setDate(d0.getDate()+num(dd.ADHOC_RETRY_LIFE_START_OFFSET_DAY,-2));const re=new Date(d0);re.setDate(d0.getDate()+num(dd.ADHOC_RETRY_LIFE_END_OFFSET_DAY,2));
                 fields.RETRY_START_DATE=fmtYMDDash(rs);fields.RETRY_END_DATE=fmtYMDDash(re);
             }
             let actions=[act];

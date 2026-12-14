@@ -1647,30 +1647,31 @@ function Run-Job($claim) {
     # 加測：第二頁 CONFIRM 若被 iAUTO 拒絕「超過NC單有效時間」，回第一頁 RESET，把 Life Time 改成網頁給的備用日期（RETRY_START_DATE ~ RETRY_END_DATE）再做一次
     $lifeRx = [string]$App.subForm.lifeTimeErrorRegex; if (-not $lifeRx) { $lifeRx = '超過NC單有效時間' }
     $script:RetryNote = ''
-    # 同一個排程日已經有加測被擋過「超過NC單有效時間」→ 後面的（不分機台）一開始就用改過的日期，不再先撞一次
+    # 同一個排程日已經有加測靠「改過的 Life Time」送出成功 → 後面的（不分機台）一開始就用那組日期；
+    # 只記成功過的（以前連沒驗證過的也記，結果一筆錯整批跟著錯）
     if (-not $script:LifeTimeFallback) { $script:LifeTimeFallback = @{} }
     $ltKey = [string]$job.date
     $usedFallback = $false
     if ($action -eq 'adhoc' -and $script:LifeTimeFallback.ContainsKey($ltKey)) {
         $fb = $script:LifeTimeFallback[$ltKey]
-        Log ("同排程日先前的加測已改用備用 Life Time（起始日沒有早於排程日 / 被擋「超過NC單有效時間」），直接用 " + $fb.Start + " ~ " + $fb.End) 'Yellow'
+        Log ("同排程日先前的加測用 Life Time " + $fb.Start + " ~ " + $fb.End + " 送出成功，直接沿用") 'Yellow'
         $F['START_DATE'] = $fb.Start; $F['END_DATE'] = $fb.End; $usedFallback = $true
-        $script:RetryNote = "　（Life Time 沿用同日期改過的 " + $fb.Start + " ~ " + $fb.End + "）"
+        $script:RetryNote = "　（Life Time 沿用同排程日成功過的 " + $fb.Start + " ~ " + $fb.End + "）"
     }
-    # 事前判斷：四次實測（排程日 12-16：起始 12-16 被擋、12-15 可以；排程日 12-15：起始 12-15 被擋、12-14 可以）
-    # 規則是「Life Time 起始日要早於排程日」（也就是排程日-1 ~ 排程日），和今天是哪天無關；
-    # 所以起始日 >= 排程日就直接用備用日期，省掉被擋一次再 RESET 重做（約 90 秒）。規則猜錯也沒關係，頂多像以前一樣被擋一次再重做
+    # 事前判斷「超過NC單有效時間」：今天 12 筆實測整理後，iAUTO 是拿測項的排程「時刻」（例如 12-15 19:05）比對 NC 的 Life Time，
+    # 而 Life Time 的起訖不是整日 00:00，所以 起始日 = 排程日（12-15 06:50 被擋）或 結束日 = 排程日（12-15 19:05、21:36 被擋，06:50 沒被擋）都可能出事；
+    # 唯一每次都過的是 排程日-1 ~ 排程日+1（和延測一樣）。這裡把不符合「起始日 < 排程日 < 結束日」的日期直接改掉，省掉被擋一次再 RESET 重做（約 90 秒）
     if ($action -eq 'adhoc' -and -not $usedFallback -and -not $DryRun) {
         try {
             $sd = [DateTime]::ParseExact([string]$F['START_DATE'], 'yyyy-MM-dd', $null)
+            $ed = [DateTime]::ParseExact([string]$F['END_DATE'], 'yyyy-MM-dd', $null)
             $d0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null)
-            if ($sd -ge $d0) {
-                $rs0 = [string]$F['RETRY_START_DATE']; $re0 = [string]$F['RETRY_END_DATE']
-                if (-not $rs0 -or -not $re0) { $rs0 = $d0.AddDays(-1).ToString('yyyy-MM-dd'); $re0 = $d0.ToString('yyyy-MM-dd') }
-                Log ("Life Time 起始日 " + $F['START_DATE'] + " 沒有早於排程日 " + $job.date + "（iAUTO 會擋「超過NC單有效時間」），直接改用 $rs0 ~ $re0") 'Yellow'
+            if ($sd -ge $d0 -or $ed -le $d0) {
+                $rs0 = $(if ($sd -ge $d0) { $d0.AddDays(-1) } else { $sd }).ToString('yyyy-MM-dd')
+                $re0 = $(if ($ed -le $d0) { $d0.AddDays(1) } else { $ed }).ToString('yyyy-MM-dd')
+                Log ("Life Time " + $F['START_DATE'] + " ~ " + $F['END_DATE'] + " 沒有把排程日 " + $job.date + " 整天包在裡面（iAUTO 會擋「超過NC單有效時間」），直接改用 $rs0 ~ $re0") 'Yellow'
                 $F['START_DATE'] = $rs0; $F['END_DATE'] = $re0; $usedFallback = $true
-                $script:LifeTimeFallback[$ltKey] = @{ Start = $rs0; End = $re0 }
-                $script:RetryNote = "　（起始日沒有早於排程日，Life Time 直接用 $rs0 ~ $re0）"
+                $script:RetryNote = "　（Life Time 改用 $rs0 ~ $re0，讓排程日整天落在裡面）"
             }
         } catch { }
     }
@@ -1780,13 +1781,20 @@ function Run-Job($claim) {
         $msg = $_.Exception.Message
         if ($msg -eq $script:CancelMsg) { throw }
         $rs = [string]$F['RETRY_START_DATE']; $re = [string]$F['RETRY_END_DATE']
-        # 網頁沒給備用日期（舊版網頁）就自己算：排程日前一天 ~ 排程日
-        if ((-not $rs -or -not $re) -and $action -eq 'adhoc' -and $msg -match $lifeRx) {
-            try { $d0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null); $rs = $d0.AddDays(-1).ToString('yyyy-MM-dd'); $re = $d0.ToString('yyyy-MM-dd'); Log "工作沒帶備用 Life Time，改用排程日 $($job.date) 算：$rs ~ $re" 'Yellow' } catch { }
+        # 被擋「超過NC單有效時間」：先把同排程日記住的日期作廢（顯然不對了），備用日期要比現在的更寬才有意義；
+        # 網頁沒給備用日期（舊版網頁）或備用的沒比較寬，就自己算：排程日-2 ~ 排程日+2
+        if ($action -eq 'adhoc' -and $msg -match $lifeRx) {
+            $script:LifeTimeFallback.Remove($ltKey)
+            try {
+                $d0 = [DateTime]::ParseExact([string]$job.date, 'yyyy-MM-dd', $null)
+                $cs = [DateTime]::ParseExact([string]$F['START_DATE'], 'yyyy-MM-dd', $null); $ce = [DateTime]::ParseExact([string]$F['END_DATE'], 'yyyy-MM-dd', $null)
+                $wider = $false
+                if ($rs -and $re) { $trs = [DateTime]::ParseExact($rs, 'yyyy-MM-dd', $null); $tre = [DateTime]::ParseExact($re, 'yyyy-MM-dd', $null); $wider = ($trs -le $cs -and $tre -ge $ce -and ($trs -lt $cs -or $tre -gt $ce)) }
+                if (-not $wider) { $rs = [Math]::Min($cs.Ticks, $d0.AddDays(-2).Ticks); $rs = ([DateTime]$rs).ToString('yyyy-MM-dd'); $re = [Math]::Max($ce.Ticks, $d0.AddDays(2).Ticks); $re = ([DateTime]$re).ToString('yyyy-MM-dd'); Log "備用 Life Time 改用更寬的 $rs ~ $re" 'Yellow' }
+            } catch { }
         }
-        $canRetry = ($attempt -eq 1 -and -not $usedFallback -and $action -eq 'adhoc' -and -not $DryRun -and $msg -match $lifeRx -and $rs -and $re)
+        $canRetry = ($attempt -eq 1 -and $action -eq 'adhoc' -and -not $DryRun -and $msg -match $lifeRx -and $rs -and $re)
         if (-not $canRetry) { throw }
-        $script:LifeTimeFallback[$ltKey] = @{ Start = $rs; End = $re }
         Log "iAUTO 拒絕：$msg → 回第一頁 RESET，Life Time 改成 $rs ~ $re 重做一次" 'Yellow'
         Update-Job $id 'running' "Life Time 超過有效時間，RESET 後改成 $rs ~ $re 重做" ''
         Recover-ToFirstPage $scope
@@ -1820,6 +1828,8 @@ function Run-Job($claim) {
     # 延測選到的測項名稱也記進結果（之後加測 XFER 要用同一個 PORT）
     if ($script:PickedNames -and $script:PickedNames.Count -gt 0) { $result.Message = $result.Message + '　延測項目：' + ($script:PickedNames -join ' / ') }
     if ($script:RetryNote) { $result.Message = $result.Message + $script:RetryNote }
+    # 加測靠改過的 Life Time 送出成功 → 記住，同排程日後面的加測直接用（失敗的不記）
+    if ($result.Ok -and $action -eq 'adhoc' -and $script:RetryNote) { $script:LifeTimeFallback[$ltKey] = @{ Start = [string]$F['START_DATE']; End = [string]$F['END_DATE'] } }
     Log ("SUBMIT 結果：" + $(if ($result.Ok) { '成功' } else { '失敗' }) + ' ' + $result.Message) $(if ($result.Ok) { 'Green' } else { 'Red' })
     return $result
 }
