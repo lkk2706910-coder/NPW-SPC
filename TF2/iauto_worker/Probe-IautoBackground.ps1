@@ -23,6 +23,8 @@
 #   第七版：清單只有真的點開得出來（14 個項目長在主視窗內），所以改測「清單開著時」背景選項目的四種方式（PostMessage 點項目 /
 #           SelectionItemPattern / SetValue + Tab / 打字 + Down + Enter），每種 QUERY 驗證；T2 測不開清單純打字 + Down + Enter；
 #           T5 多了真的雙擊對照組；Probe-IautoBackground.cmd 現在預設就帶 -AllowAdd。
+#   第八版：使用者發現焦點在 EQPID 時按 Space 會開清單 → T0s 用四種放焦點方式（PostMessage 點、WM_SETFOCUS、SetFocus、
+#           AttachThreadInput+SetFocus）後送 Space；成功的話後面重開清單都用 Space，完全不需要真的點。T1f 測真的點過之後焦點留不留。
 #
 #   每個測試都是：先把本視窗切到最前面（iAUTO 在背景）→ 用某種方式操作 → 讀 iAUTO 畫面驗證。
 #   方式：uia      = UI Automation 的 pattern（ValuePattern.SetValue / InvokePattern / SelectionItemPattern / ExpandCollapse）
@@ -72,6 +74,18 @@ public static class NpwProbe {
     [DllImport("user32.dll")] public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder s, int n);
     [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr pid);
+    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    // 把本執行緒的輸入佇列接到 iAUTO 的執行緒，直接 SetFocus 到它的視窗（不需要前景），回傳 SetFocus 前的焦點視窗
+    public static IntPtr FocusViaAttach(IntPtr h) {
+        uint tid = GetWindowThreadProcessId(h, IntPtr.Zero); uint me = GetCurrentThreadId();
+        bool att = AttachThreadInput(me, tid, true);
+        IntPtr prev = SetFocus(h);
+        if (att) AttachThreadInput(me, tid, false);
+        return prev;
+    }
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
     public static IntPtr MakeLParam(int x, int y) { return (IntPtr)((y << 16) | (x & 0xFFFF)); }
     // 真的點一下（對照組）：游標移過去按一下再移回原位，前後約 0.2 秒
@@ -364,6 +378,7 @@ function Focus-Probe($el) {
     Log ("    焦點方式 $($script:FocusMode)：iAUTO 前景 $fgBefore → $fgAfter，焦點在目標文字框=" + $(if ($null -eq $onIt) { '讀不到' } else { $onIt })) $(if ($fgAfter -ne $fgBefore) { 'Yellow' } else { 'Gray' })
 }
 $script:FocusMode = 'post'
+$script:SpacePrep = ''
 # 方式 A：取得焦點 → ValuePattern.SetValue → PostMessage Tab 離開
 function Set-ValueAndTab($el, [IntPtr]$h, [string]$v) {
     Focus-Probe $el
@@ -662,10 +677,48 @@ function Select-EqpidItem($el, [string]$value, [string]$how) {
     if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke(); return "InvokePattern（$desc）" }
     return "項目沒有 SelectionItem / Invoke pattern（$desc）"
 }
+# 目前系統焦點元素（UIA FocusedElement）的描述
+function Describe-Focused {
+    try { $f = $AE::FocusedElement; if ($f) { return ($f.Current.ControlType.ProgrammaticName.Replace('ControlType.', '') + ' 「' + $f.Current.Name + '」 id=' + $f.Current.AutomationId + ' class=' + $f.Current.ClassName + ' pid=' + $f.Current.ProcessId) } } catch { }
+    return '讀不到'
+}
+# Space 實驗（使用者說：焦點在 EQPID 時按 Space 會開清單）：用 $prep 指定的方式把焦點放進文字框，再 PostMessage 送 Space，看清單有沒有開
+#   prep = click      PostMessage 點文字框
+#          wmsetfocus SendMessage WM_SETFOCUS 給主視窗（讓 WPF 以為視窗拿到鍵盤焦點）再 PostMessage 點文字框
+#          uia        AutomationElement.SetFocus
+#          attach     AttachThreadInput 後直接 Win32 SetFocus 到主視窗，再 PostMessage 點文字框
+#          none       什麼都不做（焦點可能還留在上一步）
+function Test-SpaceOpen($el, [IntPtr]$h, [string]$label, [string]$prep) {
+    $before = (Get-EqpidListItems $el).Count
+    $pt = Get-Center $el
+    switch ($prep) {
+        'click' { if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false) } }
+        'wmsetfocus' { [void][NpwProbe]::SendMessage($script:MainHwnd, 0x0007, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Milliseconds 150; if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false) } }
+        'uia' { try { $el.SetFocus() } catch { Log "    $label SetFocus 失敗：$($_.Exception.Message)" } }
+        'attach' { $prev = [NpwProbe]::FocusViaAttach($script:MainHwnd); Log ("    $label AttachThreadInput+SetFocus：之前焦點視窗=" + [NpwProbe]::Describe($prev) + "，現在 GetFocus=" + [NpwProbe]::Describe([NpwProbe]::GetFocus())); Start-Sleep -Milliseconds 150; if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false) } }
+        default { }
+    }
+    Start-Sleep -Milliseconds 300
+    $fgNow = Test-Fg
+    $focused = Describe-Focused
+    Post-Key $h 0x20 $false
+    $opened = Wait-Until { (Get-EqpidListItems $el).Count -gt $before } 4
+    $n = (Get-EqpidListItems $el).Count
+    $v = Get-ElementValue $el
+    Save-Region $el "$label`_space_$prep"
+    Result "$label 焦點方式 $prep + PostMessage Space 開清單" $opened ("清單 $before → $n 項，畫面值「$v」，iAUTO 在前景=$fgNow，焦點元素=$focused")
+    if ($n -gt 0) { $script:ListOpenedBy = "Space（焦點方式 $prep）" }
+    return $opened
+}
 # 在背景把 EQPID 下拉清單開一次（RESET → NEW 之後清單還沒載入，直接填會被清掉）
 # 依序試：下拉鈕 InvokePattern / 下拉鈕 PostMessage 點擊 / F4 / Alt+Down / 祖先 ExpandCollapse / 最後對照組：真的點一下下拉鈕（游標會動 0.2 秒）
 # 開了就送 Esc 關掉，回傳用到的方式；$script:ListOpenedBy 記最後一次成功方式
 function Open-EqpidList($el, [IntPtr]$h, [string]$label, [bool]$keepOpen = $false, [bool]$realOnly = $false) {
+    # T0s 已證明 Space 開得出來時，重開一律先用 Space（同一種放焦點方式）
+    if ($realOnly -and $script:SpacePrep) {
+        if (Test-SpaceOpen $el $h $label $script:SpacePrep) { if (-not $keepOpen) { Post-Key $h 0x1B; Start-Sleep -Milliseconds 400 }; return "Space（焦點方式 $($script:SpacePrep)）" }
+        Log "    $label Space 這次沒開出來，改真的點" 'Yellow'
+    }
     $btn = $null; try { $btn = Find-RowButton $win $el } catch { }
     Log ("  $label EQPID 下拉鈕：" + $(if ($btn) { '找到 ' + $btn.Current.ControlType.ProgrammaticName.Replace('ControlType.', '') + ' 「' + $btn.Current.Name + '」 id=' + $btn.Current.AutomationId + ' class=' + $btn.Current.ClassName + ' patterns=' + (Pats $btn) } else { '找不到' }))
     $expanders = @(); if (-not $realOnly) { $expanders = Dump-Ancestors $el $label; [void](Dump-Lists $win $el "$label 開始前" $true) }
@@ -748,8 +801,18 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
     # ---- 關鍵字先填好（SetValue + Tab 四次實驗都 PASS），後面每次 QUERY 都用同一個關鍵字 ----
     $script:FocusMode = 'post'
     try { Set-ValueAndTab $qEdit $hM $Keyword; $now = Get-ElementValue $qEdit; Result 'T0k MONITOR NAME 關鍵字：SetValue + PostMessage Tab' ($now.Trim() -eq $Keyword) "畫面值「$now」" } catch { Result 'T0k MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $false $_.Exception.Message }
+    # ---- T0s：Space 開清單實驗（使用者：焦點在 EQPID 時按 Space 會開）——四種放焦點的方式，開了就留著 ----
+    $spaceHow = ''
+    foreach ($prep in @('click', 'wmsetfocus', 'uia', 'attach')) {
+        [void](Ensure-Background)
+        if (Test-SpaceOpen $qEqp $hE 'T0s' $prep) { $spaceHow = "Space（焦點方式 $prep）"; $script:SpacePrep = $prep; break }
+        # 沒開：可能 Space 打進了文字框，清掉
+        try { $vp0 = $null; if ($qEqp.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp0)) { if ([string]$vp0.Current.Value -match '^\s+$') { $vp0.SetValue('') } } } catch { }
+    }
+    Result 'T0s 背景用 Space 開得出 EQPID 清單' ($spaceHow -ne '') $(if ($spaceHow) { $spaceHow } else { '四種放焦點方式都沒開出清單（焦點沒進文字框，或 Space 在背景不被當成按鍵）' })
     # ---- T0b：把清單開起來（背景方式全部試一次做紀錄，最後真的點一下；開了就留著不送 Esc）----
-    $openHow = Open-EqpidList $qEqp $hE 'T0b' $true $false
+    if ($spaceHow) { $openHow = $spaceHow; $script:ListOpenedBy = $spaceHow }
+    else { $openHow = Open-EqpidList $qEqp $hE 'T0b' $true $false }
     $bgOpen = ($openHow -ne '' -and $openHow -notmatch '^真的點')
     Result 'T0b EQPID 下拉清單用背景方式開得起來' $bgOpen $(if ($bgOpen) { "用 $openHow" } elseif ($openHow) { '背景方式都沒開出清單，只有「真的點下拉鈕」開得出來' } else { '所有方式（含真的點一下）都沒偵測到清單' })
     # QUERY 驗證：有列、全是這台機台、沒有錯誤視窗
@@ -832,6 +895,20 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
                 Result 'T1e2 iAUTO 在背景、清單開著：PostMessage 點項目' ($now.Trim() -eq $Eqpid) "$r；畫面值「$now」"
                 if ((Get-EqpidListItems $qEqp).Count -gt 0) { Post-Key $hE 0x1B; Start-Sleep -Milliseconds 400 }
             }
+        }
+    }
+    # ---- T1f：真的點過之後（焦點理論上留在 EQPID）、iAUTO 在背景、清單關著：直接送 Space 開不開？再測 Tab 走開、Shift+Tab 走回來、Space ----
+    if ($openHow -and -not $script:SpacePrep) {
+        [void](Ensure-Background)
+        if ((Get-EqpidListItems $qEqp).Count -gt 0) { Post-Key $hE 0x1B; Start-Sleep -Milliseconds 400 }
+        $f1 = Test-SpaceOpen $qEqp $hE 'T1f' 'none'
+        if ($f1) {
+            Post-Key $hE 0x1B; Start-Sleep -Milliseconds 400
+            Post-Key $hE 0x09; Start-Sleep -Milliseconds 300
+            [NpwProbe]::PostKey($hE, 0x10, $false) | Out-Null   # Shift（WPF 看真實鍵盤狀態，這個多半沒用，只是記錄）
+            Post-Key $hE 0x09; Start-Sleep -Milliseconds 300
+            $f2 = Test-SpaceOpen $qEqp $hE 'T1f2（Tab 走開再回來）' 'none'
+            if ($f2) { Post-Key $hE 0x1B; Start-Sleep -Milliseconds 400 }
         }
     }
     # ---- T2：完全不用真的點 —— 清空 + WM_CHAR 打字 + Down + Enter（看打字本身會不會把清單叫出來）----
