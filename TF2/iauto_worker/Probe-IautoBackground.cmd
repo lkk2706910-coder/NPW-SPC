@@ -1,6 +1,7 @@
 @echo off
-rem Background-input experiment: which ways of filling / selecting still work while iAUTO is NOT the foreground window.
-rem Open iAUTO on "NPW Customization extend", press NEW, keep Create NC Action empty, then run this.
-rem Extra args are passed through, e.g.  Probe-IautoBackground.cmd -Eqpid NISACVD-B01 -Keyword _DAILY_ -AllowAdd
-powershell -STA -NoProfile -ExecutionPolicy Bypass -File "%~dp0Probe-IautoBackground.ps1" %*
+rem Background-input probe for iAUTO. Prepare: open Full Auto > NPW Customization extend page, press RESET then NEW, leave EQPID empty.
+rem Runs every test including Query ADD / double-click (same as -Add): leaves one row in Create NC Action, press RESET afterwards. Never SUBMITs.
+rem The probe moves the mouse for ~0.2 s a few times (real click on the EQPID dropdown button as control group) and restores it.
+rem No pushd (see Start-NpwWorker.cmd): %~dp0 is this folder, UNC paths work as-is.
+powershell -STA -NoProfile -ExecutionPolicy Bypass -File "%~dp0Probe-IautoBackground.ps1" -AllowAdd %*
 pause

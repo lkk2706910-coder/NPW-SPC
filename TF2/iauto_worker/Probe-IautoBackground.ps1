@@ -20,6 +20,9 @@
 #   第六版：-ManualOpen（Probe-IautoBackground-Manual.cmd）：倒數 10 秒請使用者自己點開 EQPID 清單，然後把同程序視窗和
 #           文字框下方所有元素整棵印出來、存截圖，看清單在 UIA 裡到底長什麼樣；每次開清單嘗試後也會把 EQPID 附近畫面存到
 #           probe_shots\*.png（請連同 iauto_bg_probe.txt 一起貼）。
+#   第七版：清單只有真的點開得出來（14 個項目長在主視窗內），所以改測「清單開著時」背景選項目的四種方式（PostMessage 點項目 /
+#           SelectionItemPattern / SetValue + Tab / 打字 + Down + Enter），每種 QUERY 驗證；T2 測不開清單純打字 + Down + Enter；
+#           T5 多了真的雙擊對照組；Probe-IautoBackground.cmd 現在預設就帶 -AllowAdd。
 #
 #   每個測試都是：先把本視窗切到最前面（iAUTO 在背景）→ 用某種方式操作 → 讀 iAUTO 畫面驗證。
 #   方式：uia      = UI Automation 的 pattern（ValuePattern.SetValue / InvokePattern / SelectionItemPattern / ExpandCollapse）
@@ -76,6 +79,15 @@ public static class NpwProbe {
         POINT old; GetCursorPos(out old);
         SetCursorPos(x, y); System.Threading.Thread.Sleep(60);
         mouse_event(0x02, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40); mouse_event(0x04, 0, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(80); SetCursorPos(old.X, old.Y);
+    }
+    // 真的雙擊一下（對照組）
+    public static void RealDbl(int x, int y) {
+        POINT old; GetCursorPos(out old);
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(60);
+        mouse_event(0x02, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); mouse_event(0x04, 0, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(90);
+        mouse_event(0x02, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); mouse_event(0x04, 0, 0, 0, UIntPtr.Zero);
         System.Threading.Thread.Sleep(80); SetCursorPos(old.X, old.Y);
     }
     // 從頂層視窗往下找座標（螢幕座標）所在的最深子視窗；不管別的程式有沒有蓋在上面
@@ -345,7 +357,8 @@ function Focus-Probe($el) {
     else { $pt = Get-Center $el; if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false) } else { try { $el.SetFocus() } catch { } } }
     Start-Sleep -Milliseconds 200
     $fgAfter = ([NpwProbe]::GetForegroundWindow() -eq $script:MainHwnd)
-    if ($fgAfter -ne $fgBefore) { Log ("    焦點方式 $($script:FocusMode)：iAUTO 前景 $fgBefore → $fgAfter") 'Yellow' }
+    $onIt = $null; try { $f = $AE::FocusedElement; if ($f) { $onIt = [System.Windows.Automation.Automation]::Compare($f, $el) } } catch { }
+    Log ("    焦點方式 $($script:FocusMode)：iAUTO 前景 $fgBefore → $fgAfter，焦點在目標文字框=" + $(if ($null -eq $onIt) { '讀不到' } else { $onIt })) $(if ($fgAfter -ne $fgBefore) { 'Yellow' } else { 'Gray' })
 }
 $script:FocusMode = 'post'
 # 方式 A：取得焦點 → ValuePattern.SetValue → PostMessage Tab 離開
@@ -594,18 +607,70 @@ function Dump-Ancestors($el, [string]$label) {
     }
     return ,$found
 }
+# 清單項目的文字：Name 不是 System.Data.DataRowView 之類就用 Name，否則把底下 Text / Edit 的文字串起來
+function Get-ItemText($e) {
+    $nm = ''; try { $nm = [string]$e.Current.Name } catch { }
+    if ($nm -and $nm -notmatch '^System\.') { return $nm.Trim() }
+    $parts = @()
+    try { foreach ($t in $e.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { try { $ct = $t.Current.ControlType.ProgrammaticName; if ($ct -match 'Text|Edit') { $v = [string]$t.Current.Name; if (-not $v) { $vp = $null; if ($t.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { $v = [string]$vp.Current.Value } }; if ($v.Trim()) { $parts += $v.Trim() } } } catch { } } } catch { }
+    return ($parts -join ' | ')
+}
+# 現在開著的 EQPID 清單項目（主視窗內、文字框下方 400px 內的 ListItem / DataItem，或同程序 Popup 裡的）：回傳 @{ Text; El } 陣列
+function Get-EqpidListItems($el) {
+    $out = @()
+    $ar = $null; try { $ar = $el.Current.BoundingRectangle } catch { }
+    $roots = @(Get-ProcessPopups $win) + @($win)
+    foreach ($r in $roots) {
+        $inMain = ($r -eq $win)
+        try {
+            foreach ($e in $r.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                try {
+                    if ($e.Current.ControlType.ProgrammaticName -notmatch 'ListItem|DataItem') { continue }
+                    if ($e.Current.IsOffscreen) { continue }
+                    if ($inMain -and $ar) {
+                        $b = $e.Current.BoundingRectangle
+                        if ($b.Top -lt $ar.Bottom - 5 -or $b.Top -gt $ar.Bottom + 400 -or $b.Right -lt $ar.Left - 50 -or $b.Left -gt $ar.Right + 300) { continue }
+                    }
+                    $out += @{ Text = (Get-ItemText $e); El = $e }
+                } catch { }
+            }
+        } catch { }
+    }
+    return ,$out
+}
+# 在開著的清單裡選 $value：$how = 'post'（PostMessage 點項目中心）或 'uia'（SelectionItemPattern.Select，沒有就 InvokePattern）；回傳做了什麼
+function Select-EqpidItem($el, [string]$value, [string]$how) {
+    $items = Get-EqpidListItems $el
+    $hit = $null
+    foreach ($it in $items) { if ($it.Text -eq $value) { $hit = $it; break } }
+    if (-not $hit) { foreach ($it in $items) { if ($it.Text -match ('(^|\|\s*)' + [regex]::Escape($value) + '(\s*\||$)')) { $hit = $it; break } } }
+    if (-not $hit) { return ("清單 " + $items.Count + " 項裡沒有「$value」") }
+    $e = $hit.El
+    $desc = $e.Current.ControlType.ProgrammaticName.Replace('ControlType.', '') + ' class=' + $e.Current.ClassName + ' patterns=' + (Pats $e)
+    if ($how -eq 'post') {
+        $pt = Get-Center $e
+        if (-not $pt) { return "項目「$value」不在畫面上" }
+        $hc = [NpwProbe]::PostClick((Get-TopHwnd $e), $pt.X, $pt.Y, $false)
+        return ("PostMessage 點「$value」（$desc）送到 " + [NpwProbe]::Describe($hc))
+    }
+    $si = $null; $ip = $null
+    if ($e.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$si)) { $si.Select(); Start-Sleep -Milliseconds 300; if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke(); return "SelectionItemPattern.Select + InvokePattern（$desc）" }; return "SelectionItemPattern.Select（$desc）" }
+    if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke(); return "InvokePattern（$desc）" }
+    return "項目沒有 SelectionItem / Invoke pattern（$desc）"
+}
 # 在背景把 EQPID 下拉清單開一次（RESET → NEW 之後清單還沒載入，直接填會被清掉）
 # 依序試：下拉鈕 InvokePattern / 下拉鈕 PostMessage 點擊 / F4 / Alt+Down / 祖先 ExpandCollapse / 最後對照組：真的點一下下拉鈕（游標會動 0.2 秒）
 # 開了就送 Esc 關掉，回傳用到的方式；$script:ListOpenedBy 記最後一次成功方式
-function Open-EqpidList($el, [IntPtr]$h, [string]$label) {
+function Open-EqpidList($el, [IntPtr]$h, [string]$label, [bool]$keepOpen = $false, [bool]$realOnly = $false) {
     $btn = $null; try { $btn = Find-RowButton $win $el } catch { }
     Log ("  $label EQPID 下拉鈕：" + $(if ($btn) { '找到 ' + $btn.Current.ControlType.ProgrammaticName.Replace('ControlType.', '') + ' 「' + $btn.Current.Name + '」 id=' + $btn.Current.AutomationId + ' class=' + $btn.Current.ClassName + ' patterns=' + (Pats $btn) } else { '找不到' }))
-    $expanders = Dump-Ancestors $el $label
-    [void](Dump-Lists $win $el "$label 開始前" $true)
+    $expanders = @(); if (-not $realOnly) { $expanders = Dump-Ancestors $el $label; [void](Dump-Lists $win $el "$label 開始前" $true) }
     $ways = @()
-    if ($btn) { $ways += 'invoke'; $ways += 'click' }
-    $ways += 'f4'; $ways += 'altdown'
-    if ($expanders.Count -gt 0) { $ways += 'expand' }
+    if (-not $realOnly) {
+        if ($btn) { $ways += 'invoke'; $ways += 'click' }
+        $ways += 'f4'; $ways += 'altdown'
+        if ($expanders.Count -gt 0) { $ways += 'expand' }
+    }
     if ($btn) { $ways += 'real' }
     foreach ($way in $ways) {
         $before = Dump-Lists $win $el $label $false
@@ -628,6 +693,7 @@ function Open-EqpidList($el, [IntPtr]$h, [string]$label) {
         Log ("    $label $how → 清單項目 $before → $items，Expanded=$exp，iAUTO 在前景：操作前=$fg0 操作後=" + (Test-Fg))
         if ($opened -or $exp) {
             $script:ListOpenedBy = $how
+            if ($keepOpen) { Log "    $label 清單留著不關"; return $how }
             Post-Key $h 0x1B; Start-Sleep -Milliseconds 500
             Log ("    $label 已送 Esc 關清單，項目數=" + (Dump-Lists $win $el $label $false))
             return $how
@@ -662,59 +728,154 @@ function Run-Query([string]$label) {
 }
 function Test-AllMatch($names, [string]$rx) { if (-not $names -or $names.Count -eq 0) { return $false }; return (@($names | Where-Object { $_ -notmatch $rx }).Count -eq 0) }
 
-# ===== T1 + T2 + T3：Query 區 EQPID / MONITOR NAME 用兩種背景方式填，各 QUERY 一次，由結果驗證 iAUTO 有沒有真的認 =====
-#   方式 A：ValuePattern.SetValue + PostMessage Tab（第一版實驗 EQPID 用這個成功）
-#   方式 B：SetValue('') 清空 + PostMessage 只送 WM_CHAR 打字 + Tab（第一版送 KEYDOWN 會被 WPF 再翻譯一次而打兩遍，這版只送 WM_CHAR）
+# ===== T1 + T2：Query 區 EQPID 怎麼在背景「選到項目」（不只是填文字）=====
+#   第六版結論：清單只有真的點下拉鈕開得出來（14 個 NISACVD 項目長在主視窗內、文字框下方）；清單關著時 SetValue + Tab 文字留得住
+#   但 QUERY 跳「EqpId is not null」= 沒選到項目。所以這版測：清單開著（真的點一下、不送 Esc）時，用背景方式選項目：
+#   T1a PostMessage 點清單項目 / T1b 項目 SelectionItemPattern / T1c SetValue + Tab；每種都 QUERY 驗證（有列、沒錯誤視窗才算）。
+#   T2 不用真的點：清空 + WM_CHAR 打字（看打字會不會自己把清單打開）+ Down + Enter → QUERY。
 $rows = 0
+$script:EqpidMethod = ''
 if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
     $hE = Get-KeyTarget $qEqp; $hM = Get-KeyTarget $qEdit
     Log ("  鍵盤目標 hwnd=" + [NpwProbe]::Describe($hM))
-    # ---- T0b：先在背景把 EQPID 清單開一次（RESET → NEW 後清單沒載入，填了會被清掉）----
     [void](Ensure-Background)
     $script:ListOpenedBy = ''
-    if ($ManualOpen) { Manual-OpenDump $qEqp $hE } else { Log 'T0c（手動開清單傾印）未執行：要看清單在 UIA 裡長什麼樣請用 Probe-IautoBackground-Manual.cmd' }
-    $openHow = Open-EqpidList $qEqp $hE 'T0b'
-    $bgOpen = ($openHow -ne '' -and $openHow -notmatch '^真的點')
-    Result 'T0b EQPID 下拉清單用背景方式開得起來' $bgOpen $(if ($bgOpen) { "用 $openHow" } elseif ($openHow) { "背景方式都沒開出清單，只有「真的點下拉鈕」開得出來" } else { '所有方式（含真的點一下）都沒偵測到清單，可能清單 UIA 看不到；看上面的「同程序視窗 / 主視窗內容器」診斷' })
-    # ---- 方式 A（焦點用 PostMessage 點擊）----
-    [void](Ensure-Background)
-    $okA1 = $false; $okA2 = $false
+    if ($ManualOpen) { Manual-OpenDump $qEqp $hE }
+    # ---- 關鍵字先填好（SetValue + Tab 四次實驗都 PASS），後面每次 QUERY 都用同一個關鍵字 ----
     $script:FocusMode = 'post'
-    try { Set-ValueAndTab $qEqp $hE $Eqpid; $now = Get-ElementValue $qEqp; $okA1 = ($now.Trim() -eq $Eqpid); Result 'T1a EQPID：SetValue + PostMessage Tab（焦點用 PostMessage 點擊）' $okA1 "畫面值「$now」（之前開清單：$(if ($openHow) { $openHow } else { '無' })）" } catch { Result 'T1a EQPID：SetValue + PostMessage Tab' $false $_.Exception.Message }
-    # 沒填進去：改用 SetFocus 取焦點再試（第三次實驗成功的做法）
-    if (-not $okA1) {
+    try { Set-ValueAndTab $qEdit $hM $Keyword; $now = Get-ElementValue $qEdit; Result 'T0k MONITOR NAME 關鍵字：SetValue + PostMessage Tab' ($now.Trim() -eq $Keyword) "畫面值「$now」" } catch { Result 'T0k MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $false $_.Exception.Message }
+    # ---- T0b：把清單開起來（背景方式全部試一次做紀錄，最後真的點一下；開了就留著不送 Esc）----
+    $openHow = Open-EqpidList $qEqp $hE 'T0b' $true $false
+    $bgOpen = ($openHow -ne '' -and $openHow -notmatch '^真的點')
+    Result 'T0b EQPID 下拉清單用背景方式開得起來' $bgOpen $(if ($bgOpen) { "用 $openHow" } elseif ($openHow) { '背景方式都沒開出清單，只有「真的點下拉鈕」開得出來' } else { '所有方式（含真的點一下）都沒偵測到清單' })
+    # QUERY 驗證：有列、全是這台機台、沒有錯誤視窗
+    function Test-QueryOk($q, [string]$eqp) { return ($q.Rows -gt 0 -and $q.Dialogs -eq 0 -and (Test-AllMatch $q.Names ('^' + [regex]::Escape($eqp)))) }
+    $done = $false
+    if ($openHow) {
+        $items = Get-EqpidListItems $qEqp
+        Log ("  清單項目 " + $items.Count + " 個：" + (($items | ForEach-Object { $_.Text } | Select-Object -First 16) -join ' / '))
+        # ---- T1a：PostMessage 點清單裡的項目 ----
+        $r = Select-EqpidItem $qEqp $Eqpid 'post'
+        Start-Sleep -Milliseconds 600
+        $now = Get-ElementValue $qEqp
+        Save-Region $qEqp 'T1a_after_click_item'
+        Result 'T1a 清單開著：PostMessage 點清單項目' ($now.Trim() -eq $Eqpid) ("$r；畫面值「$now」；清單剩 " + (Get-EqpidListItems $qEqp).Count + ' 項')
+        $qa = Run-Query 'T1a-q'
+        $ok = Test-QueryOk $qa $Eqpid
+        Result 'T1a-q QUERY 認了 EQPID（有列、全是這台、沒錯誤視窗）' $ok "$($qa.Rows) 列，EQPID「$Eqpid」"
+        if ($ok) { $done = $true; $script:EqpidMethod = 'postItem'; $rows = $qa.Rows }
+        # ---- T1b：項目 SelectionItemPattern.Select（＋ Tab 離開）----
+        if (-not $done) {
+            [void](Ensure-Background)
+            $o2 = Open-EqpidList $qEqp $hE 'T1b' $true $true
+            if ($o2) {
+                $r = Select-EqpidItem $qEqp $Eqpid 'uia'
+                Start-Sleep -Milliseconds 600
+                $now = Get-ElementValue $qEqp
+                Result 'T1b 清單開著：項目 SelectionItemPattern / InvokePattern' ($now.Trim() -eq $Eqpid) ("$r；畫面值「$now」；清單剩 " + (Get-EqpidListItems $qEqp).Count + ' 項')
+                if ((Get-EqpidListItems $qEqp).Count -gt 0) { Post-Key $hE 0x09; Start-Sleep -Milliseconds 600; Log ("    清單還開著，送 Tab 後剩 " + (Get-EqpidListItems $qEqp).Count + " 項，畫面值「" + (Get-ElementValue $qEqp) + "」") }
+                $qb = Run-Query 'T1b-q'
+                $ok = Test-QueryOk $qb $Eqpid
+                Result 'T1b-q QUERY 認了 EQPID' $ok "$($qb.Rows) 列"
+                if ($ok) { $done = $true; $script:EqpidMethod = 'uiaItem'; $rows = $qb.Rows }
+            } else { Result 'T1b 清單開著：項目 SelectionItemPattern' $false '清單開不起來' }
+        }
+        # ---- T1c：清單開著時 SetValue + Tab（第三次實驗的成功情境可能就是這樣）----
+        if (-not $done) {
+            [void](Ensure-Background)
+            $o3 = Open-EqpidList $qEqp $hE 'T1c' $true $true
+            if ($o3) {
+                $n0 = (Get-EqpidListItems $qEqp).Count
+                Set-ValueAndTab $qEqp $hE $Eqpid
+                $now = Get-ElementValue $qEqp
+                Result 'T1c 清單開著：SetValue + PostMessage Tab' ($now.Trim() -eq $Eqpid) ("畫面值「$now」；清單 $n0 → " + (Get-EqpidListItems $qEqp).Count + ' 項')
+                $qc = Run-Query 'T1c-q'
+                $ok = Test-QueryOk $qc $Eqpid
+                Result 'T1c-q QUERY 認了 EQPID' $ok "$($qc.Rows) 列"
+                if ($ok) { $done = $true; $script:EqpidMethod = 'setValueOpen'; $rows = $qc.Rows }
+            } else { Result 'T1c 清單開著：SetValue + Tab' $false '清單開不起來' }
+        }
+        # ---- T1d：清單開著時 WM_CHAR 打字（清單會過濾）+ Down + Enter ----
+        if (-not $done) {
+            [void](Ensure-Background)
+            $o4 = Open-EqpidList $qEqp $hE 'T1d' $true $true
+            if ($o4) {
+                Clear-Edit $qEqp; Post-Text $hE $Eqpid; Start-Sleep -Milliseconds 1000
+                $n1 = (Get-EqpidListItems $qEqp).Count
+                Post-Key $hE 0x28; Start-Sleep -Milliseconds 300; Post-Key $hE 0x0D; Start-Sleep -Milliseconds 600
+                $now = Get-ElementValue $qEqp
+                Result 'T1d 清單開著：WM_CHAR 打字 + Down + Enter' ($now.Trim() -eq $Eqpid) ("打字後清單 $n1 項；畫面值「$now」")
+                $qd = Run-Query 'T1d-q'
+                $ok = Test-QueryOk $qd $Eqpid
+                Result 'T1d-q QUERY 認了 EQPID' $ok "$($qd.Rows) 列"
+                if ($ok) { $done = $true; $script:EqpidMethod = 'typeDownEnterOpen'; $rows = $qd.Rows }
+            }
+        }
+    } else { Log '  清單開不起來，T1 略過' 'Yellow' }
+    if (-not $done) { [void](Close-ProbeDialogs $win 'T1-end'); if ((Get-EqpidListItems $qEqp).Count -gt 0) { Post-Key $hE 0x1B; Start-Sleep -Milliseconds 400 } }
+    # ---- T1e：真的點開清單後把焦點還給使用者（本視窗拉回前面），清單會不會因此關掉 ----
+    if ($openHow) {
+        $o5 = Open-EqpidList $qEqp $hE 'T1e' $true $true
+        if ($o5) {
+            $con = [NpwProbe]::GetConsoleWindow(); $okFg = $false
+            if ($con -ne [IntPtr]::Zero) { $okFg = [NpwProbe]::SetForegroundWindow($con); Start-Sleep -Milliseconds 500 }
+            $still = (Get-EqpidListItems $qEqp).Count
+            Result 'T1e 真的點開清單後把本視窗拉回前面，清單還開著' ($still -gt 0) ("SetForegroundWindow=$okFg，iAUTO 在前景=" + (Test-Fg) + "，清單剩 $still 項")
+            if ($still -gt 0) {
+                # 清單還開著而 iAUTO 已在背景：此時 PostMessage 點項目還選得到嗎
+                $r = Select-EqpidItem $qEqp $Eqpid 'post'; Start-Sleep -Milliseconds 600
+                $now = Get-ElementValue $qEqp
+                Result 'T1e2 iAUTO 在背景、清單開著：PostMessage 點項目' ($now.Trim() -eq $Eqpid) "$r；畫面值「$now」"
+                if ((Get-EqpidListItems $qEqp).Count -gt 0) { Post-Key $hE 0x1B; Start-Sleep -Milliseconds 400 }
+            }
+        }
+    }
+    # ---- T2：完全不用真的點 —— 清空 + WM_CHAR 打字 + Down + Enter（看打字本身會不會把清單叫出來）----
+    [void](Ensure-Background)
+    $script:FocusMode = 'post'
+    Focus-Probe $qEqp
+    Clear-Edit $qEqp; Post-Text $hE $Eqpid2; Start-Sleep -Milliseconds 1200
+    $n2 = (Get-EqpidListItems $qEqp).Count
+    Save-Region $qEqp 'T2a_after_typing'
+    Log ("  T2a 打字「$Eqpid2」後：畫面值「" + (Get-ElementValue $qEqp) + "」，清單 $n2 項，iAUTO 在前景=" + (Test-Fg))
+    Post-Key $hE 0x28; Start-Sleep -Milliseconds 300; Post-Key $hE 0x0D; Start-Sleep -Milliseconds 700
+    $now = Get-ElementValue $qEqp
+    Result 'T2a 不開清單：WM_CHAR 打字 + Down + Enter' ($now.Trim() -eq $Eqpid2) "畫面值「$now」（打字後清單 $n2 項）"
+    if ($now.Trim() -eq $Eqpid2) {
+        $q2 = Run-Query 'T2a-q'
+        $ok = Test-QueryOk $q2 $Eqpid2
+        Result 'T2a-q QUERY 認了 EQPID' $ok "$($q2.Rows) 列，EQPID「$Eqpid2」"
+        if ($ok -and -not $script:EqpidMethod) { $script:EqpidMethod = 'typeDownEnter' }
+        if ($ok) { $rows = $q2.Rows }
+    } else {
+        # 打字沒留住：焦點可能沒在文字框，改 SetFocus 再試一次（會把 iAUTO 叫到前面，只為確認原因）
         $script:FocusMode = 'uia'
-        try { Set-ValueAndTab $qEqp $hE $Eqpid; $now = Get-ElementValue $qEqp; $okA1 = ($now.Trim() -eq $Eqpid); Result 'T1a2 EQPID：SetValue + Tab（焦點用 SetFocus）' $okA1 "畫面值「$now」" } catch { Result 'T1a2 EQPID：SetValue + Tab（焦點用 SetFocus）' $false $_.Exception.Message }
+        Focus-Probe $qEqp
+        Clear-Edit $qEqp; Post-Text $hE $Eqpid2; Start-Sleep -Milliseconds 1200
+        $n3 = (Get-EqpidListItems $qEqp).Count
+        Post-Key $hE 0x28; Start-Sleep -Milliseconds 300; Post-Key $hE 0x0D; Start-Sleep -Milliseconds 700
+        $now = Get-ElementValue $qEqp
+        Result 'T2a2 不開清單（焦點用 SetFocus）：WM_CHAR 打字 + Down + Enter' ($now.Trim() -eq $Eqpid2) "畫面值「$now」（打字後清單 $n3 項）"
+        if ($now.Trim() -eq $Eqpid2) { $q3 = Run-Query 'T2a2-q'; $ok = Test-QueryOk $q3 $Eqpid2; Result 'T2a2-q QUERY 認了 EQPID' $ok "$($q3.Rows) 列"; if ($ok) { $rows = $q3.Rows; if (-not $script:EqpidMethod) { $script:EqpidMethod = 'typeDownEnterUiaFocus' } } }
+        $script:FocusMode = 'post'
     }
-    # 還是沒有：再開一次清單（含真的點一下）後重填，驗證「清單有沒有載入」是不是關鍵
-    if (-not $okA1) {
-        $openHow2 = Open-EqpidList $qEqp $hE 'T1a3'
-        try { Set-ValueAndTab $qEqp $hE $Eqpid; $now = Get-ElementValue $qEqp; $okA1 = ($now.Trim() -eq $Eqpid); Result 'T1a3 EQPID：開清單後再 SetValue + Tab' $okA1 "畫面值「$now」（開清單方式：$(if ($openHow2) { $openHow2 } else { '沒開出來' })）" } catch { Result 'T1a3 EQPID：開清單後再 SetValue + Tab' $false $_.Exception.Message }
-    }
-    Save-Region $qEqp 'T1a_after'
-    if ($okA1) { Log ("  → EQPID 填得進去時的條件：焦點方式=$($script:FocusMode)，最後一次開清單方式=" + $(if ($script:ListOpenedBy) { $script:ListOpenedBy } else { '無' })) 'Green' }
-    try { Set-ValueAndTab $qEdit $hM $Keyword; $now = Get-ElementValue $qEdit; $okA2 = ($now.Trim() -eq $Keyword); Result 'T1b MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $okA2 "畫面值「$now」" } catch { Result 'T1b MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $false $_.Exception.Message }
-    $qa = Run-Query 'T1c'
-    Result 'T1c 方式 A 後 QUERY：結果全是這台機台（iAUTO 認了 EQPID）' (Test-AllMatch $qa.Names ('^' + [regex]::Escape($Eqpid))) "$($qa.Rows) 列，EQPID「$Eqpid」"
-    Result 'T1d 方式 A 後 QUERY：結果全含關鍵字（iAUTO 認了 MONITOR NAME）' (Test-AllMatch $qa.Names ([regex]::Escape($Keyword))) "$($qa.Rows) 列，關鍵字「$Keyword」"
-    # ---- 方式 B（換另一台機台 / 另一個關鍵字，結果才分得出是不是這次填的）----
-    [void](Ensure-Background)
-    $okB1 = $false; $okB2 = $false
-    try { Type-ValueAndTab $qEqp $hE $Eqpid2; $now = Get-ElementValue $qEqp; $okB1 = ($now.Trim() -eq $Eqpid2); Result 'T2a EQPID：清空 + PostMessage WM_CHAR 打字 + Tab' $okB1 "畫面值「$now」" } catch { Result 'T2a EQPID：清空 + PostMessage WM_CHAR 打字 + Tab' $false $_.Exception.Message }
-    if (-not $okB1) {
-        $openHow3 = Open-EqpidList $qEqp $hE 'T2a2'
-        try { Type-ValueAndTab $qEqp $hE $Eqpid2; $now = Get-ElementValue $qEqp; $okB1 = ($now.Trim() -eq $Eqpid2); Result 'T2a2 EQPID：開清單後再 WM_CHAR 打字 + Tab' $okB1 "畫面值「$now」（開清單方式：$openHow3）" } catch { Result 'T2a2 EQPID：開清單後再 WM_CHAR 打字 + Tab' $false $_.Exception.Message }
-    }
-    try { Type-ValueAndTab $qEdit $hM $Keyword2; $now = Get-ElementValue $qEdit; $okB2 = ($now.Trim() -eq $Keyword2); Result 'T2b MONITOR NAME 關鍵字：清空 + PostMessage WM_CHAR 打字 + Tab' $okB2 "畫面值「$now」" } catch { Result 'T2b MONITOR NAME 關鍵字：清空 + PostMessage WM_CHAR 打字 + Tab' $false $_.Exception.Message }
-    $qb = Run-Query 'T2c'
-    Result 'T2c 方式 B 後 QUERY：結果全是這台機台（iAUTO 認了 EQPID）' (Test-AllMatch $qb.Names ('^' + [regex]::Escape($Eqpid2))) "$($qb.Rows) 列，EQPID「$Eqpid2」"
-    Result 'T2d 方式 B 後 QUERY：結果全含關鍵字（iAUTO 認了 MONITOR NAME）' (Test-AllMatch $qb.Names ([regex]::Escape($Keyword2))) "$($qb.Rows) 列，關鍵字「$Keyword2」"
-    # ---- 方式 C：關鍵字只用 SetValue 不送 Tab（對照組；第一版看起來不被認）----
-    [void](Ensure-Background)
-    try { $vp = $null; if ($qEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { $vp.SetValue($Keyword); Start-Sleep -Milliseconds 400 } } catch { }
-    $qc = Run-Query 'T3'
-    Result 'T3 對照：關鍵字只 SetValue 不送 Tab → QUERY 結果全含關鍵字' (Test-AllMatch $qc.Names ([regex]::Escape($Keyword))) "$($qc.Rows) 列，關鍵字「$Keyword」（EQPID 仍是 $Eqpid2）"
-    $rows = $qc.Rows
+    [void](Close-ProbeDialogs $win 'T2-end')
+    # ---- 讓表格有結果給 T4 / T5 用：目前表格沒列的話，用剛才成功的方式再填 $Eqpid 查一次 ----
+    if ((Get-GridRowCount $qGrid) -le 0 -and $script:EqpidMethod) {
+        Log "  用成功的方式（$($script:EqpidMethod)）重填 $Eqpid 給 T4 / T5 用"
+        [void](Ensure-Background)
+        switch ($script:EqpidMethod) {
+            'postItem' { if (Open-EqpidList $qEqp $hE 'T3' $true $true) { [void](Select-EqpidItem $qEqp $Eqpid 'post') } }
+            'uiaItem' { if (Open-EqpidList $qEqp $hE 'T3' $true $true) { [void](Select-EqpidItem $qEqp $Eqpid 'uia'); Start-Sleep -Milliseconds 500; if ((Get-EqpidListItems $qEqp).Count -gt 0) { Post-Key $hE 0x09 } } }
+            'setValueOpen' { if (Open-EqpidList $qEqp $hE 'T3' $true $true) { Set-ValueAndTab $qEqp $hE $Eqpid } }
+            'typeDownEnterOpen' { if (Open-EqpidList $qEqp $hE 'T3' $true $true) { Clear-Edit $qEqp; Post-Text $hE $Eqpid; Start-Sleep -Milliseconds 1000; Post-Key $hE 0x28; Start-Sleep -Milliseconds 300; Post-Key $hE 0x0D } }
+            default { Focus-Probe $qEqp; Clear-Edit $qEqp; Post-Text $hE $Eqpid; Start-Sleep -Milliseconds 1200; Post-Key $hE 0x28; Start-Sleep -Milliseconds 300; Post-Key $hE 0x0D }
+        }
+        Start-Sleep -Milliseconds 600
+        $q4 = Run-Query 'T3'
+        $rows = $q4.Rows
+    } else { $rows = Get-GridRowCount $qGrid }
+    Log ("  → EQPID 在背景選得到的方式：" + $(if ($script:EqpidMethod) { $script:EqpidMethod } else { '沒有一種成功' }) + "；表格目前 $rows 列") $(if ($script:EqpidMethod) { 'Green' } else { 'Yellow' })
 } else { Log 'Query 區控制項不齊，T1–T3 略過' 'Yellow' }
 
 
@@ -811,6 +972,14 @@ if ($AllowAdd -and $qGrid -and $aGrid -and $rows -gt 0) {
                     Result 'T5b-invoke 儲存格 / 列 InvokePattern' $opened $(if ($did) { "用在 $did" } else { '（儲存格和列都沒有 InvokePattern）' })
                     if ($opened) { Close-Detail 'T5c' }
                 }
+            }
+            # 5b-8 對照組：真的雙擊（游標動 0.3 秒再移回）
+            if (-not $opened -and $pt) {
+                try { $rc = $gpA.GetItem($n1 - 1, 0); $p2 = Get-Center $rc; if ($p2) { $pt = $p2 } } catch { }
+                [NpwProbe]::RealDbl($pt.X, $pt.Y)
+                $opened = Wait-Until $isOpen 6
+                Result 'T5b-real 對照組：真的雙擊' $opened ("iAUTO 在前景=" + (Test-Fg))
+                if ($opened) { Close-Detail 'T5c' }
             }
             Log '  Create NC Action 留了一列，請手動按 RESET（本實驗不會 SUBMIT）' 'Yellow'
         }
