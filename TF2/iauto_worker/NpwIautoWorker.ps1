@@ -319,8 +319,12 @@ function Remove-OldFiles {
     } catch { }
 }
 # 向網站領一筆到期的工作（網站把 ticket 從 pending\ 移到 running\ 並回傳工作內容）；沒有就 $null
+# 閒置時的心跳併在這個請求裡（heartbeatSeconds 到了才帶 heartbeat = true），閒置每次輪詢只打一次網頁
 function Claim-Job {
-    try { $r = Web-Post 'iautoclaim' @{} ; Note-WebOk } catch { Note-WebFail '向網頁領工作' $_; return $null }
+    $b = @{}
+    $hb = (((Get-Date) - $script:LastHb).TotalSeconds -ge $HeartbeatSeconds)
+    if ($hb) { $b = @{ heartbeat = $true; machine = $env:COMPUTERNAME; toolVersion = $ToolVersion; pid = [string]$PID; startedUtc = $script:StartedUtc } }
+    try { $r = Web-Post 'iautoclaim' $b; Note-WebOk; if ($hb) { $script:LastHb = Get-Date } } catch { Note-WebFail '向網頁領工作' $_; return $null }
     if (-not $r -or -not $r.job) { return $null }
     # 之後的程式用 $claim.Xml.job.xxx 讀工作（與 1.x 的 XML 寫法相同），所以包一層 job
     return @{ Id = [string]$r.job.id; Xml = [pscustomobject]@{ job = $r.job }; Ticket = [string]$r.ticket }
@@ -2408,8 +2412,7 @@ Load-FieldStrategy
 if ($script:FieldStrategy.Count -gt 0) { Log ('已記住的欄位填法：' + (($script:FieldStrategy.Keys | Sort-Object | ForEach-Object { "$_=$($script:FieldStrategy[$_])" }) -join ' | ')) 'Gray' }
 try {
     while ($true) {
-        if (((Get-Date) - $script:LastHb).TotalSeconds -ge $HeartbeatSeconds) { Write-Heartbeat 'idle' }
-        $claim = Claim-Job
+        $claim = Claim-Job   # 閒置心跳併在裡面
         if ($claim) {
             $ok = $false; $msg = ''; $cancelled = $false; $requeueNo = 0
             try {

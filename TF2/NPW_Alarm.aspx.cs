@@ -733,7 +733,9 @@ public partial class NPW_Alarm : Page
     // Texts shown on the page (phase / error) are sent by the worker, this file stays ASCII.
     //   POST ?op=iautostart       { user, machine, toolVersion, crashPhase, crashError }
     //                              create the user folders; tickets left in running\ by a crashed worker -> job failed
-    //   POST ?op=iautoclaim       { user }                       oldest due ticket pending\ -> running\, returns the job (null = nothing to do)
+    //   POST ?op=iautoclaim       { user, heartbeat?, machine, toolVersion, pid, startedUtc }
+    //                              oldest due ticket pending\ -> running\, returns the job (null = nothing to do);
+    //                              heartbeat = true also writes an idle heartbeat (the idle poll is then a single request)
     //   POST ?op=iautoheartbeat   { user, state, machine, toolVersion, pid, startedUtc, jobId, jobDesc, jobSinceUtc }
     //                              writes heartbeat.xml; returns cancel = true when the page asked to stop jobId
     //   POST ?op=iautoupdate      { user, id, state, phase, error, machine }   state / phase / error + startedUtc / finishedUtc stamps
@@ -830,11 +832,28 @@ public partial class NPW_Alarm : Page
             { "ok", true }, { "user", user }, { "userRoot", root }, { "failedRunning", failed }, { "serverUtc", DateTime.UtcNow.ToString("o") } }));
     }
 
+    // heartbeat.xml: what the page's "online" check and the workers overview read
+    private static void IautoWriteHeartbeat(string root, string user, Dictionary<string, object> req, string state, string jobId)
+    {
+        int pendingN = 0; try { pendingN = Directory.GetFiles(Path.Combine(root, "pending"), "*.ticket").Length; } catch { }
+        var doc = new System.Xml.XmlDocument();
+        var w = doc.CreateElement("worker"); doc.AppendChild(w);
+        Action<string, string> add = (n, v) => { var e = doc.CreateElement(n); e.InnerText = v ?? ""; w.AppendChild(e); };
+        add("updatedUtc", DateTime.UtcNow.ToString("o")); add("state", state); add("machine", Str(req, "machine", 80));
+        add("ownerKey", IautoOwnerKey(user)); add("userName", user); add("toolVersion", Str(req, "toolVersion", 20));
+        add("pid", Str(req, "pid", 20)); add("pendingCount", pendingN.ToString()); add("startedUtc", Str(req, "startedUtc", 40));
+        if (IautoValidId(jobId) && state != "idle" && state != "stopped")
+        { add("jobId", jobId); add("jobDesc", Str(req, "jobDesc", 200)); add("jobSinceUtc", Str(req, "jobSinceUtc", 40)); }
+        lock (_iautoLock) { IautoSaveXml(doc, Path.Combine(root, "heartbeat.xml")); }
+    }
+
     private void HandleIautoClaim()
     {
         var req = ReadJsonBody();
         string user = IautoWorkerUser(req);
         string root = IautoUserRoot(user, true);
+        // idle worker: the heartbeat rides along with the poll (heartbeat = true), one request instead of two
+        if (Str(req, "heartbeat", 5) == "true") IautoWriteHeartbeat(root, user, req, "idle", "");
         string pending = Path.Combine(root, "pending"), running = Path.Combine(root, "running"), jobs = Path.Combine(root, "jobs");
         string nowStamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff");
         var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
@@ -871,18 +890,9 @@ public partial class NPW_Alarm : Page
         string root = IautoUserRoot(user, true);
         string state = Str(req, "state", 20); if (state.Length == 0) state = "idle";
         string jobId = Str(req, "jobId", 40);
-        int pendingN = 0; try { pendingN = Directory.GetFiles(Path.Combine(root, "pending"), "*.ticket").Length; } catch { }
-        var doc = new System.Xml.XmlDocument();
-        var w = doc.CreateElement("worker"); doc.AppendChild(w);
-        Action<string, string> add = (n, v) => { var e = doc.CreateElement(n); e.InnerText = v ?? ""; w.AppendChild(e); };
-        add("updatedUtc", DateTime.UtcNow.ToString("o")); add("state", state); add("machine", Str(req, "machine", 80));
-        add("ownerKey", IautoOwnerKey(user)); add("userName", user); add("toolVersion", Str(req, "toolVersion", 20));
-        add("pid", Str(req, "pid", 20)); add("pendingCount", pendingN.ToString()); add("startedUtc", Str(req, "startedUtc", 40));
-        if (IautoValidId(jobId) && state != "idle" && state != "stopped")
-        { add("jobId", jobId); add("jobDesc", Str(req, "jobDesc", 200)); add("jobSinceUtc", Str(req, "jobSinceUtc", 40)); }
-        lock (_iautoLock) { IautoSaveXml(doc, Path.Combine(root, "heartbeat.xml")); }
+        IautoWriteHeartbeat(root, user, req, state, jobId);
         bool cancel = IautoValidId(jobId) && File.Exists(Path.Combine(Path.Combine(root, "cancel"), jobId + ".cancel"));
-        Response.Write("{\"ok\":true,\"cancel\":" + (cancel ? "true" : "false") + ",\"pending\":" + pendingN.ToString() + "}");
+        Response.Write("{\"ok\":true,\"cancel\":" + (cancel ? "true" : "false") + "}");
     }
 
     private void HandleIautoUpdate()

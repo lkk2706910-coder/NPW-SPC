@@ -39,7 +39,8 @@
   <!-- 留空的話，網頁「下載背景工具」打包時會自動填成你開網頁用的網址 -->
   <webUrl></webUrl>
   <userName></userName>
-  <pollSeconds>2</pollSeconds>
+  <!-- 閒置時每幾秒向網頁領一次工作（心跳併在同一個請求裡）；人多時可調大，工作最多晚這麼多秒才開始 -->
+  <pollSeconds>3</pollSeconds>
   <heartbeatSeconds>5</heartbeatSeconds>
   <!-- 一筆工作做到 SUBMIT 之前最多幾秒；超過就清畫面、當暫時性失敗重排（0 = 不限制） -->
   <jobTimeoutSeconds>300</jobTimeoutSeconds>
