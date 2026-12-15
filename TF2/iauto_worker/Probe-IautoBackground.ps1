@@ -96,6 +96,30 @@ public static class NpwProbe {
         if (dbl) { System.Threading.Thread.Sleep(80); PostMessage(h, 0x203, (IntPtr)1, lp); PostMessage(h, 0x202, IntPtr.Zero, lp); }
         return h;
     }
+    // 雙擊的各種送法（WPF 自己算兩次按下的間隔；背景視窗 SetCapture 會失敗，可能影響計數）
+    //   two      = 兩次完整單擊（DOWN/UP, 120ms, DOWN/UP），不送 DBLCLK
+    //   fast     = DOWN/UP/DBLCLK/UP 一次全部送出不等待
+    //   send     = 和 fast 一樣但用 SendMessage（同步）
+    //   nomove   = DOWN, DBLCLK, UP（沒有 MOUSEMOVE、中間沒有 UP）
+    public static IntPtr PostDbl(IntPtr top, int sx, int sy, string mode) {
+        IntPtr h = ChildAt(top, sx, sy);
+        POINT p; p.X = sx; p.Y = sy; ScreenToClient(h, ref p);
+        IntPtr lp = MakeLParam(p.X, p.Y);
+        if (mode == "two") {
+            PostMessage(h, 0x200, IntPtr.Zero, lp); PostMessage(h, 0x201, (IntPtr)1, lp); PostMessage(h, 0x202, IntPtr.Zero, lp);
+            System.Threading.Thread.Sleep(120);
+            PostMessage(h, 0x200, IntPtr.Zero, lp); PostMessage(h, 0x201, (IntPtr)1, lp); PostMessage(h, 0x202, IntPtr.Zero, lp);
+        } else if (mode == "fast") {
+            PostMessage(h, 0x200, IntPtr.Zero, lp); PostMessage(h, 0x201, (IntPtr)1, lp); PostMessage(h, 0x202, IntPtr.Zero, lp);
+            PostMessage(h, 0x203, (IntPtr)1, lp); PostMessage(h, 0x202, IntPtr.Zero, lp);
+        } else if (mode == "send") {
+            SendMessage(h, 0x200, IntPtr.Zero, lp); SendMessage(h, 0x201, (IntPtr)1, lp); SendMessage(h, 0x202, IntPtr.Zero, lp);
+            SendMessage(h, 0x203, (IntPtr)1, lp); SendMessage(h, 0x202, IntPtr.Zero, lp);
+        } else {
+            PostMessage(h, 0x201, (IntPtr)1, lp); PostMessage(h, 0x203, (IntPtr)1, lp); PostMessage(h, 0x202, IntPtr.Zero, lp);
+        }
+        return h;
+    }
 }
 "@
 
@@ -450,15 +474,50 @@ if ($AllowAdd -and $qGrid -and $aGrid -and $rows -gt 0) {
             $pt = $null; if ($rc) { $pt = Get-Center $rc }
             if (-not $pt) { Result 'T5b 雙擊 Create NC Action 列（PostMessage）' $false '新列不在畫面上' }
             else {
-                $bg3 = Ensure-Background
-                $hc = [NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $true)
-                $opened = Wait-Until { $c = Find-Control $win 'BTN_CONFIRM'; $c -and -not $c.Current.IsOffscreen } 10
-                Result 'T5b 雙擊 Create NC Action 列（PostMessage，不動游標）開細項頁' $opened ("送到 " + [NpwProbe]::Describe($hc) + "，iAUTO 在背景=$bg3")
-                if ($opened) {
+                # 細項頁開了就按 CANCEL 回第一頁；回傳 $true = 有開
+                $isOpen = { $c = Find-Control $win 'BTN_CONFIRM'; $c -and -not $c.Current.IsOffscreen }
+                function Close-Detail([string]$label) {
                     Start-Sleep -Milliseconds 800
                     $cancel = Find-Control $win 'BTN_SF_CANCEL'
-                    if ($cancel) { $how2 = Invoke-Pattern $cancel; $back = Wait-Until { $a = Find-Control $win 'BTN_ADD_ACTION'; $a -and -not $a.Current.IsOffscreen } 10; Result 'T5c 細項頁 CANCEL（InvokePattern）回第一頁' $back "（$how2）" }
+                    if ($cancel) { $how2 = Invoke-Pattern $cancel; $back = Wait-Until { $a = Find-Control $win 'BTN_ADD_ACTION'; $a -and -not $a.Current.IsOffscreen } 10; Result "$label 細項頁 CANCEL（InvokePattern）回第一頁" $back "（$how2）" }
                     else { Log '  找不到細項頁 CANCEL 按鈕，請手動關閉' 'Yellow' }
+                }
+                $opened = $false
+                # 5b-1 原本的送法（DOWN/UP + 80ms + DBLCLK/UP）
+                $bg3 = Ensure-Background
+                $hc = [NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $true)
+                $opened = Wait-Until $isOpen 6
+                Result 'T5b-1 雙擊：PostMessage DOWN/UP + DBLCLK/UP' $opened ("送到 " + [NpwProbe]::Describe($hc) + "，iAUTO 在背景=$bg3")
+                if ($opened) { Close-Detail 'T5c' }
+                # 5b-2 ~ 5b-5 其他送法，開了就停
+                foreach ($mode in @('two', 'fast', 'send', 'nomove')) {
+                    if ($opened) { break }
+                    [void](Ensure-Background)
+                    # 每次換送法前重新取列的座標（表格可能重繪）
+                    try { $rc = $gpA.GetItem($n1 - 1, 0); $p2 = Get-Center $rc; if ($p2) { $pt = $p2 } } catch { }
+                    $hc = [NpwProbe]::PostDbl($script:MainHwnd, $pt.X, $pt.Y, $mode)
+                    $opened = Wait-Until $isOpen 6
+                    Result "T5b-$mode 雙擊：$mode" $opened ("送到 " + [NpwProbe]::Describe($hc))
+                    if ($opened) { Close-Detail 'T5c' }
+                }
+                # 5b-6 鍵盤：先用 UIA 選到這一列，再送 Enter（有些畫面 Enter = 開啟）
+                if (-not $opened) {
+                    [void](Ensure-Background)
+                    try { $rc = $gpA.GetItem($n1 - 1, 0); $item = Get-RowItem $rc; $si = $null; if ($item -and $item.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$si)) { $si.Select() }; try { $rc.SetFocus() } catch { } } catch { }
+                    Start-Sleep -Milliseconds 300
+                    Post-Key $script:MainHwnd 0x0D
+                    $opened = Wait-Until $isOpen 6
+                    Result 'T5b-enter 選列後 PostMessage Enter' $opened ''
+                    if ($opened) { Close-Detail 'T5c' }
+                }
+                # 5b-7 UIA：儲存格 / 列的 InvokePattern
+                if (-not $opened) {
+                    [void](Ensure-Background)
+                    $did = ''
+                    try { $rc = $gpA.GetItem($n1 - 1, 0); $item = Get-RowItem $rc; foreach ($e in @($rc, $item)) { if ($e -and -not $did) { $ip = $null; if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke(); $did = $e.Current.ControlType.ProgrammaticName } } } } catch { }
+                    $opened = Wait-Until $isOpen 6
+                    Result 'T5b-invoke 儲存格 / 列 InvokePattern' $opened $(if ($did) { "用在 $did" } else { '（儲存格和列都沒有 InvokePattern）' })
+                    if ($opened) { Close-Detail 'T5c' }
                 }
             }
             Log '  Create NC Action 留了一列，請手動按 RESET（本實驗不會 SUBMIT）' 'Yellow'
