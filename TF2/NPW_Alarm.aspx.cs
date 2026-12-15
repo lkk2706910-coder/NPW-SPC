@@ -150,6 +150,7 @@ public partial class NPW_Alarm : Page
             try
             {
                 if (string.Equals(opStr, "iautoimage", StringComparison.OrdinalIgnoreCase)) HandleIautoImage();
+                else if (string.Equals(opStr, "iautotool", StringComparison.OrdinalIgnoreCase)) HandleIautoTool();
                 else
                 {
                     Response.ContentType = "application/json; charset=utf-8";
@@ -556,6 +557,99 @@ public partial class NPW_Alarm : Page
         Response.ContentType = "image/png";
         Response.AddHeader("X-Content-Type-Options", "nosniff");
         Response.TransmitFile(path);
+    }
+
+    // GET ?op=iautotool -> zip of the worker folder (iauto_worker\ next to this page, or appSetting IautoToolDir)
+    // so a new user can download the tool from the page instead of copying it from the share.
+    // Only the files a user needs are included (no probe / dump / screenshot leftovers).
+    // The zip is written by hand (local headers + central directory, deflate via DeflateStream) so no extra
+    // assembly reference is needed in web.config.
+    private static readonly string[] IautoToolFiles = new string[] {
+        "NpwIautoWorker.ps1", "Start-NpwWorker.cmd", "DryRun-NpwWorker.cmd",
+        "Inspect-IautoUi.ps1", "Inspect-IautoUi.cmd", "Inspect-Dropdown.cmd",
+        "iauto.config.xml", "readme.md" };
+
+    private void HandleIautoTool()
+    {
+        string dir = ConfigurationManager.AppSettings["IautoToolDir"];
+        if (string.IsNullOrWhiteSpace(dir)) dir = Server.MapPath("iauto_worker"); else dir = dir.Trim();
+        var found = new List<string>();
+        foreach (string f in IautoToolFiles) { string p = Path.Combine(dir, f); if (File.Exists(p)) found.Add(p); }
+        if (found.Count == 0)
+        {
+            Response.StatusCode = 404; Response.ContentType = "application/json; charset=utf-8";
+            Response.Write("{\"ok\":false,\"error\":\"tool folder not found: " + JsonEscape(dir) + "\"}");
+            return;
+        }
+        byte[] zip = BuildZip(found, "iauto_worker/");
+        Response.ContentType = "application/zip";
+        Response.AddHeader("Content-Disposition", "attachment; filename=iauto_worker_" + DateTime.Now.ToString("yyyyMMdd") + ".zip");
+        Response.AddHeader("Content-Length", zip.Length.ToString());
+        Response.AddHeader("X-Content-Type-Options", "nosniff");
+        Response.BinaryWrite(zip);
+    }
+
+    private static uint[] _crcTable;
+    private static uint Crc32(byte[] data)
+    {
+        if (_crcTable == null)
+        {
+            var t = new uint[256];
+            for (uint n = 0; n < 256; n++) { uint c = n; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; t[n] = c; }
+            _crcTable = t;
+        }
+        uint crc = 0xFFFFFFFFu;
+        foreach (byte b in data) crc = _crcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
+        return crc ^ 0xFFFFFFFFu;
+    }
+
+    private static void WriteLE(Stream s, ushort v) { s.WriteByte((byte)(v & 0xFF)); s.WriteByte((byte)(v >> 8)); }
+    private static void WriteLE(Stream s, uint v) { for (int i = 0; i < 4; i++) s.WriteByte((byte)((v >> (8 * i)) & 0xFF)); }
+
+    // Minimal ZIP (PKZIP 2.0, method 8 deflate or 0 stored, no zip64). Entry names are ASCII, prefix gives the folder.
+    private static byte[] BuildZip(List<string> files, string prefix)
+    {
+        var ms = new MemoryStream();
+        var central = new MemoryStream();
+        int count = 0;
+        foreach (string path in files)
+        {
+            byte[] raw = File.ReadAllBytes(path);
+            byte[] packed;
+            using (var cm = new MemoryStream())
+            {
+                using (var ds = new System.IO.Compression.DeflateStream(cm, System.IO.Compression.CompressionMode.Compress, true)) ds.Write(raw, 0, raw.Length);
+                packed = cm.ToArray();
+            }
+            ushort method = 8;
+            if (packed.Length >= raw.Length) { packed = raw; method = 0; }
+            uint crc = Crc32(raw);
+            DateTime mt = File.GetLastWriteTime(path);
+            if (mt.Year < 1980) mt = new DateTime(1980, 1, 1);
+            ushort dosTime = (ushort)((mt.Hour << 11) | (mt.Minute << 5) | (mt.Second / 2));
+            ushort dosDate = (ushort)(((mt.Year - 1980) << 9) | (mt.Month << 5) | mt.Day);
+            byte[] name = Encoding.ASCII.GetBytes(prefix + Path.GetFileName(path));
+            uint offset = (uint)ms.Position;
+            // local file header
+            WriteLE(ms, 0x04034b50u); WriteLE(ms, (ushort)20); WriteLE(ms, (ushort)0); WriteLE(ms, method);
+            WriteLE(ms, dosTime); WriteLE(ms, dosDate); WriteLE(ms, crc); WriteLE(ms, (uint)packed.Length); WriteLE(ms, (uint)raw.Length);
+            WriteLE(ms, (ushort)name.Length); WriteLE(ms, (ushort)0);
+            ms.Write(name, 0, name.Length); ms.Write(packed, 0, packed.Length);
+            // central directory entry
+            WriteLE(central, 0x02014b50u); WriteLE(central, (ushort)20); WriteLE(central, (ushort)20); WriteLE(central, (ushort)0); WriteLE(central, method);
+            WriteLE(central, dosTime); WriteLE(central, dosDate); WriteLE(central, crc); WriteLE(central, (uint)packed.Length); WriteLE(central, (uint)raw.Length);
+            WriteLE(central, (ushort)name.Length); WriteLE(central, (ushort)0); WriteLE(central, (ushort)0); WriteLE(central, (ushort)0); WriteLE(central, (ushort)0);
+            WriteLE(central, 0u); WriteLE(central, offset);
+            central.Write(name, 0, name.Length);
+            count++;
+        }
+        uint cdOffset = (uint)ms.Position;
+        byte[] cd = central.ToArray();
+        ms.Write(cd, 0, cd.Length);
+        // end of central directory
+        WriteLE(ms, 0x06054b50u); WriteLE(ms, (ushort)0); WriteLE(ms, (ushort)0); WriteLE(ms, (ushort)count); WriteLE(ms, (ushort)count);
+        WriteLE(ms, (uint)cd.Length); WriteLE(ms, cdOffset); WriteLE(ms, (ushort)0);
+        return ms.ToArray();
     }
 
     // Cancel: while the ticket is still in pending\ (worker has not claimed it) the job is failed right here.

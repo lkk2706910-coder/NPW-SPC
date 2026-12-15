@@ -26,7 +26,8 @@ NPW iAUTO 背景工具（個人版）1.1
 
 第一次使用
 ----------
-1. 把整個 `iauto_worker` 資料夾複製到自己的電腦（例如 `C:\NPW\iauto_worker`）。
+1. 在網頁作業區按「下載背景工具」拿 zip（只含需要的檔案：工具、啟動 / DryRun / Inspect 的 .cmd、設定檔、本說明），
+   解壓到自己的電腦（例如 `C:\NPW\iauto_worker`）；或直接把整個 `iauto_worker` 資料夾複製過去。
 2. 編輯 `iauto.config.xml`：
    - `queueRoot`：網站 `web.config` 的 `IautoQueueRoot`，填從你電腦看得到的 UNC 路徑（需有讀寫權限）。
    - `userName`：和網頁作業區「使用者」顯示的名字**完全相同**（網頁右上「更改」可看）。留空 = Windows 帳號。

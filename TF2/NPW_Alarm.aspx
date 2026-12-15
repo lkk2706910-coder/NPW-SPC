@@ -426,6 +426,7 @@
                 <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
                     <span><span class="iauto-dot" id="iautoDot"></span><span id="iautoHealth">iAUTO 背景工具：確認中…</span> <button type="button" id="iautoHealthBtn" class="iauto-sbtn" title="重新偵測背景工具是否在線（讀心跳檔）">刷新</button></span>
                     <span class="hint">使用者：<b id="iautoUser">—</b> <button type="button" id="iautoUserBtn" class="iauto-sbtn">更改</button></span>
+                    <a class="iauto-sbtn" style="text-decoration:none;" href="?op=iautotool" title="下載背景工具（zip：NpwIautoWorker.ps1、Start-NpwWorker.cmd、iauto.config.xml、readme…），解壓到自己電腦後雙擊 Start-NpwWorker.cmd">下載背景工具</a>
                     <a class="iauto-sbtn" style="text-decoration:none;" href="iauto_worker/readme.md" target="_blank">背景工具安裝說明</a>
                     <span class="hint">勾選作業區格子時會跳出確認視窗，可選「延測」或「加測備控片」送到你電腦上的 iAUTO 自動執行。</span>
                 </div>
