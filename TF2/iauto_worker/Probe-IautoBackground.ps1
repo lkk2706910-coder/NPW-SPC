@@ -11,6 +11,10 @@
 #     -AllowAdd   也測 ADD（把選到的列加進 Create NC Action）和「雙擊開細項頁」，做完會自己按細項頁 CANCEL，
 #                 但 Create NC Action 會留一列，請事後手動 RESET（不會 SUBMIT）
 #
+#   第四版：開始前、每次 QUERY 後、結束前都會自動找 iAUTO 的訊息視窗（ERROR INFORMATION…）記下文字並按 OK 關掉；
+#           EQPID 填之前先在背景把下拉清單開一次（下拉鈕 InvokePattern / PostMessage 點擊 / Alt+Down），
+#           RESET → NEW 之後清單沒載入時直接填會被清掉。可以直接按 RESET → NEW 後執行，不必先手動填 EQPID。
+#
 #   每個測試都是：先把本視窗切到最前面（iAUTO 在背景）→ 用某種方式操作 → 讀 iAUTO 畫面驗證。
 #   方式：uia      = UI Automation 的 pattern（ValuePattern.SetValue / InvokePattern / SelectionItemPattern / ExpandCollapse）
 #         postkey  = 用 PostMessage 直接對 iAUTO 的視窗送 WM_KEYDOWN / WM_CHAR（不經過鍵盤焦點、不需要在最前面）
@@ -344,6 +348,84 @@ function Ensure-Background {
     return $bg
 }
 function Cursor-Pos { $p = New-Object NpwProbe+POINT; [NpwProbe]::GetCursorPos([ref]$p) | Out-Null; return "$($p.X),$($p.Y)" }
+# 找 iAUTO 的訊息視窗（ERROR INFORMATION / Dialog…）：同程序的其他頂層視窗，或主視窗內有 OK / YES 按鈕且沒有輸入欄位的小面板
+# 回傳 @{ Title; Texts; Button }
+function Find-ProbeDialogs($win) {
+    $btnRx = '^\s*_?(yes|ok|確定|是|確認|close|關閉)\s*$'
+    $found = @()
+    foreach ($w in (Get-ProcessPopups $win)) {
+        try {
+            if ($w.Current.ControlType.ProgrammaticName -ne 'ControlType.Window') { continue }
+            $d = Read-ProbeDialog $w ([string]$w.Current.Name) $btnRx
+            if ($d) { $found += $d }
+        } catch { }
+    }
+    $wb = $null; try { $wb = $win.Current.BoundingRectangle } catch { }
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $seen = @{}
+    foreach ($b in $win.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))) {
+        try {
+            if ($b.Current.IsOffscreen -or ([string]$b.Current.Name) -notmatch $btnRx) { continue }
+            # 往上找到一個「不到主視窗 6 成大」而且名字像訊息視窗的容器
+            $node = $walker.GetParent($b); $hit = $null
+            for ($i = 0; $i -lt 8 -and $node; $i++) {
+                if ($node -eq $win) { break }
+                $nb = $node.Current.BoundingRectangle
+                if ($wb -and -not $wb.IsEmpty -and $nb.Width * $nb.Height -gt 0.6 * $wb.Width * $wb.Height) { break }
+                if (([string]$node.Current.Name) -match 'ERROR|INFORMATION|DIALOG|Message|訊息|錯誤|警告|Warning|Confirm|確認') { $hit = $node; break }
+                $node = $walker.GetParent($node)
+            }
+            if (-not $hit) { continue }
+            $k = [string]$hit.GetHashCode(); if ($seen.ContainsKey($k)) { continue }; $seen[$k] = $true
+            $d = Read-ProbeDialog $hit ([string]$hit.Current.Name) $btnRx
+            if ($d) { $found += $d }
+        } catch { }
+    }
+    return ,$found
+}
+function Read-ProbeDialog($root, [string]$title, [string]$btnRx) {
+    $texts = @(); $btn = $null; $hasInput = $false; $nBtn = 0
+    foreach ($t in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            $ct = $t.Current.ControlType.ProgrammaticName; $nm = [string]$t.Current.Name
+            if ($ct -eq 'ControlType.Button') { if ($nm) { $nBtn++ }; if (-not $btn -and $nm -match $btnRx) { $btn = $t }; continue }
+            if ($ct -match 'Edit|ComboBox|DataGrid|Table|Calendar') { $hasInput = $true }
+            if ($ct -match 'Edit|Document|Text') {
+                $vp = $null; $tp = $null
+                try { if ($t.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { $v = [string]$vp.Current.Value; if ($v.Trim()) { $texts += $v.Trim(); continue } } } catch { }
+                try { if ($t.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$tp)) { $v = [string]$tp.DocumentRange.GetText(500); if ($v.Trim()) { $texts += $v.Trim(); continue } } } catch { }
+            }
+            if ($nm -and $nm -ne $title -and $ct -match 'Text|Edit|Document|Pane|Custom|Group') { $texts += $nm }
+        } catch { }
+    }
+    if (-not $btn -or $nBtn -gt 3 -or $hasInput) { return $null }
+    return @{ Title = $title; Texts = @($texts | Select-Object -Unique); Button = $btn }
+}
+# 關掉所有訊息視窗：先用按鈕的 InvokePattern，沒有就送 PostMessage 點擊；回傳關掉幾個
+function Close-ProbeDialogs($win, [string]$label) {
+    $n = 0
+    for ($round = 0; $round -lt 4; $round++) {
+        $ds = Find-ProbeDialogs $win
+        if ($ds.Count -eq 0) { break }
+        foreach ($d in $ds) {
+            $bn = [string]$d.Button.Current.Name
+            Log ("  $label 訊息視窗「" + $d.Title + "」：" + (($d.Texts | Where-Object { $_ -notmatch '^\s*_?(OK|YES|NO|CANCEL|確定|取消|是|否)\s*$' }) -join ' | ') + "  → 按「$bn」") 'Yellow'
+            $how = ''
+            try { $ip = $null; if ($d.Button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke(); $how = 'InvokePattern' } } catch { }
+            if (-not $how) { $pt = Get-Center $d.Button; if ($pt) { [void][NpwProbe]::PostClick((Get-TopHwnd $d.Button), $pt.X, $pt.Y, $false); $how = 'PostMessage 點擊' } }
+            Log ("    關閉方式：$how")
+            $n++
+        }
+        Start-Sleep -Milliseconds 700
+    }
+    return $n
+}
+function Get-TopHwnd($el) {
+    $h = [IntPtr]::Zero
+    try { $h = [IntPtr]$el.Current.NativeWindowHandle } catch { }
+    if ($h -eq [IntPtr]::Zero) { return $script:MainHwnd }
+    return $h
+}
 
 # ---------- 開始 ----------
 $win = $null
@@ -372,6 +454,41 @@ foreach ($pair in @(@('Q_MONITOR_NAME', $qEdit), @('Q_EQPID', $qEqp), @('QUERY_G
 $bgOk = Ensure-Background
 Log ("前景視窗：" + [NpwProbe]::Describe([NpwProbe]::GetForegroundWindow()) + "  iAUTO 在背景=" + $bgOk)
 
+# ===== T0a：開始前先把擋住的訊息視窗（ERROR INFORMATION 之類）關掉 =====
+$closed0 = Close-ProbeDialogs $win 'T0a'
+Log ("T0a 開始前關掉 $closed0 個訊息視窗" + $(if ($closed0 -eq 0) { '（沒有擋住的視窗）' } else { '' }))
+
+# 在背景把 EQPID 下拉清單開一次（RESET → NEW 之後清單還沒載入，直接填會被清掉）
+# 三種方式依序試：下拉鈕 InvokePattern / 下拉鈕 PostMessage 點擊 / 文字框送 Alt+Down；開了就送 Esc 關掉，回傳用到的方式
+function Open-EqpidList($el, [IntPtr]$h, [string]$label) {
+    $btn = $null; try { $btn = Find-RowButton $win $el } catch { }
+    Log ("  $label EQPID 下拉鈕：" + $(if ($btn) { '找到 ' + $btn.Current.ControlType.ProgrammaticName.Replace('ControlType.', '') + ' 「' + $btn.Current.Name + '」 patterns=' + ((@($btn.GetSupportedPatterns()) | ForEach-Object { $_.ProgrammaticName.Replace('PatternIdentifiers.Pattern', '') }) -join ',') } else { '找不到' }))
+    $ways = @()
+    if ($btn) { $ways += 'invoke'; $ways += 'click' }
+    $ways += 'altdown'
+    foreach ($way in $ways) {
+        $before = Count-PopupItems $win
+        try { $el.SetFocus() } catch { }
+        Start-Sleep -Milliseconds 150
+        $how = ''
+        if ($way -eq 'invoke') { $how = Invoke-Pattern $btn; if ($how) { $how = "下拉鈕 $how" } else { Log "    $label 下拉鈕沒有 InvokePattern / SelectionItemPattern" } }
+        elseif ($way -eq 'click') { $pt = Get-Center $btn; if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false); $how = 'PostMessage 點下拉鈕' } }
+        else { Post-Key $h 0x28 $true; $how = 'PostMessage Alt+Down' }
+        if (-not $how) { continue }
+        $opened = Wait-Until { (Count-PopupItems $win) -gt $before } 3
+        $items = Count-PopupItems $win
+        $exp = $false; try { $ecp = $null; if ($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ecp)) { $exp = ($ecp.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) } } catch { }
+        Log ("    $label $how → 清單項目 $before → $items，Expanded=$exp，iAUTO 在前景=" + ([NpwProbe]::GetForegroundWindow() -eq $script:MainHwnd))
+        if ($opened -or $exp) {
+            Post-Key $h 0x1B; Start-Sleep -Milliseconds 500
+            Log ("    $label 已送 Esc 關清單，項目數=" + (Count-PopupItems $win))
+            return $how
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    return ''
+}
+
 # 按 QUERY（InvokePattern）等結果，回傳 @{ Rows; Names }（MONITOR NAME 欄前 30 列）
 function Run-Query([string]$label) {
     $before = Get-GridRowCount $qGrid
@@ -390,7 +507,10 @@ function Run-Query([string]$label) {
     } catch { }
     if ($gp -and $nameCol -ge 0) { for ($r = 0; $r -lt [Math]::Min($n, 30); $r++) { try { $names += (Get-CellText $gp.GetItem($r, $nameCol)) } catch { } } }
     Log ("  $label QUERY（$how）：之前 $before 列 → $n 列；MONITOR NAME 前幾列：" + (($names | Select-Object -First 8) -join ' / '))
-    return @{ Rows = $n; Names = $names }
+    # QUERY 可能跳出 ERROR INFORMATION（例如 EQPID 空白）：記下文字並關掉，不然後面全部被擋住
+    $dc = Close-ProbeDialogs $win $label
+    if ($dc -gt 0) { Log ("  $label QUERY 後關掉 $dc 個訊息視窗（這次 QUERY 其實沒成功）") 'Yellow' }
+    return @{ Rows = $n; Names = $names; Dialogs = $dc }
 }
 function Test-AllMatch($names, [string]$rx) { if (-not $names -or $names.Count -eq 0) { return $false }; return (@($names | Where-Object { $_ -notmatch $rx }).Count -eq 0) }
 
@@ -401,10 +521,19 @@ $rows = 0
 if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
     $hE = Get-KeyTarget $qEqp; $hM = Get-KeyTarget $qEdit
     Log ("  鍵盤目標 hwnd=" + [NpwProbe]::Describe($hM))
+    # ---- T0b：先在背景把 EQPID 清單開一次（RESET → NEW 後清單沒載入，填了會被清掉）----
+    [void](Ensure-Background)
+    $openHow = Open-EqpidList $qEqp $hE 'T0b'
+    Result 'T0b EQPID 下拉清單在背景開得起來' ($openHow -ne '') $(if ($openHow) { "用 $openHow" } else { '三種方式都沒開出清單（下面 T1a 若仍 PASS 表示清單本來就載好了）' })
     # ---- 方式 A ----
     [void](Ensure-Background)
     $okA1 = $false; $okA2 = $false
     try { Set-ValueAndTab $qEqp $hE $Eqpid; $now = Get-ElementValue $qEqp; $okA1 = ($now.Trim() -eq $Eqpid); Result 'T1a EQPID：SetValue + PostMessage Tab' $okA1 "畫面值「$now」" } catch { Result 'T1a EQPID：SetValue + PostMessage Tab' $false $_.Exception.Message }
+    # 沒填進去就再開一次清單後重填（驗證「開清單」是不是關鍵）
+    if (-not $okA1) {
+        $openHow2 = Open-EqpidList $qEqp $hE 'T1a2'
+        try { Set-ValueAndTab $qEqp $hE $Eqpid; $now = Get-ElementValue $qEqp; $okA1 = ($now.Trim() -eq $Eqpid); Result 'T1a2 EQPID：開清單後再 SetValue + Tab' $okA1 "畫面值「$now」（開清單方式：$openHow2）" } catch { Result 'T1a2 EQPID：開清單後再 SetValue + Tab' $false $_.Exception.Message }
+    }
     try { Set-ValueAndTab $qEdit $hM $Keyword; $now = Get-ElementValue $qEdit; $okA2 = ($now.Trim() -eq $Keyword); Result 'T1b MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $okA2 "畫面值「$now」" } catch { Result 'T1b MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $false $_.Exception.Message }
     $qa = Run-Query 'T1c'
     Result 'T1c 方式 A 後 QUERY：結果全是這台機台（iAUTO 認了 EQPID）' (Test-AllMatch $qa.Names ('^' + [regex]::Escape($Eqpid))) "$($qa.Rows) 列，EQPID「$Eqpid」"
@@ -413,6 +542,10 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
     [void](Ensure-Background)
     $okB1 = $false; $okB2 = $false
     try { Type-ValueAndTab $qEqp $hE $Eqpid2; $now = Get-ElementValue $qEqp; $okB1 = ($now.Trim() -eq $Eqpid2); Result 'T2a EQPID：清空 + PostMessage WM_CHAR 打字 + Tab' $okB1 "畫面值「$now」" } catch { Result 'T2a EQPID：清空 + PostMessage WM_CHAR 打字 + Tab' $false $_.Exception.Message }
+    if (-not $okB1) {
+        $openHow3 = Open-EqpidList $qEqp $hE 'T2a2'
+        try { Type-ValueAndTab $qEqp $hE $Eqpid2; $now = Get-ElementValue $qEqp; $okB1 = ($now.Trim() -eq $Eqpid2); Result 'T2a2 EQPID：開清單後再 WM_CHAR 打字 + Tab' $okB1 "畫面值「$now」（開清單方式：$openHow3）" } catch { Result 'T2a2 EQPID：開清單後再 WM_CHAR 打字 + Tab' $false $_.Exception.Message }
+    }
     try { Type-ValueAndTab $qEdit $hM $Keyword2; $now = Get-ElementValue $qEdit; $okB2 = ($now.Trim() -eq $Keyword2); Result 'T2b MONITOR NAME 關鍵字：清空 + PostMessage WM_CHAR 打字 + Tab' $okB2 "畫面值「$now」" } catch { Result 'T2b MONITOR NAME 關鍵字：清空 + PostMessage WM_CHAR 打字 + Tab' $false $_.Exception.Message }
     $qb = Run-Query 'T2c'
     Result 'T2c 方式 B 後 QUERY：結果全是這台機台（iAUTO 認了 EQPID）' (Test-AllMatch $qb.Names ('^' + [regex]::Escape($Eqpid2))) "$($qb.Rows) 列，EQPID「$Eqpid2」"
@@ -525,7 +658,9 @@ if ($AllowAdd -and $qGrid -and $aGrid -and $rows -gt 0) {
     }
 } elseif (-not $AllowAdd) { Log 'T5（ADD / 雙擊開細項頁）未執行：要測請加 -AllowAdd' }
 
+$closedEnd = Close-ProbeDialogs $win 'END'
+if ($closedEnd -gt 0) { Log "結束前又關掉 $closedEnd 個訊息視窗" 'Yellow' }
 $cur1 = Cursor-Pos
-Log ("游標位置 開始 $cur0 → 結束 $cur1（相同 = 全程沒動游標）")
+Log ("游標位置 開始 $cur0 → 結束 $cur1（本工具全程不動游標；不同只代表你自己有在用滑鼠，不算失敗）")
 [System.IO.File]::WriteAllText($Out, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "已輸出 $Out，請把內容貼給我" -ForegroundColor Green
