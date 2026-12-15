@@ -1102,14 +1102,16 @@ function Get-CellText($cell) {
     try { foreach ($t in $cell.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { try { $tn = [string]$t.Current.Name; if ($tn -and $tn -notmatch '^System\.|System\.Data\.DataRowView') { $texts += $tn } } catch { } } } catch { }
     return ($texts -join ' ')
 }
-function Get-GridRows($grid) {
+function Get-GridRows($grid, [int]$maxCols = 0) {
     # 回傳 @( @{ Index; Cells=@(文字...); First=第一格元素 } ... )
+    # UIA 逐格讀很慢（約 0.2 秒一格）：$maxCols > 0 時只讀前幾欄（MONITOR ITEM 表格有 44 欄，只需要前面幾欄）
     $rows = @()
     $gp = Get-GridPattern $grid
     if (-not $gp) { return ,$rows }
+    $nc = $gp.Current.ColumnCount; if ($maxCols -gt 0 -and $maxCols -lt $nc) { $nc = $maxCols }
     for ($r = 0; $r -lt $gp.Current.RowCount; $r++) {
         $cells = @(); $first = $null
-        for ($c = 0; $c -lt $gp.Current.ColumnCount; $c++) {
+        for ($c = 0; $c -lt $nc; $c++) {
             $cell = $null; try { $cell = $gp.GetItem($r, $c) } catch { }
             if ($c -eq 0) { $first = $cell }
             $cells += (Get-CellText $cell)
@@ -1464,7 +1466,9 @@ function Remove-UnwantedItems($scope, $a) {
         if ($si -lt 0 -and $h -eq $subCol.ToUpper()) { $si = $i }
         if ($ri -lt 0 -and $h -eq $rmCol.ToUpper()) { $ri = $i }
     }
-    $rows = Get-GridRows $grid; if ($null -eq $rows) { $rows = @() }
+    # 表格有 44 欄、逐格讀很慢：標題找得到 SUBEQPID 就只讀到那一欄的下一欄
+    $readCols = 0; if ($si -ge 0) { $readCols = [Math]::Max($si, $ri) + 2 }
+    $rows = Get-GridRows $grid $readCols; if ($null -eq $rows) { $rows = @() }
     $gp0 = Get-GridPattern $grid
     $colCount = $(if ($gp0) { [int]$gp0.Current.ColumnCount } else { 0 })
     Log ("MONITOR ITEM 共 " + $rows.Count + " 列、" + $colCount + " 欄（標題 " + $headers.Count + " 個）；欄位：" + ($headers -join ' | '))
@@ -1517,7 +1521,7 @@ function Remove-UnwantedItems($scope, $a) {
     $want = $before - $drop.Count
     $until = (Get-Date).AddSeconds($waitSec)
     while ((Get-Date) -lt $until) { $grid2 = Find-ItemGrid $scope; if ($grid2 -and (Get-GridRowCount $grid2) -le $want) { $grid = $grid2; break }; Start-Sleep -Milliseconds 400 }
-    $after = Get-GridRows $grid; if ($null -eq $after) { $after = @() }
+    $after = Get-GridRows $grid $readCols; if ($null -eq $after) { $after = @() }
     $left = @(); $bad = @()
     foreach ($r in $after) { $ch = Get-ChamberOf ([string]$r.Cells[$si]) $eqp; $left += $r.Cells[$si]; if ($ch -and -not ($keepList -contains $ch)) { $bad += $r.Cells[$si] } }
     Log ("DEL 之後剩 " + $after.Count + " 列：" + ($left -join ' / '))
@@ -1542,13 +1546,8 @@ function Remove-ItemsByName($scope, [string]$names, [string]$mode) {
     while (-not $grid -and (Get-Date) -lt $until) { $grid = Find-ItemGrid $scope; if (-not $grid) { Start-Sleep -Milliseconds 500 } }
     if (-not $grid) { throw "找不到 NPW MONITOR ITEM INFO 表格（標題要含 $nmCol 與 $rmCol），無法處理 MONITOR ITEM $names；請把畫面截圖與 Inspect 結果給我" }
     $headers = Get-GridHeaders $grid; if ($null -eq $headers) { $headers = @() }
-    $rows = Get-GridRows $grid; if ($null -eq $rows) { $rows = @() }
     $gp = Get-GridPattern $grid
     $colCount = $(if ($gp) { [int]$gp.Current.ColumnCount } else { 0 })
-    Log ("MONITOR ITEM 共 " + $rows.Count + " 列、" + $colCount + " 欄（標題 " + $headers.Count + " 個）；欄位：" + ($headers -join ' | '))
-    if ($rows.Count -eq 0) { throw 'NPW MONITOR ITEM INFO 表格沒有任何列' }
-    foreach ($r in $rows) { Log ("  第 " + ($r.Index + 1) + " 列：" + ($r.Cells -join ' | ')) }
-    $match = { param($t) $t = ([string]$t).Trim().ToUpper(); foreach ($p in $pats) { if ($t -eq $p) { return $true }; if ($p -match '\*' -and $t -like $p) { return $true } }; return $false }
     # 名稱欄：先依標題找，標題數和欄數可能差一（第 0 欄 SYSID 隱藏、沒有標題），所以在該欄和下一欄之間挑「有列符合名單」的那一欄
     $hi = -1; $ri = -1
     for ($i = 0; $i -lt $headers.Count; $i++) {
@@ -1556,6 +1555,13 @@ function Remove-ItemsByName($scope, [string]$names, [string]$mode) {
         if ($hi -lt 0 -and $h -eq $nmCol.ToUpper()) { $hi = $i }
         if ($ri -lt 0 -and $h -eq $rmCol.ToUpper()) { $ri = $i }
     }
+    # 表格有 44 欄、逐格讀要 20 秒：標題找得到就只讀到名稱欄的下一欄（含 REMOVE 欄），找不到才整列讀
+    $readCols = 0; if ($hi -ge 0) { $readCols = [Math]::Max($hi, $ri) + 2 }
+    $rows = Get-GridRows $grid $readCols; if ($null -eq $rows) { $rows = @() }
+    Log ("MONITOR ITEM 共 " + $rows.Count + " 列、" + $colCount + " 欄（標題 " + $headers.Count + " 個" + $(if ($readCols -gt 0) { "，只讀前 $readCols 欄" } else { '' }) + "）；欄位：" + ($headers -join ' | '))
+    if ($rows.Count -eq 0) { throw 'NPW MONITOR ITEM INFO 表格沒有任何列' }
+    foreach ($r in $rows) { Log ("  第 " + ($r.Index + 1) + " 列：" + ($r.Cells -join ' | ')) }
+    $match = { param($t) $t = ([string]$t).Trim().ToUpper(); foreach ($p in $pats) { if ($t -eq $p) { return $true }; if ($p -match '\*' -and $t -like $p) { return $true } }; return $false }
     $ni = -1
     $cands = @(); if ($hi -ge 0) { $cands += $hi; $cands += ($hi + 1) }
     $cands += (0..([Math]::Max($rows[0].Cells.Count - 1, 0)))
@@ -1598,7 +1604,7 @@ function Remove-ItemsByName($scope, [string]$names, [string]$mode) {
     $want = $before - $drop.Count
     $until = (Get-Date).AddSeconds($waitSec)
     while ((Get-Date) -lt $until) { $grid2 = Find-ItemGrid $scope; if ($grid2 -and (Get-GridRowCount $grid2) -le $want) { $grid = $grid2; break }; Start-Sleep -Milliseconds 400 }
-    $after = Get-GridRows $grid; if ($null -eq $after) { $after = @() }
+    $after = Get-GridRows $grid $readCols; if ($null -eq $after) { $after = @() }
     $bad = @($after | Where-Object { & $match $_.Cells[$ni] } | ForEach-Object { $_.Cells[$ni] })
     Log ("DEL 之後剩 " + $after.Count + " 列：" + (($after | ForEach-Object { $_.Cells[$ni] }) -join ' / '))
     if ($after.Count -eq 0) { throw 'DEL 之後 MONITOR ITEM 表格變成 0 列（要留的列也被移掉了），停止；請在 iAUTO 取消這一頁' }
