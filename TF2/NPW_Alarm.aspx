@@ -1059,7 +1059,10 @@
                 'SACVD|USG50':{MONITOR_NAME:'%_DAILY2_USG50_PA_TX_{CH}',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'},
                 // SMT（SACVD-B05/B07）的 D2_PA / D4_PA：SACVD-B07_D2_PA_A / _D4_PA_A（B07 查到只有 chamber A，見下方 machineItems）
                 'SACVD|D2_PA':{MONITOR_NAME:'%_D2_PA_{CH}'},
-                'SACVD|D4_PA':{MONITOR_NAME:'%_D4_PA_{CH}'}
+                'SACVD|D4_PA':{MONITOR_NAME:'%_D4_PA_{CH}'},
+                // SMT SACVD-B03 的 DAILY2 / DAILY4 PA：chamber 字母在中間，只有 B、C（SACVD-B03_B_DAILY2_PA / _C_DAILY4_PA …）
+                'SACVD|DAILY2_PA':{MONITOR_NAME:'%_{CH}_DAILY2_PA',CHAMBERS:'B,C'},
+                'SACVD|DAILY4_PA':{MONITOR_NAME:'%_{CH}_DAILY4_PA',CHAMBERS:'B,C'}
             },
             // 個別機台例外（機台|測項，優先於 typeItems）：
             // NISACVD-B01 的週 PA 只有一個測項 NISACVD-B01_Weekly_PA_ABC 包三個 chamber → 跟 DAILY_PA 一樣用 {GRP}，只勾部分 chamber 時第二頁把其他列 DEL 掉
@@ -1114,7 +1117,9 @@
                 'SACVD|CHC 2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}',CHAMBERS:'C'},
                 'SACVD|USG50':{MONITOR_NAME:'%_DAILY2_USG50_PA_TX_{CH}',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'},
                 'SACVD|D2_PA':{MONITOR_NAME:'%_D2_PA_{CH}'},
-                'SACVD|D4_PA':{MONITOR_NAME:'%_D4_PA_{CH}'}
+                'SACVD|D4_PA':{MONITOR_NAME:'%_D4_PA_{CH}'},
+                'SACVD|DAILY2_PA':{MONITOR_NAME:'%_{CH}_DAILY2_PA',CHAMBERS:'B,C'},
+                'SACVD|DAILY4_PA':{MONITOR_NAME:'%_{CH}_DAILY4_PA',CHAMBERS:'B,C'}
             },
             machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''},'SACVD-B07|D2_PA':{CHAMBERS:'A'}}
         };
