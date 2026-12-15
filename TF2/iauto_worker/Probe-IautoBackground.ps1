@@ -25,6 +25,9 @@
 #           T5 多了真的雙擊對照組；Probe-IautoBackground.cmd 現在預設就帶 -AllowAdd。
 #   第八版：使用者發現焦點在 EQPID 時按 Space 會開清單 → T0s 用四種放焦點方式（PostMessage 點、WM_SETFOCUS、SetFocus、
 #           AttachThreadInput+SetFocus）後送 Space；成功的話後面重開清單都用 Space，完全不需要真的點。T1f 測真的點過之後焦點留不留。
+#   第九版：文字框本身 UIA SetFocus 會丟「無法接收焦點」，改把焦點放到下拉鈕再送 Space；真的點之前先檢查座標有沒有被別的視窗
+#           蓋住，有就不搶焦點把 iAUTO 提到最上層再點（第八輪真的點沒開出清單，疑似被使用者的編輯器視窗蓋住）。
+#   ※ 執行期間請不要操作電腦，也不要讓別的視窗蓋在 iAUTO 上。
 #
 #   每個測試都是：先把本視窗切到最前面（iAUTO 在背景）→ 用某種方式操作 → 讀 iAUTO 畫面驗證。
 #   方式：uia      = UI Automation 的 pattern（ValuePattern.SetValue / InvokePattern / SelectionItemPattern / ExpandCollapse）
@@ -75,6 +78,13 @@ public static class NpwProbe {
     [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    // 螢幕座標上最上層的頂層視窗（看 iAUTO 有沒有被別的視窗蓋住）
+    public static IntPtr TopWindowAt(int x, int y) { POINT p; p.X = x; p.Y = y; IntPtr h = WindowFromPoint(p); return h == IntPtr.Zero ? h : GetAncestor(h, 2); }
+    // 不搶焦點地把視窗提到最上層（SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE）
+    public static bool RaiseNoActivate(IntPtr h) { return SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0013); }
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr pid);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
@@ -694,7 +704,14 @@ function Test-SpaceOpen($el, [IntPtr]$h, [string]$label, [string]$prep) {
     switch ($prep) {
         'click' { if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false) } }
         'wmsetfocus' { [void][NpwProbe]::SendMessage($script:MainHwnd, 0x0007, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Milliseconds 150; if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false) } }
-        'uia' { try { $el.SetFocus() } catch { Log "    $label SetFocus 失敗：$($_.Exception.Message)" } }
+        'uia' { try { $el.SetFocus() } catch { Log ("    $label SetFocus 失敗：" + $_.Exception.Message.Split("`n")[0]) } }
+        'uiabtn' {
+            $b2 = $null; try { $b2 = Find-RowButton $win $el } catch { }
+            if ($b2) {
+                try { Log ("    $label 文字框 IsKeyboardFocusable=" + $el.Current.IsKeyboardFocusable + "，下拉鈕 IsKeyboardFocusable=" + $b2.Current.IsKeyboardFocusable) } catch { }
+                try { $b2.SetFocus() } catch { Log ("    $label 下拉鈕 SetFocus 失敗：" + $_.Exception.Message.Split("`n")[0]) }
+            } else { Log "    $label 找不到下拉鈕" }
+        }
         'attach' { $prev = [NpwProbe]::FocusViaAttach($script:MainHwnd); Log ("    $label AttachThreadInput+SetFocus：之前焦點視窗=" + [NpwProbe]::Describe($prev) + "，現在 GetFocus=" + [NpwProbe]::Describe([NpwProbe]::GetFocus())); Start-Sleep -Milliseconds 150; if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false) } }
         default { }
     }
@@ -741,7 +758,19 @@ function Open-EqpidList($el, [IntPtr]$h, [string]$label, [bool]$keepOpen = $fals
         elseif ($way -eq 'f4') { Post-Key $h 0x73 $false; $how = 'PostMessage F4' }
         elseif ($way -eq 'altdown') { Post-Key $h 0x28 $true; $how = 'PostMessage Alt+Down' }
         elseif ($way -eq 'expand') { foreach ($x in $expanders) { try { $p = $null; if ($x.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)) { $p.Expand(); $how = '祖先 ExpandCollapsePattern.Expand' } } catch { Log "    $label Expand 失敗：$($_.Exception.Message)" } } }
-        elseif ($way -eq 'real') { $pt = Get-Center $btn; if ($pt) { [NpwProbe]::RealClick($pt.X, $pt.Y); $how = '真的點下拉鈕（對照組，游標動了 0.2 秒）' } }
+        elseif ($way -eq 'real') {
+            $pt = Get-Center $btn
+            if ($pt) {
+                $topAt = [NpwProbe]::TopWindowAt($pt.X, $pt.Y)
+                if ($topAt -ne $script:MainHwnd) {
+                    Log ("    $label 下拉鈕座標被別的視窗蓋住：" + [NpwProbe]::Describe($topAt) + "，先不搶焦點把 iAUTO 提到最上層") 'Yellow'
+                    [void][NpwProbe]::RaiseNoActivate($script:MainHwnd); Start-Sleep -Milliseconds 300
+                    $topAt = [NpwProbe]::TopWindowAt($pt.X, $pt.Y)
+                    Log ("    $label 提到最上層後座標上的視窗：" + [NpwProbe]::Describe($topAt) + "，iAUTO 在前景=" + (Test-Fg))
+                }
+                [NpwProbe]::RealClick($pt.X, $pt.Y); $how = '真的點下拉鈕（對照組，游標動了 0.2 秒）'
+            }
+        }
         if (-not $how) { continue }
         $opened = Wait-Until { (Dump-Lists $win $el $label $false) -gt $before } 4
         Save-Region $el "$label`_$way"
@@ -803,7 +832,7 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
     try { Set-ValueAndTab $qEdit $hM $Keyword; $now = Get-ElementValue $qEdit; Result 'T0k MONITOR NAME 關鍵字：SetValue + PostMessage Tab' ($now.Trim() -eq $Keyword) "畫面值「$now」" } catch { Result 'T0k MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $false $_.Exception.Message }
     # ---- T0s：Space 開清單實驗（使用者：焦點在 EQPID 時按 Space 會開）——四種放焦點的方式，開了就留著 ----
     $spaceHow = ''
-    foreach ($prep in @('click', 'wmsetfocus', 'uia', 'attach')) {
+    foreach ($prep in @('click', 'wmsetfocus', 'uiabtn', 'attach')) {
         [void](Ensure-Background)
         if (Test-SpaceOpen $qEqp $hE 'T0s' $prep) { $spaceHow = "Space（焦點方式 $prep）"; $script:SpacePrep = $prep; break }
         # 沒開：可能 Space 打進了文字框，清掉
