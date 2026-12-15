@@ -51,6 +51,8 @@
         .seg-btn { padding: 6px 16px; border: 1px solid #1976d2; border-radius: 6px; background: #fff; color: #1976d2; cursor: pointer; font-size: 14px; font-weight: 600; }
         .seg-btn:hover { background: #eef4ff; }
         .seg-btn.active { background: #1976d2; color: #fff; }
+        .iauto-sbtn { padding: 2px 10px; border: 1px solid #1976d2; border-radius: 6px; background: #fff; color: #1976d2; cursor: pointer; font-size: 12px; font-weight: 600; }
+        .iauto-sbtn:hover { background: #eef4ff; }
         .down-sum { border-collapse: collapse; font-size: 13px; color: #111; }
         .down-sum td, .down-sum th { border: 1px solid #333; padding: 4px 12px; text-align: center; }
         .down-sum .ds-title { background: #ffff66; font-weight: 700; }
@@ -71,6 +73,55 @@
         .sched td .sched-chk input { margin: 0 4px 0 0; vertical-align: middle; }
         .sched td .sched-chk.chk-done { color: #15803d; background: #eafaf0; }
         .sched td:has(.sched-chk) { text-align: left; }
+        /* iAUTO 自動執行：格內狀態徽章 */
+        .iauto-badge { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 8px; font-size: 10px; font-weight: 700; cursor: pointer; vertical-align: middle; border: 1px solid transparent; }
+        .iauto-badge.queued { background: #fff7d6; color: #92400e; border-color: #f0c36d; }
+        .iauto-badge.running { background: #dbeafe; color: #1d4ed8; border-color: #93c5fd; }
+        .iauto-badge.completed { background: #dcfce7; color: #166534; border-color: #86efac; }
+        .iauto-badge.failed { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+        /* iAUTO 確認視窗 / 結果視窗 */
+        .iauto-modal { position: fixed; inset: 0; z-index: 1300; background: rgba(0,0,0,.55); display: flex; align-items: flex-start; justify-content: center; padding: 30px 10px; overflow: auto; }
+        .iauto-modal[hidden] { display: none !important; }
+        .iauto-box { background: #fff; color: #111; border-radius: 10px; width: 860px; max-width: 100%; padding: 16px 20px 18px; box-shadow: 0 10px 40px rgba(0,0,0,.4); font-size: 13px; }
+        .iauto-box h3 { margin: 0 0 10px; font-size: 16px; color: #0f4aa8; }
+        .iauto-box .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+        .iauto-box label.f { display: flex; flex-direction: column; font-size: 12px; color: #555; gap: 2px; }
+        .iauto-box input[type=text], .iauto-box input[type=date], .iauto-box input[type=time], .iauto-box select, .iauto-box textarea { padding: 5px 7px; border: 1px solid #b8c0cc; border-radius: 6px; font: inherit; font-size: 13px; color: #111; background: #fff; }
+        .iauto-box table.fields { border-collapse: collapse; width: 100%; margin-top: 6px; }
+        .iauto-box table.fields th, .iauto-box table.fields td { border: 1px solid #cfd6e0; padding: 3px 6px; font-size: 12px; }
+        .iauto-box table.fields th { background: #eef3fb; text-align: left; white-space: nowrap; }
+        .iauto-box table.fields input { width: 100%; box-sizing: border-box; }
+        /* 工作視窗的欄位：用可換行的 key / value 小標籤，欄位多（加測第二頁 14 個）也不會超出視窗 */
+        .iauto-box .kv { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 6px; }
+        .iauto-box .kv span { border: 1px solid #cfd6e0; border-radius: 6px; padding: 2px 7px; font-size: 12px; background: #f7f9fc; color: #111; word-break: break-all; }
+        .iauto-box .kv b { color: #0f4aa8; font-weight: 600; margin-right: 4px; white-space: nowrap; }
+        .iauto-box .kv .t { border: 0; background: none; padding: 2px 0; color: #555; }
+        .iauto-box .iauto-form { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 10px; margin-top: 6px; }
+        .iauto-box .iauto-form label { display: flex; flex-direction: column; font-size: 11px; color: #374151; gap: 2px; }
+        .iauto-box .iauto-form label span { font-weight: 600; white-space: nowrap; }
+        .iauto-box .iauto-form input { width: 100%; box-sizing: border-box; font-size: 12px; }
+        .iauto-box .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+        .iauto-box .btn { padding: 6px 14px; border: 0; border-radius: 6px; background: #1976d2; color: #fff; cursor: pointer; font-weight: 700; }
+        .iauto-box .btn.ghost { background: #fff; color: #1976d2; border: 1px solid #1976d2; }
+        .iauto-box .hint { font-size: 12px; color: #666; }
+        .iauto-box .err { color: #c00; font-size: 12px; }
+        .iauto-box img.shot { max-width: 100%; border: 1px solid #ccc; margin-top: 8px; }
+        .iauto-box pre.log { background: #f6f6f6; border: 1px solid #ddd; padding: 8px; max-height: 220px; overflow: auto; font-size: 11px; white-space: pre-wrap; }
+        /* 作業區上方：iAUTO 設定 / 背景工具狀態 */
+        .iauto-panel { margin: 8px 0 14px; padding: 10px 12px; border: 1px dashed #63b3ed; border-radius: 8px; background: rgba(99,179,237,.08); font-size: 13px; }
+        .iauto-panel summary { cursor: pointer; font-weight: 700; }
+        .iauto-panel textarea { width: 100%; min-height: 220px; font: 12px/1.4 Consolas, monospace; box-sizing: border-box; margin-top: 8px; }
+        .iauto-panel table.queue { border-collapse: collapse; font-size: 12px; background: #fff; }
+        .iauto-panel table.queue th, .iauto-panel table.queue td { border: 1px solid #cfd6e0; padding: 3px 7px; white-space: nowrap; }
+        .iauto-panel table.queue th { background: #eef3fb; text-align: left; }
+        .iauto-panel table.queue td.prog { white-space: normal; min-width: 220px; max-width: 520px; }
+        .iauto-panel table.queue td.dur { font-variant-numeric: tabular-nums; }
+        .iauto-panel table.queue tr[data-job] { cursor: pointer; }
+        .iauto-panel table.queue tr[data-job]:hover td { background: #f3f7ff; }
+        .iauto-panel table.queue tr.running td { background: #f0f6ff; }
+        .iauto-panel table.queue tr.offline td { color: #9a3412; background: #fff7ed; }
+        .iauto-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; margin-right: 5px; vertical-align: middle; }
+        .iauto-dot.on { background: #16a34a; }
         .wrap { max-width: none; margin: 0 auto; padding: 24px 18px; }
         .card {
             background: var(--panel);
@@ -370,8 +421,86 @@
                 <span id="dcWeek" class="npw-week-hint"></span>
             </div>
             <div id="downAdderSummary" style="display:flex;gap:24px;flex-wrap:wrap;margin:8px 0 16px;"></div>
+            <!-- iAUTO 自動執行：背景工具狀態 + 機台/測項 → 表單欄位對照設定 -->
+            <div class="iauto-panel">
+                <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
+                    <span><span class="iauto-dot" id="iautoDot"></span><span id="iautoHealth">iAUTO 背景工具：確認中…</span> <button type="button" id="iautoHealthBtn" class="iauto-sbtn" title="重新偵測背景工具是否在線（讀心跳檔）">刷新</button></span>
+                    <span class="hint">使用者：<b id="iautoUser">—</b> <button type="button" id="iautoUserBtn" class="iauto-sbtn">更改</button></span>
+                    <a class="iauto-sbtn" style="text-decoration:none;" href="?op=iautotool" title="下載背景工具（zip：NpwIautoWorker.ps1、Start-NpwWorker.cmd、iauto.config.xml、readme…），解壓到自己電腦後雙擊 Start-NpwWorker.cmd">下載背景工具</a>
+                    <a class="iauto-sbtn" style="text-decoration:none;" href="iauto_worker/readme.md" target="_blank">背景工具安裝說明</a>
+                    <span class="hint">勾選作業區格子時會跳出確認視窗，可選「延測」或「加測備控片」送到你電腦上的 iAUTO 自動執行。</span>
+                </div>
+                <!-- 排程工作窗格：這個使用者送出的工作與進度、開始 / 完成時間、花費時間 -->
+                <details id="iautoQueueBox" style="margin-top:6px;">
+                    <summary>排程工作 <span id="iautoQueueSum" class="hint" style="font-weight:400;"></span></summary>
+                    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+                        <label class="hint">顯示 <select id="iautoQueueRange"><option value="0">進行中 + 今天完成的</option><option value="3">最近 3 天</option><option value="21">全部（21 天內）</option></select></label>
+                        <button type="button" id="iautoQueueRefresh" class="iauto-sbtn">重新整理</button>
+                        <span class="hint">點一列可看詳細、中止或重送；時間是你電腦的本地時間，花費 = 背景工具開始到完成。</span>
+                    </div>
+                    <div id="iautoQueue" style="margin-top:6px;overflow:auto;"></div>
+                </details>
+                <!-- 所有使用者的背景工具心跳：誰在線、在做哪一筆、排隊幾筆（維運用；每台電腦各自處理自己名字的佇列） -->
+                <details id="iautoWorkersBox" style="margin-top:6px;">
+                    <summary>所有背景工具 <span id="iautoWorkersSum" class="hint" style="font-weight:400;"></span></summary>
+                    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+                        <button type="button" id="iautoWorkersRefresh" class="iauto-sbtn">重新整理</button>
+                        <span class="hint">每個使用者自己電腦上的背景工具（30 秒內有心跳算在線；打開這個窗格時每 15 秒自動更新）。</span>
+                    </div>
+                    <div id="iautoWorkers" style="margin-top:6px;overflow:auto;"></div>
+                </details>
+                <details style="margin-top:6px;">
+                    <summary>iAUTO 表單欄位對照設定（機台 / 測項 → AREA、EQPTYPE、EQPID、MONITOR NAME…）</summary>
+                    <div class="hint" style="margin-top:6px;">JSON 格式：<code>defaults</code>（所有工作共用的預設值；<code>LIFE_START_OFFSET_DAY / LIFE_END_OFFSET_DAY</code> 與 <code>_NIGHT</code> 是延測 Life Time 相對排程日的天數，預設 -1 / +1；加測用 <code>ADHOC_LIFE_START_OFFSET_DAY</code> 等，預設 -1 / 0；一次性測機只能一天，背景工具會依測項排程時刻自動決定從排程日前一天或當天起）、<code>machines["機台"]</code>（AREA、EQPTYPE、EQPID、SUBEQPID、ISBYEQP）、<code>items["測項"]</code>（MONITOR_NAME：延測時用來在 QUERY 結果的 MONITOR NAME 欄挑列，可用 <code>*</code> 萬用字元、<code>;</code> 分隔多個，符合的列全部加入；另有 CHAMBERS（該測項可勾的 chamber，例如 <code>AC,BC</code>）、CHILD_EQPID <code>-</code> 表示加測第二頁不填、NEW_MONITOR_SUFFIX、COMMENT）、<code>typeItems["EQPTYPE|測項"]</code>（依機型，例如 <code>NISACVD|XFER</code>）、<code>machineItems["機台|測項"]</code>（同時指定時優先）。送出前視窗內仍可逐格修改。</div>
+                    <textarea id="iautoMapText" spellcheck="false"></textarea>
+                    <div style="margin-top:6px;display:flex;gap:8px;align-items:center;">
+                        <button type="button" id="iautoMapSave" class="iauto-sbtn">儲存設定</button>
+                        <button type="button" id="iautoMapExample" class="iauto-sbtn">填入範例</button>
+                        <span id="iautoMapStatus" class="hint"></span>
+                    </div>
+                </details>
+            </div>
             <div id="downSchedule"></div>
         </section>
+
+    <!-- 勾選作業區後的確認視窗：延測 / 加測備控片 / 只記錄 -->
+    <div id="iautoModal" class="iauto-modal" hidden>
+        <div class="iauto-box">
+            <h3 id="iautoTitle">自動執行 iAUTO</h3>
+            <div class="row"><span class="hint" id="iautoInfo"></span></div>
+            <div class="row">
+                <label><input type="radio" name="iautoAct" value="extend" checked /> 延測（NPW Customization 延測）</label>
+                <label><input type="radio" name="iautoAct" value="adhoc" /> 加測備控片（NPW Customization 加測）</label>
+                <label><input type="radio" name="iautoAct" value="both" /> 延測 + 加測（排隊依序：先延測，再加測）</label>
+                <label><input type="radio" name="iautoAct" value="none" /> 只記錄完成，不送 iAUTO</label>
+            </div>
+            <div class="row" id="iautoCommon">
+                <label class="f">Start Date<input type="date" id="iautoStart" /></label>
+                <label class="f">End Date<input type="date" id="iautoEnd" /></label>
+                <label class="f">NC Type<select id="iautoNc"></select></label>
+                <label class="f" style="flex:1;min-width:260px;">PURPOSE<input type="text" id="iautoPurpose" /></label>
+            </div>
+            <div id="iautoFields"></div>
+            <div class="hint" id="iautoWorkerHint" style="margin-top:8px;"></div>
+            <div class="err" id="iautoErr"></div>
+            <div class="actions">
+                <button type="button" class="btn ghost" id="iautoCancel">取消（不勾選）</button>
+                <button type="button" class="btn" id="iautoSubmit">確認送出</button>
+            </div>
+        </div>
+    </div>
+    <!-- 工作狀態 / 結果 -->
+    <div id="iautoJobModal" class="iauto-modal" hidden>
+        <div class="iauto-box">
+            <h3 id="iautoJobTitle">iAUTO 工作</h3>
+            <div id="iautoJobBody" class="hint"></div>
+            <div class="actions">
+                <button type="button" class="btn ghost" id="iautoJobCancel" hidden>取消此工作</button>
+                <button type="button" class="btn ghost" id="iautoJobRetry" hidden>重新送出</button>
+                <button type="button" class="btn" id="iautoJobClose">關閉</button>
+            </div>
+        </div>
+    </div>
     </div>
 
     <script>
@@ -839,17 +968,602 @@
                 html+='</tbody></table></div>';
             });
             box.innerHTML=html;
+            iautoApplyBadges();
             if(!box.dataset.bound){
                 box.dataset.bound='1';
                 box.addEventListener('change',e=>{
                     const cb=e.target;
                     if(!cb||!cb.matches||!cb.matches('input[type=checkbox][data-k]'))return;
                     const k=cb.getAttribute('data-k');
-                    if(cb.checked)schedChecks[k]=1; else delete schedChecks[k];
-                    saveSchedCheck(k,cb.checked);
+                    if(cb.checked){
+                        // 勾選 → 先跳 iAUTO 確認視窗；視窗內「確認送出」才真的記錄勾選（並視選擇送出工作）
+                        cb.checked=false;
+                        iautoOpenConfirm(k,cb);
+                        return;
+                    }
+                    delete schedChecks[k];
+                    saveSchedCheck(k,false);
+                });
+                box.addEventListener('click',e=>{
+                    const b=e.target.closest('.iauto-badge');
+                    if(b){e.preventDefault();iautoOpenJob(b.getAttribute('data-job'));}
                 });
             }
         }
+
+        // ===== iAUTO 自動執行（作業區勾選 → 確認視窗 → 工作佇列 → 使用者電腦上的背景工具）=====
+        // 後端：?op=iautocreate / iautostatus / iautojobs / iautohealth / iautolog / iautoimage / iautomap / iautocancel
+        // 工作以「機台|日期|測項」對應回格子，格內顯示狀態徽章；queued/running 會每 3 秒輪詢。
+        let _iautoMap={};            // 對照設定（iauto_map.json）
+        let _iautoJobs={};           // 'machine|date|item' -> 該格的 job 清單（加測一個 chamber 一筆，item 形如 'HTSIN130_11#A'；同一 sub 只留最新）
+        const iautoBaseItem=it=>String(it||'').replace(/#[^#]*$/,'');
+        const iautoSub=it=>{const m=/#([^#]*)$/.exec(String(it||''));return m?m[1]:'';};
+        const iautoKeyOf=j=>j.machine+'|'+j.date+'|'+iautoBaseItem(j.item);
+        // 同一格依「動作 + chamber」各留最新一筆：延測與加測各自顯示，不互蓋；排序延測在前、再依 chamber
+        const iautoSlot=j=>(j.action||'')+'|'+iautoSub(j.item);
+        function iautoPutJob(j){const k=iautoKeyOf(j);const list=_iautoJobs[k]||(_iautoJobs[k]=[]);const i=list.findIndex(x=>iautoSlot(x)===iautoSlot(j));if(i<0)list.push(j);else if(String(j.createdUtc)>=String(list[i].createdUtc))list[i]=j;list.sort((a,b)=>(a.action===b.action?0:(a.action==='extend'?-1:1))||iautoSub(a.item).localeCompare(iautoSub(b.item)));}
+        const iautoAllJobs=()=>[].concat(...Object.values(_iautoJobs));
+        let _iautoJobList=[];        // 伺服器回的全部工作（含同一格重送過的舊筆），排程工作窗格用
+        let _iautoPoll=null;
+        // ---- 排程工作窗格：時間格式（本地時間）、花費時間 ----
+        const iautoFmtT=(s,withDate)=>{if(!s)return '';const d=(s instanceof Date)?s:new Date(s);if(isNaN(d))return '';const p=n=>String(n).padStart(2,'0');const t=p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());const now=new Date();const same=d.getFullYear()===now.getFullYear()&&d.getMonth()===now.getMonth()&&d.getDate()===now.getDate();return (withDate||!same)?(p(d.getMonth()+1)+'/'+p(d.getDate())+' '+t):t;};
+        const iautoFmtDur=ms=>{if(ms==null||isNaN(ms)||ms<0)return '';const s=Math.round(ms/1000);if(s<60)return s+' 秒';return Math.floor(s/60)+' 分 '+(s%60)+' 秒';};
+        // 開始 = 背景工具第一次標成 running（startedUtc）；完成 = finishedUtc（舊工作沒有就用 updatedUtc）；花費 = 完成 − 開始，執行中則算到現在
+        function iautoJobTimes(j){
+            const toD=s=>{if(!s)return null;const d=new Date(s);return isNaN(d)?null:d;};
+            const c=toD(j.createdUtc),s=toD(j.startedUtc),u=toD(j.updatedUtc);const done=(j.state==='completed'||j.state==='failed');
+            const f=done?(toD(j.finishedUtc)||u):null;const now=Date.now();let elapsed=null,wait=null;
+            if(j.state==='queued'&&c)wait=now-c;
+            if(j.state==='running'&&(s||c))elapsed=now-(s||c);
+            if(done&&f&&(s||c))elapsed=f-(s||c);
+            return {created:c,started:s,finished:f,elapsed,wait};
+        }
+        function iautoRenderQueue(){
+            const box=document.getElementById('iautoQueue');if(!box)return;
+            const sel=document.getElementById('iautoQueueRange');const range=parseInt((sel&&sel.value)||'0',10);
+            const t0=new Date();t0.setHours(0,0,0,0);const since=range?(Date.now()-range*86400000):t0.getTime();
+            const all=_iautoJobList;
+            const rows=all.filter(j=>{if(j.state==='queued'||j.state==='running')return true;const t=iautoJobTimes(j);const f=t.finished||t.created;return !!f&&f.getTime()>=since;});
+            const ord={running:0,queued:1,completed:2,failed:2};
+            rows.sort((a,b)=>{const d=(ord[a.state]==null?3:ord[a.state])-(ord[b.state]==null?3:ord[b.state]);if(d)return d;
+                if(a.state==='queued')return String(a.createdUtc).localeCompare(String(b.createdUtc));   // 排隊的照送出順序
+                return String(b.finishedUtc||b.updatedUtc).localeCompare(String(a.finishedUtc||a.updatedUtc));});   // 完成的最新在前
+            const n={running:0,queued:0,completed:0,failed:0};all.forEach(j=>{if(n[j.state]!=null)n[j.state]++;});
+            const sum=document.getElementById('iautoQueueSum');if(sum)sum.textContent='執行中 '+n.running+'・排隊 '+n.queued+'・顯示 '+rows.length+' 筆';
+            if(!rows.length){box.innerHTML='<div class="hint">（沒有排程工作）</div>';return;}
+            const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+            const lab={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'};
+            let h='<table class="queue"><tr><th>#</th><th>狀態</th><th>動作</th><th>機台</th><th>測項</th><th>排程日</th><th>進度</th><th>送出</th><th>開始</th><th>完成</th><th>花費</th></tr>';
+            rows.forEach((j,i)=>{
+                const t=iautoJobTimes(j);const sub=iautoSub(j.item);const act=(j.action==='extend'?'延測':'加測')+(sub?('('+sub+')'):'');
+                let prog=j.phase||'';if(j.state==='failed'&&j.error)prog+=(prog?'：':'')+j.error;if(prog.length>110)prog=prog.slice(0,110)+'…';
+                // 背景工具自動重排過：排隊中顯示幾秒後再做；執行中 / 已結束標示第幾次重試
+                const rc=parseInt(j.retryCount||'0',10)||0;
+                if(rc>0){if(j.state==='queued'&&j.notBeforeUtc){const nb=new Date(j.notBeforeUtc);const left=isNaN(nb)?0:Math.ceil((nb.getTime()-Date.now())/1000);prog=(left>0?('約 '+left+' 秒後自動重試（第 '+rc+' 次）'):('等待背景工具重試（第 '+rc+' 次）'))+(prog?('　'+prog):'');}
+                    else prog='〔第 '+rc+' 次自動重試〕'+prog;}
+                const spent=(j.state==='queued')?(t.wait!=null?('等待 '+iautoFmtDur(t.wait)):''):iautoFmtDur(t.elapsed);
+                h+='<tr class="'+esc(j.state)+'" data-job="'+esc(j.id)+'"><td>'+(i+1)+'</td><td><span class="iauto-badge '+esc(j.state)+'">'+esc(lab[j.state]||j.state)+'</span></td><td>'+esc(act)+'</td><td>'+esc(j.machine)+'</td><td>'+esc(iautoBaseItem(j.item))+'</td><td>'+esc(j.date)+'</td><td class="prog" title="'+esc((j.phase||'')+(j.error?('\n'+j.error):''))+'">'+esc(prog)+'</td><td>'+iautoFmtT(j.createdUtc)+'</td><td>'+iautoFmtT(j.startedUtc)+'</td><td>'+(t.finished?iautoFmtT(t.finished):'')+'</td><td class="dur">'+spent+'</td></tr>';
+            });
+            box.innerHTML=h+'</table>';
+        }
+        // 「所有背景工具」總覽：?op=iautoworkers 讀每個使用者的 heartbeat.xml（在線 / 電腦 / 版本 / 目前工作 / 排隊數）
+        let _iautoWorkersTimer=null;
+        async function iautoLoadWorkers(){
+            const box=document.getElementById('iautoWorkers'),sum=document.getElementById('iautoWorkersSum');if(!box)return;
+            try{
+                const r=await fetch(PAGE+'?op=iautoworkers',{cache:'no-store'});const d=await r.json();
+                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                const ws=d.workers||[];
+                ws.sort((a,b)=>((b.online?1:0)-(a.online?1:0))||String(a.userName||'').localeCompare(String(b.userName||'')));
+                const on=ws.filter(w=>w.online).length;if(sum)sum.textContent=ws.length?('在線 '+on+' / '+ws.length):'';
+                if(!ws.length){box.innerHTML='<div class="hint">（還沒有任何背景工具啟動過）</div>';return;}
+                const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+                const st={idle:'待命',busy:'執行中',stopped:'已停止'};
+                let h='<table class="queue"><tr><th>使用者</th><th>電腦</th><th>版本</th><th>狀態</th><th>心跳</th><th>目前工作</th><th>排隊</th><th>工具啟動</th></tr>';
+                ws.forEach(w=>{
+                    const age=(w.ageSeconds!=null&&w.ageSeconds>=0)?Math.round(w.ageSeconds):null;
+                    const me=!!schedUser&&String(w.userName||'').toUpperCase()===String(schedUser).toUpperCase();
+                    let since='';if(w.jobSinceUtc){const t=new Date(w.jobSinceUtc);if(!isNaN(t))since=iautoFmtDur(Date.now()-t.getTime())||'';}
+                    const stateTxt=w.online?(st[w.state]||w.state||''):('離線'+(w.state==='stopped'?'（已停止）':'（心跳逾時）'));
+                    const hb=age==null?'—':(age<90?(age+' 秒前'):(iautoFmtT(w.updatedUtc)||''));
+                    const job=(w.online&&w.state==='busy'&&w.jobDesc)?(w.jobDesc+(since?('　已 '+since):'')):'';
+                    h+='<tr class="'+(w.online?(w.state==='busy'?'running':''):'offline')+'"><td>'+esc(w.userName)+(me?' <span class="hint">（你）</span>':'')+'</td><td>'+esc(w.machine)+'</td><td>'+esc(w.toolVersion)+'</td>'
+                      +'<td><span class="iauto-dot'+(w.online?' on':'')+'"></span>'+esc(stateTxt)+'</td><td class="dur">'+esc(hb)+'</td><td class="prog">'+esc(job)+'</td><td class="dur">'+esc(w.pending==null||w.pending<0?'':w.pending)+'</td><td>'+(iautoFmtT(w.startedUtc)||'')+'</td></tr>';
+                });
+                box.innerHTML=h+'</table>';
+            }catch(e){box.innerHTML='<span class="err">讀取失敗：'+e.message+'</span>';}
+        }
+        function iautoWorkersAuto(){
+            const det=document.getElementById('iautoWorkersBox');if(!det)return;
+            if(det.open){iautoLoadWorkers();if(!_iautoWorkersTimer)_iautoWorkersTimer=setInterval(iautoLoadWorkers,15000);}
+            else if(_iautoWorkersTimer){clearInterval(_iautoWorkersTimer);_iautoWorkersTimer=null;}
+        }
+        // 內建預設（延測固定值）：儲存的對照設定只需要寫例外，沒寫的 key 一律用這裡的
+        const IAUTO_BUILTIN={
+            defaults:{AREA:'TF1',PURPOSE:'DOWN MONITOR',NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',ADHOC_TYPE:'UD_MONITOR',
+                LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:1,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:1,               // 延測 Life Time：排程日-1 ~ 排程日+1
+                ADHOC_LIFE_START_OFFSET_DAY:-1,ADHOC_LIFE_END_OFFSET_DAY:0,ADHOC_LIFE_START_OFFSET_NIGHT:-1,ADHOC_LIFE_END_OFFSET_NIGHT:0,   // 加測 Life Time 預設 排程日-1 ~ 排程日（一次性測機只能一天）。背景工具會依延測查到的測項排程時刻自動改成 排程日-1 或 排程日 起，這裡只是沒資料時的起點
+                ADHOC_RETRY_LIFE_START_OFFSET_DAY:0,ADHOC_RETRY_LIFE_END_OFFSET_DAY:1,   // （保留給舊版背景工具）被拒「超過NC單有效時間」時換成 排程日 ~ 排程日+1；新版工具自己換另一天
+                CHAMBERS:'A,B,C',   // MONITOR NAME 規則裡的 {CH} 會展開成這些 chamber（確認視窗可臨時取消勾選）
+                COMMENT:'Down monitor',SAME_AS_NEXTRUN:'Y',   // 加測第二頁：COMMENT 固定、按「起始時間與NextRunTime相同」
+                MONITOR_GRACE_PERIOD:'120',                    // 加測第二頁 APPLY 後：Monitor Grace Period (mins) 一律 120（iAUTO 帶出的 300 不在清單裡會被擋）
+                NEW_MONITOR_SUFFIX:'{CH}',                      // 加測 NEW MONITOR NAME：在測項名稱後插入的文字（{CH} = 該 chamber）；空字串 = 不改
+                NEW_MONITOR_SUFFIX_NOCH:'A'},                   // 沒有 chamber 的測項（XFER）：NEW MONITOR NAME 在測項名稱後加的文字（預設名稱和延測的 NC 重複會被擋「已有Duplicate存在」）
+            // 每個測項：MONITOR_NAME 規則（% 任意、{CH} = chamber）、CHAMBERS（可勾選的 chamber，預設 defaults.CHAMBERS）、
+            // CHILD_EQPID '-' = 第二頁不填 CHILD EQPID（FSPA / DAILY_PA 的 iAUTO 不能選）
+            typeItems:{
+                'NISACVD|HTSIN130_11':{MONITOR_NAME:'%_DAILY_{CH}_PA_130'},
+                'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_{CH}_PA_PEOX'},
+                'NISACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER-PORT%'},
+                'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
+                'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_FSPUMP_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},      // NISACVD-B04_DAILY_FSPUMP_AC_PA / _FSPUMP_BC_PA
+                // DAILY_PA：網頁照樣勾 A/B/C；A、B 包在 DAILY_AB_PA（只勾其中一個時，工具在第二頁把另一個 chamber 的列 DEL 掉），C 是 DAILY_C_PA
+                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'},
+                // SACVD（2026-12-15 依 iAUTO 查詢結果）：5.5K = SACVD-B04_DAILY_NOSCRB_PA_A / _B / _C
+                'SACVD|5.5K':{MONITOR_NAME:'%_DAILY_NOSCRB_PA_{CH}'},
+                // SACVD 的 XFER 只有一個測項、沒有 PORT（ISBYEQP=T）：SA_HARP 的 SACVD-B04_DAILY_XFER、SA_SA 的 SACVD-B02_DAILY_XFER 都是這個樣式
+                'SACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER'},
+                // SA_SA 的 2K：SACVD-B02_NOSCRB_USG2K_PA_A / _B / _C；排程表的「CHC 2K」= 只有 chamber C 的 2K
+                'SACVD|2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}'},
+                'SACVD|CHC 2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}',CHAMBERS:'C'},
+                // SA_SA 的 USG50：SACVD-B12_DAILY2_USG50_PA_TX_A / _B / _C，一個測項包 PARTICLE + THICKNESS 兩個 MONITOR ITEM：
+                // 延測 ADD 後要雙擊該列開細項頁把 PARTICLE 的 REMOVE 打勾再 CONFIRM（EXTEND_REMOVE_ITEMS）；加測第二頁 APPLY 後把 THICKNESS DEL 掉（ADHOC_DEL_ITEMS）
+                'SACVD|USG50':{MONITOR_NAME:'%_DAILY2_USG50_PA_TX_{CH}',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'},
+                // SMT（SACVD-B05/B07）的 D2_PA / D4_PA：SACVD-B07_D2_PA_A / _D4_PA_A（B07 查到只有 chamber A，見下方 machineItems）
+                'SACVD|D2_PA':{MONITOR_NAME:'%_D2_PA_{CH}'},
+                'SACVD|D4_PA':{MONITOR_NAME:'%_D4_PA_{CH}'},
+                // SMT SACVD-B03 的 DAILY2 / DAILY4 PA：chamber 字母在中間，只有 B、C（SACVD-B03_B_DAILY2_PA / _C_DAILY4_PA …）
+                'SACVD|DAILY2_PA':{MONITOR_NAME:'%_{CH}_DAILY2_PA',CHAMBERS:'B,C'},
+                'SACVD|DAILY4_PA':{MONITOR_NAME:'%_{CH}_DAILY4_PA',CHAMBERS:'B,C'}
+            },
+            // 個別機台例外（機台|測項，優先於 typeItems）：
+            // NISACVD-B01 的週 PA 只有一個測項 NISACVD-B01_Weekly_PA_ABC 包三個 chamber → 跟 DAILY_PA 一樣用 {GRP}，只勾部分 chamber 時第二頁把其他列 DEL 掉
+            machineItems:{
+                'NISACVD-B01|Weekly PA':{MONITOR_NAME:'%_Weekly_PA_{GRP}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                // NISACVD-B01 的 130 / PEOX 也是一個測項包三個 chamber（2026-12-15 iAUTO 查詢：NISACVD-B01_DAILY_ABC_PA_130 / _DAILY_ABC_PA_PEOX），同上用 {GRP}
+                'NISACVD-B01|HTSIN130_11':{MONITOR_NAME:'%_DAILY_{GRP}_PA_130',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                'NISACVD-B01|PEOX50A':{MONITOR_NAME:'%_DAILY_{GRP}_PA_PEOX',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                // SACVD-B07 的 D2 / D4 PA 只有 chamber A（2026-12-15 iAUTO 查詢只有 SACVD-B07_D2_PA_A / _D4_PA_A）
+                'SACVD-B07|D2_PA':{CHAMBERS:'A'},
+                'SACVD-B07|D4_PA':{CHAMBERS:'A'}
+            }
+        };
+        // NISA_SIN4D4C（B02/B04/B05/B09/B10/B11）的週 PA 和 FSPA 一樣是 AC / BC 兩個測項：NISACVD-B04_WEEKLY_4DC_AC_PA / _BC_PA
+        ['B02','B04','B05','B09','B10','B11'].forEach(b=>{IAUTO_BUILTIN.machineItems['NISACVD-'+b+'|Weekly PA']={MONITOR_NAME:'%_WEEKLY_4DC_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'};});
+        // 規則展開。{CH} = 單一 chamber（A/B/C 各一條）；{GRP} = 腔體組合（GROUPS 例如 'AB,C'：A、B 包在 DAILY_AB_PA，C 在 DAILY_C_PA）
+        // 回傳陣列，每項 = 一條規則（延測）或一張 NC（加測）：{name, ch, keep, sel}
+        //   name = 規則 / 全名（machine 有給時開頭的 % 換成機台）；ch = chamber 或組合；sel = 勾到的字母；
+        //   keep = 組合裡只勾部分 chamber 時要留下的字母（工具在第二頁 NPW MONITOR ITEM INFO 把其他 chamber 的列 DEL 掉），空 = 全留
+        function iautoPlan(rule,chs,groups,machine){
+            rule=String(rule||'');chs=chs||[];
+            const full=t=>machine?t.replace(/^%/,machine):t;
+            if(rule.indexOf('{GRP}')>=0){
+                const out=[];(groups||[]).forEach(gp=>{
+                    // 勾的可以是單一 chamber（A）或整個組合（AB，延測用）；整個組合 = 全留
+                    const letters=[];chs.forEach(c=>{if(c===gp){gp.split('').forEach(l=>{if(letters.indexOf(l)<0)letters.push(l);});}else if(c.length===1&&gp.indexOf(c)>=0&&letters.indexOf(c)<0)letters.push(c);});
+                    if(!letters.length)return;const sel=gp.split('').filter(l=>letters.indexOf(l)>=0).join('');
+                    out.push({name:full(rule.split('{GRP}').join(gp)),ch:gp,keep:(sel===gp)?'':sel,sel});});
+                return out;
+            }
+            if(rule.indexOf('{CH}')>=0)return chs.map(c=>({name:full(rule.split('{CH}').join(c)),ch:c,keep:'',sel:c}));
+            return [{name:full(rule),ch:'',keep:'',sel:''}];
+        }
+        const iautoHasCh=rule=>/\{CH\}|\{GRP\}/.test(String(rule||''));
+        const iautoGroups=g=>String(g('GROUPS')||'').split(',').map(x=>x.trim()).filter(Boolean);
+        const IAUTO_EXAMPLE={
+            defaults:{AREA:'TF1',EQPTYPE:'',PURPOSE:'DOWN MONITOR',ISBYEQP:'N',ADHOC_TYPE:'UD_MONITOR',OPERATION_MODE:'',COMMENT:'Down monitor',SCH_STARTTIME:'',
+                CHILD_EQPID:'',CHECK_EQP_STATUS:'',MONITOR_GRACE_PERIOD:'120',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'Y',NEW_MONITOR_NAME:'',
+                NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',
+                LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:1,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:1,
+                ADHOC_LIFE_START_OFFSET_DAY:-1,ADHOC_LIFE_END_OFFSET_DAY:0,ADHOC_LIFE_START_OFFSET_NIGHT:-1,ADHOC_LIFE_END_OFFSET_NIGHT:0,CHAMBERS:'A,B,C',
+                NEW_MONITOR_SUFFIX:'{CH}',NEW_MONITOR_SUFFIX_NOCH:'A'},
+            machines:{'SACVD-B10':{AREA:'',EQPTYPE:'SACVD',EQPID:'SACVD-B10',SUBEQPID:''},'NISACVD-B01':{AREA:'',EQPTYPE:'NISACVD',EQPID:'NISACVD-B01',SUBEQPID:''}},
+            items:{'XFER':{MONITOR_NAME:''},'5.5K':{MONITOR_NAME:''},'DAILY_PA':{MONITOR_NAME:''}},
+            typeItems:{
+                'NISACVD|HTSIN130_11':{MONITOR_NAME:'%_DAILY_{CH}_PA_130'},
+                'NISACVD|PEOX50A':{MONITOR_NAME:'%_DAILY_{CH}_PA_PEOX'},
+                'NISACVD|XFER':{MONITOR_NAME:'*_DAILY_XFER-PORT*'},
+                'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
+                'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_FSPUMP_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},
+                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'},
+                'SACVD|5.5K':{MONITOR_NAME:'%_DAILY_NOSCRB_PA_{CH}'},
+                'SACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER'},
+                'SACVD|2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}'},
+                'SACVD|CHC 2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}',CHAMBERS:'C'},
+                'SACVD|USG50':{MONITOR_NAME:'%_DAILY2_USG50_PA_TX_{CH}',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'},
+                'SACVD|D2_PA':{MONITOR_NAME:'%_D2_PA_{CH}'},
+                'SACVD|D4_PA':{MONITOR_NAME:'%_D4_PA_{CH}'},
+                'SACVD|DAILY2_PA':{MONITOR_NAME:'%_{CH}_DAILY2_PA',CHAMBERS:'B,C'},
+                'SACVD|DAILY4_PA':{MONITOR_NAME:'%_{CH}_DAILY4_PA',CHAMBERS:'B,C'}
+            },
+            machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''},'SACVD-B07|D2_PA':{CHAMBERS:'A'}}
+        };
+        function iautoUserName(){return ensureUser();}
+        function iautoSetUserLabel(){const el=document.getElementById('iautoUser');if(el)el.textContent=schedUser||'（未設定）';}
+        async function iautoLoadMap(){
+            try{const r=await fetch(PAGE+'?op=iautomap',{cache:'no-store'});const d=await r.json();if(d&&d.ok)_iautoMap=d.map||{};}catch(e){_iautoMap={};}
+            const ta=document.getElementById('iautoMapText');if(ta&&!ta.value)ta.value=Object.keys(_iautoMap).length?JSON.stringify(_iautoMap,null,2):'';
+        }
+        async function iautoSaveMap(){
+            const ta=document.getElementById('iautoMapText'),st=document.getElementById('iautoMapStatus');
+            let parsed;try{parsed=JSON.parse(ta.value||'{}');}catch(e){st.textContent='JSON 格式錯誤：'+e.message;st.style.color='#c00';return;}
+            try{const r=await fetch(PAGE+'?op=iautomap',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(parsed,null,2)});const d=await r.json();
+                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));_iautoMap=parsed;st.textContent='已儲存';st.style.color='#15803d';}
+            catch(e){st.textContent='儲存失敗：'+e.message;st.style.color='#c00';}
+        }
+        function iautoLookup(machine,item,action){
+            const m=_iautoMap||{},b=IAUTO_BUILTIN,eqpType=String(machine||'').split('-')[0];
+            const pick=(sec,key)=>Object.assign({},(b[sec]||{})[key]||{},(m[sec]||{})[key]||{});   // 儲存的設定覆蓋內建
+            const d=Object.assign({},b.defaults,m.defaults||{}),mach=pick('machines',machine),it=pick('items',item),ti=pick('typeItems',eqpType+'|'+item),mi=pick('machineItems',machine+'|'+item);
+            const has=(o,k)=>o[k]!=null&&o[k]!=='';
+            // 機台相關的自動值：EQPTYPE = 機台名稱 - 前的字、EQPID = 機台
+            const auto={EQPTYPE:eqpType,EQPID:machine};
+            const g=k=>has(mi,k)?mi[k]:has(ti,k)?ti[k]:has(it,k)?it[k]:has(mach,k)?mach[k]:has(d,k)?d[k]:(auto[k]||'');
+            return {g, defaults:d};
+        }
+        // 兩種表單的欄位定義（名稱與 iAUTO 畫面一致，工具用這些 name 對應控制項）
+        const IAUTO_FORMS={
+            extend:{ title:'延測（NPW Customization 延測）', head:['AREA','EQPTYPE'], ncTypes:['一次性延遲測機','時間性延遲測機','多次性延遲測機'],
+                     actTitle:'Query NPW Monitor（EQPID 填機台 → QUERY → 選 MONITOR NAME 相符的列 → ADD）；MONITOR NAME 空白時只有一列才會自動選',
+                     act:['EQPID','MONITOR_NAME'] },
+            adhoc:{ title:'加測備控片（NPW Customization 加測）', head:['ADHOC_TYPE','AREA','EQPTYPE','OPERATION_MODE'], ncTypes:['一次性測機','多次性測機'],
+                    actTitle:'ADD ACTION 第二頁（ADD → EQPID / MONITOR NAME → APPLY → ScheduleTask → CONFIRM；空白欄位會略過不填）', actLayout:'form',
+                    act:['EQPID','CHILD_EQPID','MONITOR_NAME','CHECK_EQP_STATUS','MONITOR_GRACE_PERIOD','SCH_MODIFY','SCH_TYPE','SCH_INTERVAL','SCH_SUBITEM','SCH_STARTDATE','SCH_STARTTIME','SAME_AS_NEXTRUN','NEW_MONITOR_NAME','COMMENT'] }
+        };
+        let _iautoCtx=null;   // {k, cb, machine, item, date}
+        function iautoOpenConfirm(k,cb){
+            const parts=k.split('|');const machine=parts[0],date=parts[1],item=parts.slice(2).join('|');
+            let shift='日';SCHEDULE.forEach(g=>g.rows.forEach(r=>{if(r.name===machine&&r.shift)shift=r.shift;}));
+            _iautoCtx={k,cb,machine,item,date,shift};_iautoShowFields=false;
+            document.getElementById('iautoInfo').textContent='機台 '+machine+'（'+shift+'）　測項 '+item+'　日期 '+date+'　（使用者：'+(schedUser||'未設定')+'）';
+            document.getElementById('iautoErr').textContent='';
+            const act=document.querySelector('input[name=iautoAct][value=extend]');act.checked=true;
+            iautoFillForm();
+            const m=document.getElementById('iautoModal');m.hidden=false;
+            iautoRefreshWorkerHint();
+        }
+        // 某個動作（extend / adhoc）不經過畫面輸入框時的預設表單值（延測+加測一起送時用；邏輯與 iautoFillForm 相同）
+        function iautoFormDefaults(action){
+            const ctx=_iautoCtx;const F=IAUTO_FORMS[action];const {g,defaults}=iautoLookup(ctx.machine,ctx.item,action);
+            const sfx=(ctx.shift==='夜')?'_NIGHT':'_DAY';const num=(v,dflt)=>(v==null||v==='')?dflt:Number(v);
+            const pre=(action==='adhoc')?'ADHOC_':'';
+            const so=num(defaults[pre+'LIFE_START_OFFSET'+sfx],(action==='adhoc')?0:-1),eo=num(defaults[pre+'LIFE_END_OFFSET'+sfx],1);
+            const d0=new Date(ctx.date+'T00:00:00');const ds=new Date(d0);ds.setDate(d0.getDate()+so);const de=new Date(d0);de.setDate(d0.getDate()+eo);
+            const fields={START_DATE:fmtYMDDash(ds),END_DATE:fmtYMDDash(de),NC_TYPE:g(action==='extend'?'NC_TYPE_EXTEND':'NC_TYPE_ADHOC')||F.ncTypes[0],PURPOSE:g('PURPOSE')||''};
+            F.head.forEach(h=>{fields[h]=String(g(h)||'').trim();});
+            const act={};F.act.forEach(h=>{let v=g(h);if(h==='EQPID'&&!v)v=ctx.machine;if(h==='MONITOR_NAME'&&!v)v=ctx.item;act[h]=String(v||'').trim();});
+            return {fields,act,g,F};
+        }
+        function iautoFillForm(){
+            if(!_iautoCtx)return;
+            const action=(document.querySelector('input[name=iautoAct]:checked')||{}).value||'extend';
+            const common=document.getElementById('iautoCommon'),fieldsBox=document.getElementById('iautoFields');
+            if(action==='none'){common.style.display='none';fieldsBox.innerHTML='<div class="hint">只在作業區記錄「已完成」，不會送到 iAUTO。</div>';return;}
+            if(action==='both'){
+                // 延測 + 加測：兩張表單都用預設值（要改欄位請分開送），只讓使用者勾 chamber；工作排隊依序執行
+                common.style.display='none';
+                const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+                const E=iautoFormDefaults('extend'),A=iautoFormDefaults('adhoc');
+                const monRule=E.act.MONITOR_NAME;const groups=iautoGroups(E.g);
+                const chAll=String(E.g('CHAMBERS')||'A,B,C').split(',').map(x=>x.trim()).filter(Boolean);
+                if(!_iautoCtx.chambers||_iautoCtx.chambersFor!=='both'){_iautoCtx.chambers=chAll.slice();_iautoCtx.chambersFor='both';}
+                const hasCh=iautoHasCh(monRule);
+                fieldsBox.innerHTML=(hasCh?('<div id="iautoChambers" style="margin-top:6px;"><span class="hint">Chamber</span> '+chAll.map(c=>'<label style="margin-right:10px;cursor:pointer;"><input type="checkbox" data-ch="'+esc(c)+'"'+(_iautoCtx.chambers.indexOf(c)>=0?' checked':'')+'> '+esc(c.length===1?('CH'+c):c)+'</label>').join('')+'</div>'):'')
+                    +'<div id="iautoBothSummary" style="margin-top:6px;line-height:1.7;"></div>';
+                const upd=()=>{
+                    if(hasCh)_iautoCtx.chambers=Array.from(fieldsBox.querySelectorAll('#iautoChambers input[data-ch]:checked')).map(i=>i.getAttribute('data-ch'));
+                    const chs=_iautoCtx.chambers||[];
+                    const exRule=hasCh?(iautoPlan(monRule,chs,groups,null).map(x=>x.name).join(';')||'（沒有勾選 chamber）'):(monRule||'（未設定：只有一列時自動選）');
+                    let adNames;
+                    if(hasCh){adNames=iautoPlan(A.act.MONITOR_NAME,chs,groups,_iautoCtx.machine).map(x=>x.name+(x.keep?('（只留 '+x.keep.split('').join('/')+'）'):'')).join(' / ')||'（沒有勾選 chamber）';}
+                    else{const full=String(A.act.MONITOR_NAME||'').replace(/^%/,_iautoCtx.machine);const sfxN=String(A.g('NEW_MONITOR_SUFFIX_NOCH')||'');adNames=(/[%*]/.test(full)?(full+'（PORT 依延測實際選到的項目）'):full)+(sfxN?('、NEW MONITOR NAME 測項後加 '+sfxN):'');}
+                    const line=(t,arr)=>'<div><b>'+esc(t)+'</b>　'+arr.map(p=>'<span style="display:inline-block;margin-right:14px;"><span class="hint">'+esc(p[0])+'</span> <b>'+esc(p[1])+'</b></span>').join('')+'</div>';
+                    document.getElementById('iautoBothSummary').innerHTML=
+                        line('① 延測',[['Life Time',E.fields.START_DATE+' ~ '+E.fields.END_DATE],['NC Type',E.fields.NC_TYPE],['MONITOR NAME 規則',exRule]])
+                        +line('② 加測',[['Life Time',A.fields.START_DATE+' ~ '+A.fields.END_DATE],['NC Type',A.fields.NC_TYPE],['每張 NC',adNames]])
+                        +'<div class="hint">兩者都用公版欄位（PURPOSE '+esc(E.fields.PURPOSE)+'）；工作會排隊，先做延測，做完才做加測。要改欄位請分開送。</div>';
+                };
+                fieldsBox.querySelectorAll('#iautoChambers input[data-ch]').forEach(i=>i.addEventListener('change',upd));upd();
+                return;
+            }
+            common.style.display='';
+            const F=IAUTO_FORMS[action];const {g,defaults}=iautoLookup(_iautoCtx.machine,_iautoCtx.item,action);
+            // Life Time：延測 = 排程日-1 ~ 排程日+1（12/15 → 12/14~12/16）；加測只能一天，預設 排程日-1 ~ 排程日，背景工具再依測項排程時刻決定起日
+            const sfx=(_iautoCtx.shift==='夜')?'_NIGHT':'_DAY';const num=(v,dflt)=>(v==null||v==='')?dflt:Number(v);
+            const pre=(action==='adhoc')?'ADHOC_':'';
+            const so=num(defaults[pre+'LIFE_START_OFFSET'+sfx],(action==='adhoc')?0:-1),eo=num(defaults[pre+'LIFE_END_OFFSET'+sfx],1);
+            const d0=new Date(_iautoCtx.date+'T00:00:00');const ds=new Date(d0);ds.setDate(d0.getDate()+so);const de=new Date(d0);de.setDate(d0.getDate()+eo);
+            document.getElementById('iautoStart').value=fmtYMDDash(ds);document.getElementById('iautoEnd').value=fmtYMDDash(de);
+            const nc=document.getElementById('iautoNc');nc.innerHTML=F.ncTypes.map(t=>'<option>'+t+'</option>').join('');
+            const ncPref=g(action==='extend'?'NC_TYPE_EXTEND':'NC_TYPE_ADHOC');if(ncPref)nc.value=ncPref;
+            document.getElementById('iautoPurpose').value=g('PURPOSE')||'';
+            const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+            let html='<div class="hint" style="margin-top:6px;"><b>'+esc(F.title)+'</b>　表單欄位（可修改；空白會原樣送出）</div><table class="fields"><tr>'+F.head.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr><tr>'
+                +F.head.map(h=>'<td><input type="text" data-head="'+esc(h)+'" value="'+esc(g(h))+'"></td>').join('')+'</tr></table>';
+            const actVal=h=>{let v=g(h);if(h==='EQPID'&&!v)v=_iautoCtx.machine;if(h==='MONITOR_NAME'&&!v)v=_iautoCtx.item;return v;};
+            html+='<div class="hint" style="margin-top:8px;">'+esc(F.actTitle||'ADD ACTION 列（Create NC Action）')+'</div>';
+            if(F.actLayout==='form'){
+                html+='<div class="iauto-form">'+F.act.map(h=>'<label><span>'+esc(h)+'</span><input type="text" data-act="'+esc(h)+'" value="'+esc(actVal(h))+'"></label>').join('')+'</div>';
+            }else{
+                html+='<table class="fields"><tr>'+F.act.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr><tr>'
+                    +F.act.map(h=>'<td><input type="text" data-act="'+esc(h)+'" value="'+esc(actVal(h))+'"></td>').join('')+'</tr></table>';
+            }
+            fieldsBox.innerHTML=html;
+            // Chamber：MONITOR NAME 規則含 {CH} 時可以勾選要延測的 chamber（預設全選）
+            const monRule=actVal('MONITOR_NAME');
+            // 延測只能延整列：有 GROUPS（DAILY_PA 的 AB / C）時延測顯示組合勾選；加測仍顯示單一 chamber
+            const grpAll=iautoGroups(g);
+            const chAll=(action==='extend'&&grpAll.length&&/\{GRP\}/.test(monRule))?grpAll:String(g('CHAMBERS')||'A,B,C').split(',').map(s=>s.trim()).filter(Boolean);
+            if(!_iautoCtx.chambers||_iautoCtx.chambersFor!==action){_iautoCtx.chambers=chAll.slice();_iautoCtx.chambersFor=action;}
+            const hasCh=iautoHasCh(monRule);
+            if(hasCh){
+                fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoChambers" style="margin-top:6px;"><span class="hint">Chamber</span> '+chAll.map(c=>'<label style="margin-right:10px;cursor:pointer;"><input type="checkbox" data-ch="'+esc(c)+'"'+(_iautoCtx.chambers.indexOf(c)>=0?' checked':'')+'> '+esc(c.length===1?('CH'+c):c)+'</label>').join('')+'<span class="hint" id="iautoChRule"></span></div>');
+                const upd=()=>{_iautoCtx.chambers=Array.from(fieldsBox.querySelectorAll('#iautoChambers input[data-ch]:checked')).map(i=>i.getAttribute('data-ch'));
+                    const r=document.getElementById('iautoChRule');if(!r)return;
+                    const groups=iautoGroups(g);
+                    if(action==='adhoc'){const plan=iautoPlan(monRule,_iautoCtx.chambers,groups,_iautoCtx.machine);
+                        const names=plan.map(x=>x.name+(x.keep?('（只留 '+x.keep.split('').join('/')+'，其他 chamber 的列 DEL）'):''));
+                        const noChild=(g('CHILD_EQPID')==='-'),sfx=String(g('NEW_MONITOR_SUFFIX')||'');
+                        const delI=String(g('ADHOC_DEL_ITEMS')||'');
+                        r.textContent='→ 每張 NC：'+(names.join(' / ')||'（沒有勾選 chamber）')+'（CHILD EQPID '+(noChild?'不填':'= 機台+chamber')+'、NEW MONITOR NAME '+(sfx?('測項後加 '+sfx.split('{CH}').join('chamber')):'不改')+'、COMMENT = '+(g('COMMENT')||'')+(delI?('、第二頁 DEL 掉 MONITOR ITEM '+delI):'')+'）';}
+                    else{const rmv=String(g('EXTEND_REMOVE_ITEMS')||'');r.textContent='→ '+(iautoPlan(monRule,_iautoCtx.chambers,groups,null).map(x=>x.name).join(';')||'（沒有勾選 chamber）')+(rmv?('（ADD 後開細項頁 REMOVE '+rmv+' 再 CONFIRM）'):'');}};
+                fieldsBox.querySelectorAll('#iautoChambers input[data-ch]').forEach(i=>i.addEventListener('change',upd));upd();
+            }
+            // 欄位固定（延測 / 加測都一樣），預設只顯示摘要；要改例外再展開
+            if(!_iautoShowFields){
+                common.style.display='none';
+                const sum=F.head.map(h=>[h,g(h)||'（空白）']).concat([['PURPOSE',g('PURPOSE')],['Life Time',fmtYMDDash(ds)+' ~ '+fmtYMDDash(de)],['NC Type',nc.value],['EQPID',actVal('EQPID')],['MONITOR NAME 規則',monRule||'（未設定：只有一列時自動選）']]);
+                fieldsBox.querySelectorAll('table,div:not(#iautoChambers),.iauto-form').forEach(e=>{if(!e.closest('#iautoChambers'))e.style.display='none';});
+                fieldsBox.insertAdjacentHTML('afterbegin','<div id="iautoSummary" style="margin-top:6px;line-height:1.7;">'+sum.map(p=>'<span style="display:inline-block;margin-right:14px;"><span class="hint">'+esc(p[0])+'</span> <b>'+esc(p[1])+'</b></span>').join('')+'<div><button type="button" class="iauto-sbtn" id="iautoEditFields">修改欄位</button></div></div>');
+                document.getElementById('iautoEditFields').addEventListener('click',()=>{_iautoShowFields=true;iautoFillForm();});
+            }
+        }
+        let _iautoShowFields=false;
+        async function iautoRefreshWorkerHint(){
+            const h=document.getElementById('iautoWorkerHint');if(!h)return;
+            try{const r=await fetch(PAGE+'?op=iautohealth&user='+encodeURIComponent(schedUser||''),{cache:'no-store'});const d=await r.json();
+                h.innerHTML=d.online?'<span class="iauto-dot on"></span>你的 iAUTO 背景工具在線（'+(d.machine||'')+'），送出後會自動執行。':'<span class="iauto-dot"></span>你的 iAUTO 背景工具<b>未連線</b>：工作會先排隊，請在自己的電腦啟動背景工具（見安裝說明）。';}
+            catch(e){h.textContent='';}
+        }
+        function iautoCloseConfirm(){document.getElementById('iautoModal').hidden=true;_iautoCtx=null;}
+        // 「刷新」：直接讀心跳檔判斷背景工具是否在線，並說明未連線的原因；順便重抓工作狀態
+        async function iautoRefreshHealth(){
+            const dot=document.getElementById('iautoDot'),h=document.getElementById('iautoHealth'),btn=document.getElementById('iautoHealthBtn');
+            if(btn)btn.disabled=true;if(h)h.textContent='iAUTO 背景工具：偵測中…';
+            try{
+                const r=await fetch(PAGE+'?op=iautohealth&user='+encodeURIComponent(schedUser||''),{cache:'no-store'});const d=await r.json();
+                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                if(dot)dot.classList.toggle('on',!!d.online);
+                let t;
+                if(d.online){t='在線（'+(d.machine||'')+(d.toolVersion?('，工具 '+d.toolVersion):'')+(d.state?('，'+d.state):'')+(d.ageSeconds!=null?('，心跳 '+Math.round(d.ageSeconds)+' 秒前'):'')+'）';}
+                else{
+                    let why='';
+                    if(!schedUser)why='尚未設定使用者';
+                    else if(d.userRootExists===false)why='佇列裡沒有這個使用者的資料夾（背景工具從未啟動，或工具設定的 userName / webUrl 不是這個網頁）';
+                    else if(d.heartbeatExists===false)why='沒有心跳檔（背景工具尚未啟動）';
+                    else if(d.ageSeconds!=null)why='心跳 '+Math.round(d.ageSeconds)+' 秒前，已逾時（背景工具可能已關閉或電腦休眠）';
+                    else why='讀不到心跳';
+                    t='未連線：'+why;
+                }
+                await iautoLoadJobs();   // 先抓工作狀態（它也會改這行文字），再寫上詳細說明
+                if(h)h.textContent='iAUTO 背景工具：'+t;
+                iautoLoadWorkers();
+            }catch(e){if(h)h.textContent='iAUTO 背景工具：偵測失敗（'+e.message+'）';}
+            finally{if(btn)btn.disabled=false;}
+        }
+        async function iautoSubmit(){
+            if(!_iautoCtx)return;
+            const ctx=_iautoCtx;const action=(document.querySelector('input[name=iautoAct]:checked')||{}).value||'extend';
+            const err=document.getElementById('iautoErr');err.textContent='';
+            const by=iautoUserName();if(!by){err.textContent='請先輸入你的名字';return;}
+            if(action!=='none'&&document.getElementById('iautoChambers')&&!(ctx.chambers||[]).length){err.textContent='請至少勾選一個 chamber';return;}
+            // 先記錄勾選（與原本行為相同）
+            schedChecks[ctx.k]=1;ctx.cb.checked=true;await saveSchedCheck(ctx.k,true);
+            if(action==='none'){iautoCloseConfirm();return;}
+            const btn=document.getElementById('iautoSubmit');btn.disabled=true;
+            let sent=0,workerOnline=true;
+            try{
+                const send=async payloads=>{let lastId='';for(const payload of payloads){
+                    const r=await fetch(PAGE+'?op=iautocreate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+                    const d=await r.json();if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                    iautoPutJob(d.job);sent++;workerOnline=!!d.workerOnline;lastId=d.job.id;}return lastId;};
+                let label;
+                if(action==='both'){
+                    // 先送延測，再送加測（加測若還不知道 PORT，就帶延測工作 id，背景工具執行時再從延測結果取）
+                    const E=iautoFormDefaults('extend'),A=iautoFormDefaults('adhoc');
+                    const pe=iautoBuildPayloads('extend',ctx,by,E.fields,E.act,'');if(pe.error){err.textContent=pe.error;return;}
+                    const exId=await send(pe.payloads);
+                    const pa=iautoBuildPayloads('adhoc',ctx,by,A.fields,A.act,exId);if(pa.error){err.textContent=pa.error+'（延測已送出）';return;}
+                    await send(pa.payloads);
+                    label='延測 + 加測備控片，'+sent+' 筆工作排隊依序執行';
+                }else{
+                    const fields={START_DATE:document.getElementById('iautoStart').value,END_DATE:document.getElementById('iautoEnd').value,NC_TYPE:document.getElementById('iautoNc').value,PURPOSE:document.getElementById('iautoPurpose').value};
+                    document.querySelectorAll('#iautoFields input[data-head]').forEach(i=>{fields[i.getAttribute('data-head')]=i.value.trim();});
+                    const act={};document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{act[i.getAttribute('data-act')]=i.value.trim();});
+                    const pb=iautoBuildPayloads(action,ctx,by,fields,act,'');if(pb.error){err.textContent=pb.error;return;}
+                    await send(pb.payloads);
+                    label=(action==='extend'?'延測':'加測備控片')+(sent>1?('，'+sent+' 張 NC'):'');
+                }
+                iautoApplyBadges();iautoStartPolling();
+                setSaveStatus('已送出 iAUTO 工作（'+label+'）'+(workerOnline?'':'，背景工具未連線，先排隊'),'#15803d',true);
+                iautoCloseConfirm();
+            }catch(e){err.textContent='送出失敗：'+e.message+(sent?('（已送出 '+sent+' 筆）'):'');iautoApplyBadges();}
+            finally{btn.disabled=false;}
+        }
+        // 把一個動作的表單值整理成要 POST 的工作（可能多筆：加測一個 chamber 一筆）。extendJobId = 同時送出的延測工作 id（延測+加測時）
+        function iautoBuildPayloads(action,ctx,by,fields,act,extendJobId){
+            act=Object.assign({},act);fields=Object.assign({},fields);
+            if(action==='adhoc'){
+                // 備用 Life Time（舊版背景工具用）：第二頁 CONFIRM 被 iAUTO 拒絕「超過NC單有效時間」時 RESET 後改用這組日期重做（預設 排程日 ~ 排程日+1）
+                const {defaults:dd}=iautoLookup(ctx.machine,ctx.item,action);const num=(v,dflt)=>(v==null||v==='')?dflt:Number(v);
+                const d0=new Date(ctx.date+'T00:00:00');const rs=new Date(d0);rs.setDate(d0.getDate()+num(dd.ADHOC_RETRY_LIFE_START_OFFSET_DAY,0));const re=new Date(d0);re.setDate(d0.getDate()+num(dd.ADHOC_RETRY_LIFE_END_OFFSET_DAY,1));
+                fields.RETRY_START_DATE=fmtYMDDash(rs);fields.RETRY_END_DATE=fmtYMDDash(re);
+            }
+            let actions=[act];
+            const hasCh=iautoHasCh(act.MONITOR_NAME);
+            const {g:gl}=iautoLookup(ctx.machine,ctx.item,action);const groups=iautoGroups(gl);
+            const chs=ctx.chambers||[];let plan=[];
+            if(hasCh&&!chs.length)return {error:'請至少勾選一個 chamber'};
+            if(action==='extend'){
+                // 延測：{CH} → 勾選的 chamber 展開成多個規則（以 ; 分隔），Query 之後逐列 ADD
+                if(hasCh)act.MONITOR_NAME=iautoPlan(act.MONITOR_NAME,chs,groups,null).map(x=>x.name).join(';');
+                // EXTEND_REMOVE_ITEMS（USG50 的 PARTICLE）：ADD 後雙擊該列開細項頁，把這些 MONITOR ITEM 的 REMOVE 打勾再 CONFIRM
+                const rmv=String(gl('EXTEND_REMOVE_ITEMS')||'');if(rmv&&!act.REMOVE_ITEMS)act.REMOVE_ITEMS=rmv;
+            }else{
+                // 加測：每個 chamber 一次 ADD ACTION（第二頁）。MONITOR NAME 是完整名稱：規則開頭的 % 換成機台；
+                // CHILD EQPID = 機台+chamber；NEW MONITOR NAME = 在預設文字的測項名稱後面插入 chamber（{after:測項}A）
+                if(hasCh){
+                    const noChild=(act.CHILD_EQPID==='-'||(!act.CHILD_EQPID&&gl('CHILD_EQPID')==='-'));
+                    const sfxRule=String(gl('NEW_MONITOR_SUFFIX')||'');
+                    plan=iautoPlan(act.MONITOR_NAME,chs,groups,ctx.machine);
+                    if(!plan.length)return {error:'勾選的 chamber 沒有對應的測項'};
+                    actions=plan.map(x=>{const mon=x.name;const a=Object.assign({},act);
+                        a.EQPID=act.EQPID||ctx.machine;a.CHILD_EQPID=noChild?'':(act.CHILD_EQPID||(ctx.machine+x.ch));a.MONITOR_NAME=mon;
+                        a.KEEP_CHAMBERS=x.keep;   // 組合裡只要部分 chamber：第二頁把其他 chamber 的 MONITOR ITEM 列 DEL 掉
+                        const sfx=sfxRule.split('{CH}').join(x.sel);
+                        a.NEW_MONITOR_NAME=(act.NEW_MONITOR_NAME&&act.NEW_MONITOR_NAME!=='-')?act.NEW_MONITOR_NAME:(sfx?('{after:'+mon+'}'+sfx):'');return a;});
+                }else{
+                    act.MONITOR_NAME=String(act.MONITOR_NAME||'').replace(/^%/,ctx.machine);
+                    // XFER 這種沒有 chamber 的：要加測的 PORT 跟延測一樣 → 從同一格的延測工作結果（延測項目：…）取實際名稱
+                    if(/[%*]/.test(act.MONITOR_NAME)){
+                        const prev=(_iautoJobs[ctx.machine+'|'+ctx.date+'|'+ctx.item]||[]).find(j=>j.action==='extend'&&/延測項目：/.test(j.phase||''));
+                        const m=prev&&/延測項目：([^\s　]+)/.exec(prev.phase||'');
+                        if(m){act.MONITOR_NAME=m[1].split('/')[0].trim();}
+                        else if(extendJobId){act.PORT_FROM_EXTEND=extendJobId;}   // 延測還在排隊：背景工具執行時再從那筆延測的結果取 PORT
+                        else return {error:'這一格還沒有完成的延測，加測的 PORT 無法決定（iAUTO 的下拉清單只能看到前面幾筆，萬用字元找不到）：請先送延測，或選「延測 + 加測」一起送'};
+                    }
+                    // NEW MONITOR NAME：iAUTO 預設「測項_NPWNC工號」會和延測開的 NC 撞名（已有Duplicate存在），在測項名稱後面加 A（{after:測項}A）
+                    // MONITOR NAME 還是萬用字元時（PORT 等延測結果）anchor 也先放萬用字元，背景工具取到實際名稱後一起換掉
+                    const sfxN=String(gl('NEW_MONITOR_SUFFIX_NOCH')||'');
+                    if(!(act.NEW_MONITOR_NAME&&act.NEW_MONITOR_NAME!=='-')&&sfxN)act.NEW_MONITOR_NAME='{after:'+act.MONITOR_NAME+'}'+sfxN;
+                    else if(act.NEW_MONITOR_NAME==='-')act.NEW_MONITOR_NAME='';
+                }
+                // ADHOC_DEL_ITEMS（USG50 的 THICKNESS）：第二頁 APPLY 後把這些 MONITOR ITEM 列 REMOVE 打勾 → DEL
+                const delI=String(gl('ADHOC_DEL_ITEMS')||'');if(delI)actions.forEach(a=>{if(!a.DEL_ITEMS)a.DEL_ITEMS=delI;});
+            }
+            // 加測：一次性測機一張 NC 只能一筆 Action → 一個 chamber 一筆工作（item 加 #chamber），背景工具逐張開單
+            const payloads=[];
+            if(action==='adhoc'&&hasCh){
+                actions.forEach((a,i)=>payloads.push({user:by,action,machine:ctx.machine,item:ctx.item+'#'+(plan[i].sel||plan[i].ch),date:ctx.date,fields,actions:[a],chambers:(plan[i].sel||'').split('')}));
+            }else{
+                payloads.push({user:by,action,machine:ctx.machine,item:ctx.item,date:ctx.date,fields,actions,chambers:chs});
+            }
+            return {payloads};
+        }
+        function iautoBadgeHtml(j){
+            const lab={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state;
+            const sub=iautoSub(j.item);const act=(j.action==='extend'?'延測':'加測')+(sub?('('+sub+')'):'');
+            return '<span class="iauto-badge '+j.state+'" data-job="'+j.id+'" title="iAUTO '+act+'：'+(j.phase||'')+(j.error?('\n'+j.error):'')+'">'+act+'·'+lab+'</span>';
+        }
+        function iautoApplyBadges(){
+            const box=document.getElementById('downSchedule');if(!box)return;
+            box.querySelectorAll('.iauto-badge').forEach(b=>b.remove());
+            box.querySelectorAll('label.sched-chk input[data-k]').forEach(cb=>{
+                const k=cb.getAttribute('data-k');const list=_iautoJobs[k];if(!list||!list.length)return;
+                cb.closest('label.sched-chk').insertAdjacentHTML('beforeend',list.map(iautoBadgeHtml).join(''));
+            });
+        }
+        async function iautoLoadJobs(){
+            if(!schedUser)return;
+            try{const r=await fetch(PAGE+'?op=iautojobs&user='+encodeURIComponent(schedUser),{cache:'no-store'});const d=await r.json();
+                if(!d||!d.ok)return;
+                _iautoJobs={};_iautoJobList=d.jobs||[];_iautoJobList.forEach(iautoPutJob);iautoApplyBadges();iautoRenderQueue();
+                const dot=document.getElementById('iautoDot'),h=document.getElementById('iautoHealth');
+                if(dot)dot.classList.toggle('on',!!d.workerOnline);if(h)h.textContent='iAUTO 背景工具：'+(d.workerOnline?'在線':'未連線');
+                if(iautoAllJobs().some(j=>j.state==='queued'||j.state==='running'))iautoStartPolling();
+            }catch(e){}
+        }
+        function iautoStartPolling(){
+            if(_iautoPoll)return;
+            _iautoPoll=setInterval(async()=>{
+                const active=iautoAllJobs().filter(j=>j.state==='queued'||j.state==='running');
+                if(!active.length){clearInterval(_iautoPoll);_iautoPoll=null;return;}
+                await iautoLoadJobs();
+                const open=document.getElementById('iautoJobModal');if(open&&!open.hidden&&open.dataset.job)iautoOpenJob(open.dataset.job,true);
+            },3000);
+        }
+        async function iautoOpenJob(id,silent){
+            const m=document.getElementById('iautoJobModal'),body=document.getElementById('iautoJobBody');
+            m.dataset.job=id;m.hidden=false;
+            if(!silent)body.textContent='讀取中…';
+            try{
+                const r=await fetch(PAGE+'?op=iautostatus&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(id),{cache:'no-store'});
+                const d=await r.json();if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                const j=d.job;const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+                const act=j.action==='extend'?'延測':'加測備控片';
+                document.getElementById('iautoJobTitle').textContent='iAUTO '+act+'：'+j.machine+' / '+j.item+' / '+j.date;
+                let html='<div>狀態：<b>'+esc({queued:'排隊中',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state)+'</b>　'+esc(j.phase||'')+(j.stopRequested?'　<span class="err">已要求中止，等背景工具在目前步驟停下並清掉 iAUTO 畫面…</span>':'')+'</div>';
+                if(j.error)html+='<div class="err">'+esc(j.error)+'</div>';
+                const tt=iautoJobTimes(j);
+                html+='<div>送出 '+(iautoFmtT(j.createdUtc,true)||'—')+'　開始 '+(iautoFmtT(j.startedUtc,true)||'—')+'　完成 '+(tt.finished?iautoFmtT(tt.finished,true):'—')+'　花費 '+(iautoFmtDur(tt.elapsed)||'—')+'（本地時間）　工作編號 '+esc(j.id)+'</div>';
+                html+='<div>背景工具：'+(d.workerOnline?'在線':'未連線')+(j.workerMachine?('　執行電腦 '+esc(j.workerMachine)):'')+((parseInt(j.retryCount||'0',10)||0)>0?('　自動重試 '+esc(j.retryCount)+' 次'):'')+'</div>';
+                const f=j.fields||{},a=(j.actions||[])[0]||{};
+                // 欄位用可換行的小標籤顯示（只列有值的；空白欄位省略），不用表格以免欄位多時超出視窗
+                const kv=(title,o)=>{const ks=Object.keys(o).filter(k=>String(o[k]==null?'':o[k]).trim()!=='');if(!ks.length)return '';return '<div class="kv"><span class="t">'+esc(title)+'</span>'+ks.map(k=>'<span><b>'+esc(k)+'</b>'+esc(o[k])+'</span>').join('')+'</div>';};
+                html+=kv('表單',f);
+                (j.actions||[]).forEach((x,i)=>{html+=kv((j.actions.length>1?('ADD ACTION '+(i+1)):'ADD ACTION'),x);});
+                if(j.hasImage)html+='<img class="shot" src="'+PAGE+'?op=iautoimage&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(j.id)+'&_='+Date.now()+'" alt="iAUTO 畫面">';
+                html+='<details style="margin-top:6px;"><summary>工具紀錄</summary><pre class="log" id="iautoLogPre">讀取中…</pre></details>';
+                body.innerHTML=html;
+                const cbtn=document.getElementById('iautoJobCancel');
+                cbtn.hidden=!(j.state==='queued'||(j.state==='running'&&!j.stopRequested));
+                cbtn.textContent=(j.state==='running')?'中止執行中工作':'取消此工作';
+                document.getElementById('iautoJobRetry').hidden=!(j.state==='failed'||j.state==='completed');
+                body.querySelector('details').addEventListener('toggle',async function(){if(!this.open)return;try{const rr=await fetch(PAGE+'?op=iautolog&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(j.id),{cache:'no-store'});const dd=await rr.json();document.getElementById('iautoLogPre').textContent=(dd&&dd.log)||'（尚無紀錄）';}catch(e){}});
+                m.dataset.jobData=JSON.stringify(j);
+            }catch(e){body.innerHTML='<span class="err">讀取失敗：'+e.message+'</span>';}
+        }
+        // 取消：排隊中直接作廢；執行中則放旗標檔，背景工具在下一個步驟前看到就停下、把 iAUTO 清回第一頁（第二頁 CANCEL → RESET），工作標成「已由使用者中止」
+        async function iautoCancelJob(){
+            const m=document.getElementById('iautoJobModal');const id=m.dataset.job;if(!id)return;
+            let j=null;try{j=JSON.parse(m.dataset.jobData||'null');}catch(e){}
+            if(j&&j.state==='running'&&!confirm('要中止這筆執行中的工作嗎？\n背景工具會在目前步驟做完後停下，按第二頁 CANCEL / 第一頁 RESET 把 iAUTO 畫面清掉，不會 SUBMIT。\n（已經按下 SUBMIT 的就來不及了）'))return;
+            try{const r=await fetch(PAGE+'?op=iautocancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:schedUser,id})});const d=await r.json();
+                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));await iautoLoadJobs();iautoOpenJob(id,true);if(d.stopping)iautoStartPolling();}
+            catch(e){alert('取消失敗：'+e.message);}
+        }
+        function iautoRetryJob(){
+            const m=document.getElementById('iautoJobModal');let j=null;try{j=JSON.parse(m.dataset.jobData||'null');}catch(e){}
+            if(!j)return;m.hidden=true;
+            const k=iautoKeyOf(j);const cb=document.querySelector('#downSchedule input[data-k="'+k.replace(/"/g,'\\"')+'"]');
+            iautoOpenConfirm(k,cb||{});
+            // 只重做這個 chamber：規則裡的 CHAMBERS 有這個名稱（AC / BC / CB …）就整個當一個勾選，否則（組合如 AB）拆成單一 chamber
+            const sub=iautoSub(j.item);
+            const {g:gr}=iautoLookup(j.machine,(j.item||'').replace(/#.*$/,''),j.action);
+            const chList=String(gr('CHAMBERS')||'A,B,C').split(',').map(s=>s.trim()).filter(Boolean);
+            if(sub&&_iautoCtx){_iautoCtx.chambers=(chList.indexOf(sub)>=0)?[sub]:sub.split('');_iautoCtx.chambersFor=j.action;}
+            const act=document.querySelector('input[name=iautoAct][value='+j.action+']');if(act){act.checked=true;}iautoFillForm();
+            const f=j.fields||{},a=(j.actions||[])[0]||{};
+            if(f.START_DATE)document.getElementById('iautoStart').value=f.START_DATE;if(f.END_DATE)document.getElementById('iautoEnd').value=f.END_DATE;
+            if(f.NC_TYPE)document.getElementById('iautoNc').value=f.NC_TYPE;if(f.PURPOSE!=null)document.getElementById('iautoPurpose').value=f.PURPOSE;
+            document.querySelectorAll('#iautoFields input[data-head]').forEach(i=>{const k2=i.getAttribute('data-head');if(f[k2]!=null)i.value=f[k2];});
+            // ADD ACTION 列：舊工作存的是展開後的值（MONITOR NAME 已是某個 chamber 的完整名稱、CHILD EQPID、KEEP_CHAMBERS、NEW MONITOR NAME 的 {after:…}），
+            // 照抄回表單會讓規則失去 {CH}，重送時勾了幾個 chamber 也只會送一筆；這些欄位改由規則依勾選重新展開，只帶回使用者可能改過的其他欄位
+            const hasChRule=iautoHasCh(gr('MONITOR_NAME')||'');
+            const skip={KEEP_CHAMBERS:1};if(hasChRule){skip.MONITOR_NAME=1;skip.CHILD_EQPID=1;}
+            document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{const k2=i.getAttribute('data-act');if(skip[k2])return;if(a[k2]!=null&&!/^\{after:/.test(String(a[k2])))i.value=a[k2];});
+        }
+        (function iautoInit(){
+            iautoSetUserLabel();
+            document.getElementById('iautoHealthBtn').addEventListener('click',iautoRefreshHealth);
+            document.getElementById('iautoUserBtn').addEventListener('click',()=>{const n=(window.prompt('請輸入你的名字（與背景工具設定的使用者名稱相同）',schedUser||'')||'').trim();if(n){schedUser=n;localStorage.setItem('npw.user',n);iautoSetUserLabel();iautoLoadJobs();}});
+            document.querySelectorAll('input[name=iautoAct]').forEach(r=>r.addEventListener('change',iautoFillForm));
+            document.getElementById('iautoCancel').addEventListener('click',iautoCloseConfirm);
+            document.getElementById('iautoSubmit').addEventListener('click',iautoSubmit);
+            document.getElementById('iautoJobClose').addEventListener('click',()=>{document.getElementById('iautoJobModal').hidden=true;});
+            document.getElementById('iautoJobCancel').addEventListener('click',iautoCancelJob);
+            document.getElementById('iautoJobRetry').addEventListener('click',iautoRetryJob);
+            // 排程工作窗格：點列開詳細、切換範圍、重新整理；執行中 / 排隊中每秒重畫一次讓「花費 / 等待」會跳
+            document.getElementById('iautoQueue').addEventListener('click',e=>{const tr=e.target.closest('tr[data-job]');if(tr)iautoOpenJob(tr.getAttribute('data-job'));});
+            document.getElementById('iautoQueueRange').addEventListener('change',iautoRenderQueue);
+            document.getElementById('iautoQueueRefresh').addEventListener('click',iautoLoadJobs);
+            document.getElementById('iautoWorkersRefresh').addEventListener('click',iautoLoadWorkers);
+            document.getElementById('iautoWorkersBox').addEventListener('toggle',iautoWorkersAuto);
+            setInterval(()=>{if(_iautoJobList.some(j=>j.state==='running'||j.state==='queued'))iautoRenderQueue();},1000);
+            document.getElementById('iautoMapSave').addEventListener('click',iautoSaveMap);
+            document.getElementById('iautoMapExample').addEventListener('click',()=>{document.getElementById('iautoMapText').value=JSON.stringify(IAUTO_EXAMPLE,null,2);});
+            iautoLoadMap();iautoLoadJobs();setInterval(iautoLoadJobs,15000);
+        })();
 
         // down chart 作業區上方：各 entity 的 ADDER Target vs 本週 alarm 數
         function fmtMD(d){return String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0');}
