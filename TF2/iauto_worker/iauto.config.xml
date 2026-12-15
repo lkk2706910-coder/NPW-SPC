@@ -140,7 +140,9 @@
          工具會按 OK → 第二頁 CANCEL → 第一頁 RESET（YES）→ 把 Life Time 改成網頁給的備用日期（排程日前一天 ~ 排程日）再整個重做一次 -->
     <!-- NPW MONITOR ITEM INFO 表格：subEqpColumn = 看 chamber 的欄位標題（NISACVD-B03A → A）；removeColumn = 要打勾的欄位標題；
          waitSeconds = APPLY 後等表格出現 / DEL 後等列數變少的上限 -->
-    <itemGrid subEqpColumn="SUBEQPID" removeColumn="REMOVE" waitSeconds="10" />
+    <!-- nameColumn：網頁送 REMOVE_ITEMS（延測細項頁 REMOVE 打勾後 CONFIRM）/ DEL_ITEMS（加測第二頁 REMOVE 打勾後 DEL）時，比對 MONITOR ITEM 名稱的欄位標題
+         （例如 USG50 的 PARTICLE / THICKNESS）-->
+    <itemGrid subEqpColumn="SUBEQPID" removeColumn="REMOVE" nameColumn="MONITOR ITEM NAME" waitSeconds="10" />
 
     <result titleRegex="DIALOGUE|Dialog|訊息|Message|提示|警告|Warning|Confirm|確認" successRegex="成功|Success|SUCCESS|OK|完成" failRegex="失敗|Fail|FAIL|Error|錯誤" waitSeconds="30" closeButtonNames="確定,OK,YES,是" />
   </app>

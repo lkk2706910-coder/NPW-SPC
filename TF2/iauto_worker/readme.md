@@ -58,6 +58,13 @@ NPW iAUTO 背景工具（個人版）1.0
 值為空的欄位一律略過不填（維持 iAUTO 畫面預設）。CHECK EQP STATUS 填 `Y`/`N`；「起始時間與NextRunTime相同」填 `Y` 才會按。
 預設值來自網頁「iAUTO 表單欄位對照設定」（`iauto_map.json`），送出前視窗內可逐格修改。
 
+MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名稱）：
+- `KEEP_CHAMBERS`（加測）：組合測項（DAILY_AB_PA）只要其中一個 chamber 時，第二頁 APPLY 後把其他 chamber 的 MONITOR ITEM 列 REMOVE 打勾 → DEL。
+- `DEL_ITEMS`（加測，例如 USG50 = `THICKNESS`）：第二頁 APPLY 後依 MONITOR ITEM NAME 把指定的列 REMOVE 打勾 → DEL（可用 `,` 列多個、`*` 萬用字元）。
+- `REMOVE_ITEMS`（延測，例如 USG50 = `PARTICLE`）：Query → ADD 之後**雙擊** Create NC Action 剛加入的那一列開細項頁，
+  把指定的 MONITOR ITEM 列 REMOVE 打勾，按 CONFIRM 回第一頁再 SUBMIT。細項頁出錯會先按 CANCEL 關掉再回報失敗。
+  名稱欄位標題由設定檔 `<itemGrid nameColumn="MONITOR ITEM NAME">` 決定。
+
 狀態與結果
 ----------
 - `queued` 排隊中 → `running` 執行中（phase 會顯示目前步驟）→ `completed` / `failed`。

@@ -1053,7 +1053,10 @@
                 'SACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER'},
                 // SA_SA 的 2K：SACVD-B02_NOSCRB_USG2K_PA_A / _B / _C；排程表的「CHC 2K」= 只有 chamber C 的 2K
                 'SACVD|2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}'},
-                'SACVD|CHC 2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}',CHAMBERS:'C'}
+                'SACVD|CHC 2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}',CHAMBERS:'C'},
+                // SA_SA 的 USG50：SACVD-B12_DAILY2_USG50_PA_TX_A / _B / _C，一個測項包 PARTICLE + THICKNESS 兩個 MONITOR ITEM：
+                // 延測 ADD 後要雙擊該列開細項頁把 PARTICLE 的 REMOVE 打勾再 CONFIRM（EXTEND_REMOVE_ITEMS）；加測第二頁 APPLY 後把 THICKNESS DEL 掉（ADHOC_DEL_ITEMS）
+                'SACVD|USG50':{MONITOR_NAME:'%_DAILY2_USG50_PA_TX_{CH}',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'}
             },
             // 個別機台例外（機台|測項，優先於 typeItems）：
             // NISACVD-B01 的週 PA 只有一個測項 NISACVD-B01_Weekly_PA_ABC 包三個 chamber → 跟 DAILY_PA 一樣用 {GRP}，只勾部分 chamber 時第二頁把其他列 DEL 掉
@@ -1099,7 +1102,11 @@
                 'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
                 'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_FSPUMP_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},
                 'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'},
-                'SACVD|5.5K':{MONITOR_NAME:'%_DAILY_NOSCRB_PA_{CH}'}
+                'SACVD|5.5K':{MONITOR_NAME:'%_DAILY_NOSCRB_PA_{CH}'},
+                'SACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER'},
+                'SACVD|2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}'},
+                'SACVD|CHC 2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}',CHAMBERS:'C'},
+                'SACVD|USG50':{MONITOR_NAME:'%_DAILY2_USG50_PA_TX_{CH}',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'}
             },
             machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''}}
         };
@@ -1229,8 +1236,9 @@
                     if(action==='adhoc'){const plan=iautoPlan(monRule,_iautoCtx.chambers,groups,_iautoCtx.machine);
                         const names=plan.map(x=>x.name+(x.keep?('（只留 '+x.keep.split('').join('/')+'，其他 chamber 的列 DEL）'):''));
                         const noChild=(g('CHILD_EQPID')==='-'),sfx=String(g('NEW_MONITOR_SUFFIX')||'');
-                        r.textContent='→ 每張 NC：'+(names.join(' / ')||'（沒有勾選 chamber）')+'（CHILD EQPID '+(noChild?'不填':'= 機台+chamber')+'、NEW MONITOR NAME '+(sfx?('測項後加 '+sfx.split('{CH}').join('chamber')):'不改')+'、COMMENT = '+(g('COMMENT')||'')+'）';}
-                    else r.textContent='→ '+(iautoPlan(monRule,_iautoCtx.chambers,groups,null).map(x=>x.name).join(';')||'（沒有勾選 chamber）');};
+                        const delI=String(g('ADHOC_DEL_ITEMS')||'');
+                        r.textContent='→ 每張 NC：'+(names.join(' / ')||'（沒有勾選 chamber）')+'（CHILD EQPID '+(noChild?'不填':'= 機台+chamber')+'、NEW MONITOR NAME '+(sfx?('測項後加 '+sfx.split('{CH}').join('chamber')):'不改')+'、COMMENT = '+(g('COMMENT')||'')+(delI?('、第二頁 DEL 掉 MONITOR ITEM '+delI):'')+'）';}
+                    else{const rmv=String(g('EXTEND_REMOVE_ITEMS')||'');r.textContent='→ '+(iautoPlan(monRule,_iautoCtx.chambers,groups,null).map(x=>x.name).join(';')||'（沒有勾選 chamber）')+(rmv?('（ADD 後開細項頁 REMOVE '+rmv+' 再 CONFIRM）'):'');}};
                 fieldsBox.querySelectorAll('#iautoChambers input[data-ch]').forEach(i=>i.addEventListener('change',upd));upd();
             }
             // 欄位固定（延測 / 加測都一樣），預設只顯示摘要；要改例外再展開
@@ -1330,6 +1338,8 @@
             if(action==='extend'){
                 // 延測：{CH} → 勾選的 chamber 展開成多個規則（以 ; 分隔），Query 之後逐列 ADD
                 if(hasCh)act.MONITOR_NAME=iautoPlan(act.MONITOR_NAME,chs,groups,null).map(x=>x.name).join(';');
+                // EXTEND_REMOVE_ITEMS（USG50 的 PARTICLE）：ADD 後雙擊該列開細項頁，把這些 MONITOR ITEM 的 REMOVE 打勾再 CONFIRM
+                const rmv=String(gl('EXTEND_REMOVE_ITEMS')||'');if(rmv&&!act.REMOVE_ITEMS)act.REMOVE_ITEMS=rmv;
             }else{
                 // 加測：每個 chamber 一次 ADD ACTION（第二頁）。MONITOR NAME 是完整名稱：規則開頭的 % 換成機台；
                 // CHILD EQPID = 機台+chamber；NEW MONITOR NAME = 在預設文字的測項名稱後面插入 chamber（{after:測項}A）
@@ -1359,6 +1369,8 @@
                     if(!(act.NEW_MONITOR_NAME&&act.NEW_MONITOR_NAME!=='-')&&sfxN)act.NEW_MONITOR_NAME='{after:'+act.MONITOR_NAME+'}'+sfxN;
                     else if(act.NEW_MONITOR_NAME==='-')act.NEW_MONITOR_NAME='';
                 }
+                // ADHOC_DEL_ITEMS（USG50 的 THICKNESS）：第二頁 APPLY 後把這些 MONITOR ITEM 列 REMOVE 打勾 → DEL
+                const delI=String(gl('ADHOC_DEL_ITEMS')||'');if(delI)actions.forEach(a=>{if(!a.DEL_ITEMS)a.DEL_ITEMS=delI;});
             }
             // 加測：一次性測機一張 NC 只能一筆 Action → 一個 chamber 一筆工作（item 加 #chamber），背景工具逐張開單
             const payloads=[];
