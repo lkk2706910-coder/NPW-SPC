@@ -1056,12 +1056,18 @@
                 'SACVD|CHC 2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}',CHAMBERS:'C'},
                 // SA_SA 的 USG50：SACVD-B12_DAILY2_USG50_PA_TX_A / _B / _C，一個測項包 PARTICLE + THICKNESS 兩個 MONITOR ITEM：
                 // 延測 ADD 後要雙擊該列開細項頁把 PARTICLE 的 REMOVE 打勾再 CONFIRM（EXTEND_REMOVE_ITEMS）；加測第二頁 APPLY 後把 THICKNESS DEL 掉（ADHOC_DEL_ITEMS）
-                'SACVD|USG50':{MONITOR_NAME:'%_DAILY2_USG50_PA_TX_{CH}',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'}
+                'SACVD|USG50':{MONITOR_NAME:'%_DAILY2_USG50_PA_TX_{CH}',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'},
+                // SMT（SACVD-B05/B07）的 D2_PA / D4_PA：SACVD-B07_D2_PA_A / _D4_PA_A（B07 查到只有 chamber A，見下方 machineItems）
+                'SACVD|D2_PA':{MONITOR_NAME:'%_D2_PA_{CH}'},
+                'SACVD|D4_PA':{MONITOR_NAME:'%_D4_PA_{CH}'}
             },
             // 個別機台例外（機台|測項，優先於 typeItems）：
             // NISACVD-B01 的週 PA 只有一個測項 NISACVD-B01_Weekly_PA_ABC 包三個 chamber → 跟 DAILY_PA 一樣用 {GRP}，只勾部分 chamber 時第二頁把其他列 DEL 掉
             machineItems:{
-                'NISACVD-B01|Weekly PA':{MONITOR_NAME:'%_Weekly_PA_{GRP}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'}
+                'NISACVD-B01|Weekly PA':{MONITOR_NAME:'%_Weekly_PA_{GRP}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                // SACVD-B07 的 D2 / D4 PA 只有 chamber A（2026-12-15 iAUTO 查詢只有 SACVD-B07_D2_PA_A / _D4_PA_A）
+                'SACVD-B07|D2_PA':{CHAMBERS:'A'},
+                'SACVD-B07|D4_PA':{CHAMBERS:'A'}
             }
         };
         // NISA_SIN4D4C（B02/B04/B05/B09/B10/B11）的週 PA 和 FSPA 一樣是 AC / BC 兩個測項：NISACVD-B04_WEEKLY_4DC_AC_PA / _BC_PA
@@ -1106,9 +1112,11 @@
                 'SACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER'},
                 'SACVD|2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}'},
                 'SACVD|CHC 2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}',CHAMBERS:'C'},
-                'SACVD|USG50':{MONITOR_NAME:'%_DAILY2_USG50_PA_TX_{CH}',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'}
+                'SACVD|USG50':{MONITOR_NAME:'%_DAILY2_USG50_PA_TX_{CH}',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'},
+                'SACVD|D2_PA':{MONITOR_NAME:'%_D2_PA_{CH}'},
+                'SACVD|D4_PA':{MONITOR_NAME:'%_D4_PA_{CH}'}
             },
-            machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''}}
+            machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''},'SACVD-B07|D2_PA':{CHAMBERS:'A'}}
         };
         function iautoUserName(){return ensureUser();}
         function iautoSetUserLabel(){const el=document.getElementById('iautoUser');if(el)el.textContent=schedUser||'（未設定）';}
