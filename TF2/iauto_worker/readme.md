@@ -45,9 +45,8 @@ NPW iAUTO 背景工具（個人版）1.1
 --------
 - 先開好並登入 iAUTO（工具不會幫你登入；`exePath` 有填時只會幫你啟動程式）。
 - 雙擊 `Start-NpwWorker.cmd`。
-- 設定檔 `inputMode` = `background`（預設）：工具用視窗訊息操作 iAUTO，不搶前景、不動滑鼠游標，iAUTO 可以被別的視窗蓋住，
-  **執行中可以繼續用電腦**（只要不要去動 iAUTO 本身，也不要把它縮到最小）。改成 `foreground` 就是舊方式：iAUTO 會被拉到最前面、
-  工具真的移動滑鼠和打字，執行中不能動滑鼠鍵盤。
+- 設定檔 `inputMode` 維持 `foreground`：iAUTO 會被拉到最前面、工具真的移動滑鼠和打字，**執行中不能動滑鼠鍵盤**。
+  `background`（視窗訊息 + UIA pattern）是實驗性的，實驗結果證明目前做不到完全背景（見下方「背景輸入實驗結論」），不要用。
 - 一次處理一筆；排隊中的工作可在網頁徽章視窗「取消此工作」。
 
 工作內容（網頁送出的欄位）
@@ -89,6 +88,25 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
   網頁作業區「所有背景工具」窗格列出每位使用者的工具狀態（在線 / 電腦 / 版本 / 目前工作 / 排隊）。
 - **共用資料**：欄位填法記憶 `strategy.json` 與測項排程時刻 `sched_cache.json` 改放 `<queueRoot>\shared\`，所有電腦共用（第一次會把自己資料夾的舊檔搬過去）。
 - **清理**：閒置時每 12 小時清掉 `logs\`、`images\`、`jobs\` 裡超過 `keepDays`（預設 30 天）的檔案。
+
+背景輸入實驗結論（2026-12-15，`Probe-IautoBackground.ps1` 第 1–10 版，共 11 輪）
+------------------------------------------------------------------------
+目標：iAUTO 不在最前面、使用者繼續用電腦時，工具能不能只靠 UI Automation pattern 與 PostMessage 完成延測。結論：**做不到完全背景**，
+所以 `inputMode` 維持 `foreground`。各步驟的實測結果如下，將來要再做時從這裡接。
+
+| 步驟 | 背景可行的做法 | 不行的做法 |
+|---|---|---|
+| 按鈕（QUERY / ADD / CANCEL / 訊息視窗 OK） | InvokePattern | — |
+| 文字欄位（MONITOR NAME 關鍵字等） | ValuePattern.SetValue，不用送 Tab 也會套用 | PostMessage 打字（WM_CHAR）：焦點不在欄位時打到別處；WM_KEYDOWN 會被 WPF 再翻譯一次而打兩遍 |
+| EQPID 這種下拉（`PART_EditableTextBox` + `PART_DropdownButton`，清單是主視窗內的 DataGrid） | 焦點真的在文字框時 PostMessage 送 Space 可開清單；清單開著時 SetValue + PostMessage Tab 會選到項目（QUERY 認得） | 下拉鈕 InvokePattern / PostMessage 點擊、F4、Alt+Down 都開不了；清單關著時 SetValue 只留文字、QUERY 跳「EqpId is not null」；PostMessage 點清單列、SelectionItemPattern 選清單列都不算選到 |
+| 把焦點放進 EQPID 文字框 | `AttachThreadInput` + Win32 `SetFocus` 到 iAUTO 視窗再 UIA `SetFocus`（iAUTO 會變前景約 1 秒，Space 要趁這時送，之後 `SetForegroundWindow` 還回去清單不會關） | 背景時 UIA `SetFocus` 丟「無法接收焦點」；PostMessage 點文字框不會移焦點；先啟用再把焦點還回去才送 Space 也沒用 |
+| Query 結果表格選列 | PostMessage 點列（iAUTO 在背景也行），ADD 按鈕才會啟用 | SelectionItemPattern.Select 顯示已選但 ADD 不啟用 |
+| 雙擊 Create NC Action 列開細項頁（USG50 REMOVE 要用） | 只有真的雙擊（mouse_event）開得出來 | PostMessage 的 7 種雙擊送法、選列後 Enter、InvokePattern 都不行；也沒有鍵盤按鍵能開 |
+| 訊息視窗 | 同程序頂層 Window，或主視窗內名稱含 ERROR INFORMATION 的面板；按鈕 InvokePattern | — |
+
+其他觀察：iAUTO 的 MONITOR NAME 關鍵字是 SQL LIKE，`_` 是單一字元萬用字元；`AutomationElement.SetFocus` 與下拉鈕 InvokePattern
+都會把 iAUTO 叫到最前面；真實點擊點的是螢幕座標，iAUTO 被別的視窗蓋住時會點到別的程式。
+若將來要做「半背景」：每個下拉欄位會搶鍵盤焦點約 1 秒再還回去，滑鼠不動；只有 USG50 的雙擊要真的動游標並確保 iAUTO 沒被蓋住。
 
 需要知道
 --------
