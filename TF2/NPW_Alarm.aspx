@@ -431,7 +431,7 @@
                     <span class="hint">勾選作業區格子時會跳出確認視窗，可選「延測」或「加測備控片」送到你電腦上的 iAUTO 自動執行。</span>
                 </div>
                 <!-- 排程工作窗格：這個使用者送出的工作與進度、開始 / 完成時間、花費時間 -->
-                <details open id="iautoQueueBox" style="margin-top:6px;">
+                <details id="iautoQueueBox" style="margin-top:6px;">
                     <summary>排程工作 <span id="iautoQueueSum" class="hint" style="font-weight:400;"></span></summary>
                     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px;">
                         <label class="hint">顯示 <select id="iautoQueueRange"><option value="0">進行中 + 今天完成的</option><option value="3">最近 3 天</option><option value="21">全部（21 天內）</option></select></label>
