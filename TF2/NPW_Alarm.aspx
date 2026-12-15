@@ -79,6 +79,8 @@
         .iauto-badge.running { background: #dbeafe; color: #1d4ed8; border-color: #93c5fd; }
         .iauto-badge.completed { background: #dcfce7; color: #166534; border-color: #86efac; }
         .iauto-badge.failed { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+        .sched td .iauto-badge { margin-left: 3px; padding: 0 4px; letter-spacing: 0.3px; }
+        .sched td .iauto-badge.other { border-style: dashed; }   /* 別人送的 */
         /* iAUTO 確認視窗 / 結果視窗 */
         .iauto-modal { position: fixed; inset: 0; z-index: 1300; background: rgba(0,0,0,.55); display: flex; align-items: flex-start; justify-content: center; padding: 30px 10px; overflow: auto; }
         .iauto-modal[hidden] { display: none !important; }
@@ -437,7 +439,7 @@
                         <label class="hint">顯示 <select id="iautoQueueRange"><option value="0">進行中 + 今天完成的</option><option value="3">最近 3 天</option><option value="21">全部（21 天內）</option></select></label>
                         <label class="hint">送出者 <select id="iautoQueueWho"><option value="all">所有人</option><option value="mine">只看我的</option></select></label>
                         <button type="button" id="iautoQueueRefresh" class="iauto-sbtn">重新整理</button>
-                        <span class="hint">所有人送的工作與徽章都看得到（別人的徽章後面標送出者）；點一列可看詳細，自己的才能中止；時間是你電腦的本地時間，花費 = 背景工具開始到完成。</span>
+                        <span class="hint">所有人送的工作與徽章都看得到；格內徽章：延 = 延測、加 = 加測（後面是 chamber），✓ 完成、… 排隊、▶ 執行中、✗ 失敗，虛線框 = 別人送的（滑鼠移上去看送出者）。點一列可看詳細，自己的才能中止；時間是你電腦的本地時間，花費 = 背景工具開始到完成。</span>
                     </div>
                     <div id="iautoQueue" style="margin-top:6px;overflow:auto;"></div>
                 </details>
@@ -1457,20 +1459,33 @@
             }
             return {payloads};
         }
-        function iautoBadgeHtml(j){
-            const lab={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state;
-            const sub=iautoSub(j.item);const act=(j.action==='extend'?'延測':'加測')+(sub?('('+sub+')'):'');
-            // 別人送的工作在徽章後面標送出者（自己的不標）
-            const mine=iautoMine(j),owner=iautoOwner(j);
+        // 格內徽章（精簡版）：延測一顆「延✓」；加測把同狀態的 chamber 合併成一顆「加✓ABC」（狀態不同才拆開）。
+        // 符號：✓ 完成、… 排隊、▶ 執行中、✗ 失敗；顏色同狀態。送出者只放滑鼠提示，別人送的用虛線框。點徽章開第一筆的詳細。
+        const IAUTO_SYM={queued:'…',running:'▶',completed:'✓',failed:'✗'};
+        const IAUTO_LAB={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'};
+        function iautoBadgeHtml(list){
             const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
-            return '<span class="iauto-badge '+j.state+'" data-job="'+j.id+'" title="iAUTO '+esc(act)+'：'+esc(j.phase||'')+(j.error?('\n'+esc(j.error)):'')+'\n送出者：'+esc(owner||'—')+(mine?'（你）':'')+'">'+esc(act)+'·'+esc(lab)+(mine||!owner?'':'·'+esc(owner))+'</span>';
+            const groups=[];   // {action,state,jobs[]}；延測各自一顆，加測依狀態合併
+            list.forEach(j=>{
+                let g=(j.action==='adhoc')?groups.find(x=>x.action==='adhoc'&&x.state===j.state):null;
+                if(!g){g={action:j.action,state:j.state,jobs:[]};groups.push(g);}
+                g.jobs.push(j);
+            });
+            return groups.map(g=>{
+                const chs=g.jobs.map(j=>iautoSub(j.item)).filter(Boolean);
+                chs.sort();
+                const text=(g.action==='extend'?'延':'加')+(IAUTO_SYM[g.state]||'?')+chs.join('');
+                const other=g.jobs.some(j=>!iautoMine(j));
+                const tip=g.jobs.map(j=>{const sub=iautoSub(j.item);return (j.action==='extend'?'延測':'加測')+(sub?('('+sub+')'):'')+'·'+(IAUTO_LAB[j.state]||j.state)+'：'+(j.phase||'')+(j.error?('\n　'+j.error):'')+'\n　送出者：'+(iautoOwner(j)||'—')+(iautoMine(j)?'（你）':'');}).join('\n');
+                return '<span class="iauto-badge '+esc(g.state)+(other?' other':'')+'" data-job="'+esc(g.jobs[0].id)+'" title="'+esc(tip)+'">'+esc(text)+'</span>';
+            }).join('');
         }
         function iautoApplyBadges(){
             const box=document.getElementById('downSchedule');if(!box)return;
             box.querySelectorAll('.iauto-badge').forEach(b=>b.remove());
             box.querySelectorAll('label.sched-chk input[data-k]').forEach(cb=>{
                 const k=cb.getAttribute('data-k');const list=_iautoJobs[k];if(!list||!list.length)return;
-                cb.closest('label.sched-chk').insertAdjacentHTML('beforeend',list.map(iautoBadgeHtml).join(''));
+                cb.closest('label.sched-chk').insertAdjacentHTML('beforeend',iautoBadgeHtml(list));
             });
         }
         async function iautoLoadJobs(){
