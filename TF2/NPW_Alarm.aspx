@@ -91,6 +91,11 @@
         .iauto-box table.fields th, .iauto-box table.fields td { border: 1px solid #cfd6e0; padding: 3px 6px; font-size: 12px; }
         .iauto-box table.fields th { background: #eef3fb; text-align: left; white-space: nowrap; }
         .iauto-box table.fields input { width: 100%; box-sizing: border-box; }
+        /* 工作視窗的欄位：用可換行的 key / value 小標籤，欄位多（加測第二頁 14 個）也不會超出視窗 */
+        .iauto-box .kv { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 6px; }
+        .iauto-box .kv span { border: 1px solid #cfd6e0; border-radius: 6px; padding: 2px 7px; font-size: 12px; background: #f7f9fc; color: #111; word-break: break-all; }
+        .iauto-box .kv b { color: #0f4aa8; font-weight: 600; margin-right: 4px; white-space: nowrap; }
+        .iauto-box .kv .t { border: 0; background: none; padding: 2px 0; color: #555; }
         .iauto-box .iauto-form { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 10px; margin-top: 6px; }
         .iauto-box .iauto-form label { display: flex; flex-direction: column; font-size: 11px; color: #374151; gap: 2px; }
         .iauto-box .iauto-form label span { font-weight: 600; white-space: nowrap; }
@@ -1442,8 +1447,10 @@
                 html+='<div>送出 '+(iautoFmtT(j.createdUtc,true)||'—')+'　開始 '+(iautoFmtT(j.startedUtc,true)||'—')+'　完成 '+(tt.finished?iautoFmtT(tt.finished,true):'—')+'　花費 '+(iautoFmtDur(tt.elapsed)||'—')+'（本地時間）　工作編號 '+esc(j.id)+'</div>';
                 html+='<div>背景工具：'+(d.workerOnline?'在線':'未連線')+'</div>';
                 const f=j.fields||{},a=(j.actions||[])[0]||{};
-                html+='<table class="fields" style="margin-top:6px;"><tr>'+Object.keys(f).map(k=>'<th>'+esc(k)+'</th>').join('')+'</tr><tr>'+Object.keys(f).map(k=>'<td>'+esc(f[k])+'</td>').join('')+'</tr></table>';
-                if(Object.keys(a).length)html+='<table class="fields" style="margin-top:6px;"><tr>'+Object.keys(a).map(k=>'<th>'+esc(k)+'</th>').join('')+'</tr><tr>'+Object.keys(a).map(k=>'<td>'+esc(a[k])+'</td>').join('')+'</tr></table>';
+                // 欄位用可換行的小標籤顯示（只列有值的；空白欄位省略），不用表格以免欄位多時超出視窗
+                const kv=(title,o)=>{const ks=Object.keys(o).filter(k=>String(o[k]==null?'':o[k]).trim()!=='');if(!ks.length)return '';return '<div class="kv"><span class="t">'+esc(title)+'</span>'+ks.map(k=>'<span><b>'+esc(k)+'</b>'+esc(o[k])+'</span>').join('')+'</div>';};
+                html+=kv('表單',f);
+                (j.actions||[]).forEach((x,i)=>{html+=kv((j.actions.length>1?('ADD ACTION '+(i+1)):'ADD ACTION'),x);});
                 if(j.hasImage)html+='<img class="shot" src="'+PAGE+'?op=iautoimage&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(j.id)+'&_='+Date.now()+'" alt="iAUTO 畫面">';
                 html+='<details style="margin-top:6px;"><summary>工具紀錄</summary><pre class="log" id="iautoLogPre">讀取中…</pre></details>';
                 body.innerHTML=html;
