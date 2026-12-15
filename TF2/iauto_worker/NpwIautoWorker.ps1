@@ -1096,9 +1096,10 @@ function Get-CellText($cell) {
     if (-not $cell) { return '' }
     $p = $null
     try { if ($cell.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $v = [string]$p.Current.Value; if ($v) { return $v } } } catch { }
-    try { $n = [string]$cell.Current.Name; if ($n -and $n -notmatch '^System\.') { return $n } } catch { }
+    # 空格子的 Name 會是「項目: System.Data.DataRowView，資料行顯示索引: 2」這種內部文字，當成空白
+    try { $n = [string]$cell.Current.Name; if ($n -and $n -notmatch '^System\.|System\.Data\.DataRowView') { return $n } } catch { }
     $texts = @()
-    try { foreach ($t in $cell.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { try { $tn = [string]$t.Current.Name; if ($tn -and $tn -notmatch '^System\.') { $texts += $tn } } catch { } } } catch { }
+    try { foreach ($t in $cell.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { try { $tn = [string]$t.Current.Name; if ($tn -and $tn -notmatch '^System\.|System\.Data\.DataRowView') { $texts += $tn } } catch { } } } catch { }
     return ($texts -join ' ')
 }
 function Get-GridRows($grid) {
@@ -1298,9 +1299,10 @@ function Fill-QueryAdd($scope, $a) {
         $done = $false
         $cc = [Math]::Max($col, 0)
         for ($try = 1; $try -le 2 -and -not $done; $try++) {
-            # 每次重新讀表格（ADD 後列可能變動），依文字找回那一列
+            # 找回那一列：先只讀原來位置的那一格（整張表逐格讀很慢，16 列要 20 秒），文字不對（ADD 後列有變動）才整張重讀依文字找
             $cur = $null
-            foreach ($r in (Get-GridRows $resGrid)) { $k2 = if ($col -ge 0) { $r.Cells[$col] } else { $r.Cells -join ' | ' }; if ($k2 -eq $key) { $cur = $r; break } }
+            try { $c1 = Get-GridCell $resGrid $pick $cc; if ($c1) { $t1 = ([string](Get-CellText $c1)).Trim(); if ($t1 -eq $key) { $cur = $pick } } } catch { $cur = $null }
+            if (-not $cur) { foreach ($r in (Get-GridRows $resGrid)) { $k2 = if ($col -ge 0) { $r.Cells[$col] } else { $r.Cells -join ' | ' }; if ($k2 -eq $key) { $cur = $r; break } } }
             if (-not $cur) { Log "  找不到列「$key」（可能已加入），略過" 'Yellow'; break }
             Log ("選取第 " + ($cur.Index + 1) + " 列：" + ($cur.Cells -join ' | '))
             # 依序試三種選取方式，每種做完都驗證是不是真的選到這一列
