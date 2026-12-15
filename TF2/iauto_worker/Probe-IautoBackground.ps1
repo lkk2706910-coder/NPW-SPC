@@ -17,6 +17,9 @@
 #   第五版：第四版三種背景開清單都沒開出來，所以加診斷：印 EQPID 文字框的祖先（是不是 ComboBox）、每次操作後同程序視窗 /
 #           主視窗內的清單容器；開清單再多試 F4、祖先 ExpandCollapse，最後對照組「真的點一下下拉鈕」（游標會動約 0.2 秒再移回）。
 #           取焦點改用 PostMessage 點文字框（SetFocus 可能把 iAUTO 叫到前面），失敗再退回 SetFocus，並記錄前景變化。
+#   第六版：-ManualOpen（Probe-IautoBackground-Manual.cmd）：倒數 10 秒請使用者自己點開 EQPID 清單，然後把同程序視窗和
+#           文字框下方所有元素整棵印出來、存截圖，看清單在 UIA 裡到底長什麼樣；每次開清單嘗試後也會把 EQPID 附近畫面存到
+#           probe_shots\*.png（請連同 iauto_bg_probe.txt 一起貼）。
 #
 #   每個測試都是：先把本視窗切到最前面（iAUTO 在背景）→ 用某種方式操作 → 讀 iAUTO 畫面驗證。
 #   方式：uia      = UI Automation 的 pattern（ValuePattern.SetValue / InvokePattern / SelectionItemPattern / ExpandCollapse）
@@ -29,6 +32,7 @@ param(
     [string]$Eqpid2 = 'NISACVD-B02',
     [string]$Keyword2 = '_XFER',
     [switch]$AllowAdd,
+    [switch]$ManualOpen,
     [string]$Out = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -480,6 +484,74 @@ $closed0 = Close-ProbeDialogs $win 'T0a'
 Log ("T0a 開始前關掉 $closed0 個訊息視窗" + $(if ($closed0 -eq 0) { '（沒有擋住的視窗）' } else { '' }))
 
 function Test-Fg { return ([NpwProbe]::GetForegroundWindow() -eq $script:MainHwnd) }
+# 把 EQPID 文字框附近（往下 420px、往右 350px）的螢幕畫面存成 PNG（probe_shots\<名稱>.png），看清單到底有沒有開
+$script:ShotDir = Join-Path $ScriptDir 'probe_shots'
+function Save-Region($el, [string]$name) {
+    try {
+        $b = $el.Current.BoundingRectangle
+        if ($b.IsEmpty) { return }
+        if (-not (Test-Path $script:ShotDir)) { New-Item -ItemType Directory -Path $script:ShotDir | Out-Null }
+        $x = [int]($b.Left - 60); $y = [int]($b.Top - 40); $w = [int]($b.Width + 420); $h = [int]($b.Height + 460)
+        $bmp = New-Object System.Drawing.Bitmap($w, $h)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($x, $y, 0, 0, (New-Object System.Drawing.Size($w, $h)))
+        $g.Dispose()
+        $safe = ($name -replace '[^\w\-]', '_')
+        $p = Join-Path $script:ShotDir ("$safe.png")
+        $bmp.Save($p, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+        Log ("      截圖：$p")
+    } catch { Log ("      截圖失敗：" + $_.Exception.Message) }
+}
+# 把一棵 UIA 子樹（最多 $max 行）印出來：類型 / name / id / class / 位置
+function Dump-Tree($root, [int]$max, [string]$label) {
+    $n = 0
+    try {
+        foreach ($e in $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+            try {
+                $b = $e.Current.BoundingRectangle
+                Log ("        $label " + $e.Current.ControlType.ProgrammaticName.Replace('ControlType.', '') + " 「" + $e.Current.Name + "」 id=" + $e.Current.AutomationId + " class=" + $e.Current.ClassName + " at " + [int]$b.Left + "," + [int]$b.Top + "," + [int]$b.Width + "," + [int]$b.Height + $(if ($e.Current.IsOffscreen) { ' 隱藏' } else { '' }))
+            } catch { }
+            $n++; if ($n -ge $max) { Log "        $label …（只印前 $max 個）"; break }
+        }
+    } catch { }
+}
+# -ManualOpen：請使用者自己點一下 EQPID 下拉鈕把清單打開，然後把「同程序視窗」和「主視窗內文字框下方所有元素」整棵印出來，
+# 看清單在 UIA 裡長什麼樣（第五版的對照組「真的點一下」也沒偵測到清單，要知道是沒開還是看不到）
+function Manual-OpenDump($el, [IntPtr]$h) {
+    Write-Host ''
+    Write-Host '>>> 請在 10 秒內切到 iAUTO，用滑鼠點一下 Query 區 EQPID 右邊的下拉箭頭，讓清單開著不要關，然後不要再動 <<<' -ForegroundColor Yellow
+    for ($i = 10; $i -gt 0; $i--) { Write-Host "  $i" -NoNewline -ForegroundColor Yellow; Start-Sleep 1 }
+    Write-Host ''
+    Log ("T0c 手動開清單後：iAUTO 在前景=" + (Test-Fg) + "，前景視窗=" + [NpwProbe]::Describe([NpwProbe]::GetForegroundWindow()))
+    Save-Region $el 'T0c_manual_open'
+    [void](Dump-Lists $win $el 'T0c' $true)
+    foreach ($w in (Get-ProcessPopups $win)) {
+        try { Log ("      T0c 同程序視窗樹：" + $w.Current.ControlType.ProgrammaticName.Replace('ControlType.', '') + " 「" + $w.Current.Name + "」 class=" + $w.Current.ClassName + " hwnd=" + [NpwProbe]::Describe([IntPtr]$w.Current.NativeWindowHandle)) } catch { }
+        Dump-Tree $w 60 'T0c'
+    }
+    # 主視窗內、文字框下方 450px 內、在畫面上的所有元素
+    $ar = $el.Current.BoundingRectangle; $n = 0
+    foreach ($e in $win.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            if ($e.Current.IsOffscreen) { continue }
+            $b = $e.Current.BoundingRectangle
+            if ($b.Top -lt $ar.Top -or $b.Top -gt $ar.Bottom + 450 -or $b.Right -lt $ar.Left - 50 -or $b.Left -gt $ar.Right + 350) { continue }
+            if ($b.Width -gt 1200) { continue }
+            Log ("        T0c 主視窗內 " + $e.Current.ControlType.ProgrammaticName.Replace('ControlType.', '') + " 「" + $e.Current.Name + "」 id=" + $e.Current.AutomationId + " class=" + $e.Current.ClassName + " at " + [int]$b.Left + "," + [int]$b.Top + "," + [int]$b.Width + "," + [int]$b.Height)
+            $n++; if ($n -ge 80) { Log '        T0c …（只印前 80 個）'; break }
+        } catch { }
+    }
+    # 清單開著時直接 SetValue + Tab 看留不留得住
+    try {
+        $vp = $null
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { $vp.SetValue($Eqpid); Start-Sleep -Milliseconds 400; Post-Key $h 0x09; Start-Sleep -Milliseconds 800 }
+        $now = Get-ElementValue $el
+        Result 'T0c 清單手動開著時 SetValue + PostMessage Tab' (($now.Trim()) -eq $Eqpid) "畫面值「$now」"
+        Save-Region $el 'T0c_after_setvalue'
+    } catch { Result 'T0c 清單手動開著時 SetValue + PostMessage Tab' $false $_.Exception.Message }
+    Log ("T0c 之後：清單項目=" + (Dump-Lists $win $el 'T0c' $false) + "，iAUTO 在前景=" + (Test-Fg))
+    [void](Ensure-Background)
+}
 function Pats($el) { return ((@($el.GetSupportedPatterns()) | ForEach-Object { $_.ProgrammaticName.Replace('PatternIdentifiers.Pattern', '') }) -join ',') }
 # 現在看得到的清單：同程序的其他頂層視窗（Popup）裡的項目數，加上主視窗內「文字框下方 400px 內」的 ListItem / DataItem；
 # $verbose = 把每個同程序視窗和主視窗內的 List 類容器印出來（看清單到底長在哪）
@@ -550,6 +622,7 @@ function Open-EqpidList($el, [IntPtr]$h, [string]$label) {
         elseif ($way -eq 'real') { $pt = Get-Center $btn; if ($pt) { [NpwProbe]::RealClick($pt.X, $pt.Y); $how = '真的點下拉鈕（對照組，游標動了 0.2 秒）' } }
         if (-not $how) { continue }
         $opened = Wait-Until { (Dump-Lists $win $el $label $false) -gt $before } 4
+        Save-Region $el "$label`_$way"
         $items = Dump-Lists $win $el "$label $way 之後" $true
         $exp = $false; foreach ($x in $expanders) { try { $p = $null; if ($x.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)) { if ($p.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $exp = $true } } } catch { } }
         Log ("    $label $how → 清單項目 $before → $items，Expanded=$exp，iAUTO 在前景：操作前=$fg0 操作後=" + (Test-Fg))
@@ -599,6 +672,7 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
     # ---- T0b：先在背景把 EQPID 清單開一次（RESET → NEW 後清單沒載入，填了會被清掉）----
     [void](Ensure-Background)
     $script:ListOpenedBy = ''
+    if ($ManualOpen) { Manual-OpenDump $qEqp $hE } else { Log 'T0c（手動開清單傾印）未執行：要看清單在 UIA 裡長什麼樣請用 Probe-IautoBackground-Manual.cmd' }
     $openHow = Open-EqpidList $qEqp $hE 'T0b'
     $bgOpen = ($openHow -ne '' -and $openHow -notmatch '^真的點')
     Result 'T0b EQPID 下拉清單用背景方式開得起來' $bgOpen $(if ($bgOpen) { "用 $openHow" } elseif ($openHow) { "背景方式都沒開出清單，只有「真的點下拉鈕」開得出來" } else { '所有方式（含真的點一下）都沒偵測到清單，可能清單 UIA 看不到；看上面的「同程序視窗 / 主視窗內容器」診斷' })
@@ -617,6 +691,7 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
         $openHow2 = Open-EqpidList $qEqp $hE 'T1a3'
         try { Set-ValueAndTab $qEqp $hE $Eqpid; $now = Get-ElementValue $qEqp; $okA1 = ($now.Trim() -eq $Eqpid); Result 'T1a3 EQPID：開清單後再 SetValue + Tab' $okA1 "畫面值「$now」（開清單方式：$(if ($openHow2) { $openHow2 } else { '沒開出來' })）" } catch { Result 'T1a3 EQPID：開清單後再 SetValue + Tab' $false $_.Exception.Message }
     }
+    Save-Region $qEqp 'T1a_after'
     if ($okA1) { Log ("  → EQPID 填得進去時的條件：焦點方式=$($script:FocusMode)，最後一次開清單方式=" + $(if ($script:ListOpenedBy) { $script:ListOpenedBy } else { '無' })) 'Green' }
     try { Set-ValueAndTab $qEdit $hM $Keyword; $now = Get-ElementValue $qEdit; $okA2 = ($now.Trim() -eq $Keyword); Result 'T1b MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $okA2 "畫面值「$now」" } catch { Result 'T1b MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $false $_.Exception.Message }
     $qa = Run-Query 'T1c'
