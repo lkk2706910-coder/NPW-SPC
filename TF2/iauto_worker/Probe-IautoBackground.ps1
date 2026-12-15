@@ -916,7 +916,7 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
             $con = [NpwProbe]::GetConsoleWindow(); $okFg = $false
             if ($con -ne [IntPtr]::Zero) { $okFg = [NpwProbe]::SetForegroundWindow($con); Start-Sleep -Milliseconds 500 }
             $still = (Get-EqpidListItems $qEqp).Count
-            Result 'T1e 真的點開清單後把本視窗拉回前面，清單還開著' ($still -gt 0) ("SetForegroundWindow=$okFg，iAUTO 在前景=" + (Test-Fg) + "，清單剩 $still 項")
+            Result 'T1e 開清單後把本視窗拉回前面，清單還開著' ($still -gt 0) ("SetForegroundWindow=$okFg，iAUTO 在前景=" + (Test-Fg) + "，清單剩 $still 項")
             if ($still -gt 0) {
                 # 清單還開著而 iAUTO 已在背景：此時 PostMessage 點項目還選得到嗎
                 $r = Select-EqpidItem $qEqp $Eqpid 'post'; Start-Sleep -Milliseconds 600
@@ -992,8 +992,21 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
 # ===== T4：Query 結果表格選列（不動游標）=====
 if ($qGrid -and $rows -gt 0) {
     $gp = Get-GridPattern $qGrid
-    $target = [Math]::Min(1, $rows - 1)   # 第二列（只有一列就第一列）
-    $cell = $null; try { $cell = $gp.GetItem($target, 0) } catch { }
+    # 第九輪：第二列的 BoundingRectangle 是空的（列不在畫面上），ScrollIntoView 也沒用。這裡把前幾列的位置印出來，
+    # 挑第一個在畫面上的列（優先第二列），表格本身的 BoundingRectangle 也印出來看是不是整個表格被擠扁了
+    try { $gb = $qGrid.Current.BoundingRectangle; Log ("  QUERY_GRID 位置：" + [int]$gb.Left + "," + [int]$gb.Top + "," + [int]$gb.Width + "," + [int]$gb.Height + "，共 $rows 列") } catch { }
+    $target = -1; $cell = $null
+    $order = @(); if ($rows -gt 1) { $order += 1 }; for ($r = 0; $r -lt [Math]::Min($rows, 6); $r++) { if ($order -notcontains $r) { $order += $r } }
+    foreach ($r in $order) {
+        $c = $null; try { $c = $gp.GetItem($r, 0) } catch { }
+        if (-not $c) { Log "  列 $($r + 1)：GetItem 失敗"; continue }
+        $pt0 = Get-Center $c
+        if (-not $pt0) { try { $sp0 = $null; if ($c.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sp0)) { $sp0.ScrollIntoView(); Start-Sleep -Milliseconds 400; $c = $gp.GetItem($r, 0); $pt0 = Get-Center $c } } catch { } }
+        $rb = $c.Current.BoundingRectangle
+        Log ("  列 $($r + 1)：位置 " + $(if ($rb.IsEmpty) { '空' } else { [int]$rb.Left.ToString() + "," + [int]$rb.Top + "," + [int]$rb.Width + "," + [int]$rb.Height }) + " 隱藏=" + $c.Current.IsOffscreen + " 「" + (Get-CellText $c) + "」")
+        if ($pt0 -and $target -lt 0) { $target = $r; $cell = $c }
+    }
+    if (-not $cell) { $target = [Math]::Min(1, $rows - 1); try { $cell = $gp.GetItem($target, 0) } catch { } }
     if (-not $cell) { Result 'T4 取得結果表格儲存格' $false "GetItem($target,0) 失敗" }
     else {
         $txt = Get-CellText $cell
@@ -1032,7 +1045,7 @@ if ($AllowAdd -and $qGrid -and $aGrid -and $rows -gt 0) {
         if (-not $qAdd.Current.IsEnabled) {
             Log '  ADD 按鈕是停用的：先捲到目標列並用 PostMessage 點選'
             try {
-                $gpQ = Get-GridPattern $qGrid; $tgt = [Math]::Min(1, $rows - 1); $tc = $gpQ.GetItem($tgt, 0)
+                $gpQ = Get-GridPattern $qGrid; $tgt = $(if ($target -ge 0) { $target } else { [Math]::Min(1, $rows - 1) }); $tc = $gpQ.GetItem($tgt, 0)
                 $sp = $null; if ($tc.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sp)) { $sp.ScrollIntoView(); Start-Sleep -Milliseconds 500 }
                 $tc = $gpQ.GetItem($tgt, 0); $tp2 = Get-Center $tc
                 [void](Ensure-Background)
