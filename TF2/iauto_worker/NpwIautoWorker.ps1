@@ -24,7 +24,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '1.0'
+$ToolVersion = '1.1'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -61,7 +61,22 @@ $UserName  = $Cfg.config.userName.Trim()
 if (-not $UserName) { $UserName = $env:USERNAME }
 $PollSeconds = [int]$Cfg.config.pollSeconds
 $HeartbeatSeconds = [int]$Cfg.config.heartbeatSeconds
-$JobTimeout = [int]$Cfg.config.jobTimeoutSeconds
+if ($PollSeconds -le 0) { $PollSeconds = 2 }
+if ($HeartbeatSeconds -le 0) { $HeartbeatSeconds = 5 }
+# 一筆工作做到 SUBMIT 之前最多幾秒（0 = 不限制）；超過就當失敗（暫時性失敗會自動重排）並把 iAUTO 畫面清回第一頁
+$JobTimeout = 300
+if ($null -ne $Cfg.config.jobTimeoutSeconds -and [string]$Cfg.config.jobTimeoutSeconds -ne '') { $JobTimeout = [int]$Cfg.config.jobTimeoutSeconds }
+# 暫時性失敗（找不到視窗 / 按鈕、等不到畫面、逾時…）自動重排：maxAttempts = 同一筆最多做幾次（含第一次），delaySeconds = 重排後多久再做
+$RetryMax = 2; $RetryDelay = 60
+$retryNode = $Cfg.config.retry
+if ($retryNode) {
+    try { if ([string]$retryNode.maxAttempts -ne '') { $RetryMax = [int]$retryNode.maxAttempts } } catch { }
+    try { if ([string]$retryNode.delaySeconds -ne '') { $RetryDelay = [int]$retryNode.delaySeconds } } catch { }
+}
+if ($RetryMax -lt 1) { $RetryMax = 1 }
+# logs\ images\ jobs\ 保留天數（0 = 不清理）
+$KeepDays = 30
+if ($null -ne $Cfg.config.keepDays -and [string]$Cfg.config.keepDays -ne '') { $KeepDays = [int]$Cfg.config.keepDays }
 $App = $Cfg.config.app
 
 function Get-OwnerKey([string]$name) {
@@ -72,6 +87,22 @@ function Get-OwnerKey([string]$name) {
 $OwnerKey = Get-OwnerKey $UserName
 $UserRoot = Join-Path (Join-Path $QueueRoot 'users') $OwnerKey
 foreach ($d in @('', 'jobs', 'pending', 'running', 'images', 'logs')) { New-Item -ItemType Directory -Force -Path (Join-Path $UserRoot $d) | Out-Null }
+# 所有使用者共用的資料（欄位填法記憶 strategy.json、測項排程時刻 sched_cache.json）：新電腦不用從頭學；建不出來就退回自己的資料夾
+$SharedRoot = Join-Path $QueueRoot 'shared'
+try { New-Item -ItemType Directory -Force -Path $SharedRoot -ErrorAction Stop | Out-Null } catch { $SharedRoot = $UserRoot }
+# 共用檔案路徑：共用資料夾還沒有、但自己資料夾有舊檔時先搬過去（沿用已學到的內容）
+function Get-SharedFile([string]$name) {
+    $shared = Join-Path $SharedRoot $name
+    $mine = Join-Path $UserRoot $name
+    if ($SharedRoot -ne $UserRoot -and -not (Test-Path $shared) -and (Test-Path $mine)) { try { Copy-Item $mine $shared -ErrorAction Stop } catch { } }
+    return $shared
+}
+# 整檔改寫時先寫暫存檔再換名，別台電腦同時在讀才不會讀到半截
+function Write-TextAtomic([string]$path, [string]$text) {
+    $tmp = "$path." + [Guid]::NewGuid().ToString('N') + '.tmp'
+    [System.IO.File]::WriteAllText($tmp, $text, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item $tmp $path -Force
+}
 
 $script:LogFile = $null
 function Log([string]$msg, [string]$color = 'Gray') {
@@ -87,15 +118,29 @@ function Save-Xml([xml]$doc, [string]$path) {
     if (Test-Path $path) { Remove-Item $path -Force }
     Move-Item $tmp $path -Force
 }
+# 心跳：網頁以「30 秒內有心跳且 state 不是 stopped」當在線。執行工作時也要持續寫（每個步驟 / Check-Cancel 都會 Touch），
+# 不然一筆 3 分鐘的工作做到一半網頁就顯示未連線。附帶目前工作（id / 說明 / 開始時間）與排隊數給「所有背景工具」總覽看
+$script:LastHb = [DateTime]::MinValue
+$script:HbJob = $null
 function Write-Heartbeat([string]$state) {
     try {
         $doc = New-Object System.Xml.XmlDocument
         $root = $doc.CreateElement('worker'); $doc.AppendChild($root) | Out-Null
-        foreach ($kv in @(@('updatedUtc', [DateTime]::UtcNow.ToString('o')), @('state', $state), @('machine', $env:COMPUTERNAME), @('ownerKey', $OwnerKey), @('userName', $UserName), @('toolVersion', $ToolVersion))) {
-            $e = $doc.CreateElement($kv[0]); $e.InnerText = $kv[1]; $root.AppendChild($e) | Out-Null
+        $pendingN = 0; try { $pendingN = @(Get-ChildItem (Join-Path $UserRoot 'pending') -Filter '*.ticket' -ErrorAction SilentlyContinue).Count } catch { }
+        $kvs = @(@('updatedUtc', [DateTime]::UtcNow.ToString('o')), @('state', $state), @('machine', $env:COMPUTERNAME), @('ownerKey', $OwnerKey), @('userName', $UserName), @('toolVersion', $ToolVersion),
+                 @('pid', [string]$PID), @('pendingCount', [string]$pendingN), @('startedUtc', $script:StartedUtc))
+        if ($script:HbJob -and $state -ne 'idle' -and $state -ne 'stopped') { $kvs += ,@('jobId', [string]$script:HbJob.id); $kvs += ,@('jobDesc', [string]$script:HbJob.desc); $kvs += ,@('jobSinceUtc', [string]$script:HbJob.since) }
+        foreach ($kv in $kvs) {
+            $e = $doc.CreateElement($kv[0]); $e.InnerText = [string]$kv[1]; $root.AppendChild($e) | Out-Null
         }
         Save-Xml $doc (Join-Path $UserRoot 'heartbeat.xml')
     } catch { Write-Host "heartbeat 寫入失敗：$($_.Exception.Message)" -ForegroundColor Yellow }
+    $script:LastHb = Get-Date
+}
+$script:StartedUtc = [DateTime]::UtcNow.ToString('o')
+# 執行中的工作每隔 heartbeatSeconds 才真的寫一次（各步驟都會呼叫，不用自己算時間）
+function Touch-Heartbeat([string]$state = 'busy') {
+    if (((Get-Date) - $script:LastHb).TotalSeconds -ge $HeartbeatSeconds) { Write-Heartbeat $state }
 }
 function Update-Job([string]$id, [string]$state, [string]$phase, [string]$error) {
     $path = Join-Path (Join-Path $UserRoot 'jobs') "$id.xml"
@@ -104,14 +149,40 @@ function Update-Job([string]$id, [string]$state, [string]$phase, [string]$error)
     $now = [DateTime]::UtcNow.ToString('o')
     $doc.job.updatedUtc = $now
     # 網頁的「排程工作」窗格要算開始 / 完成時間與花費：第一次變成 running 時記 startedUtc，完成或失敗時記 finishedUtc
-    if ($state -eq 'running') { Set-JobStamp $doc 'startedUtc' $now $false }
+    if ($state -eq 'running') { Set-JobStamp $doc 'startedUtc' $now $false; Set-JobStamp $doc 'workerMachine' $env:COMPUTERNAME $true }
     elseif ($state -eq 'completed' -or $state -eq 'failed') { Set-JobStamp $doc 'finishedUtc' $now $true }
     Save-Xml $doc $path
+    if ($state -eq 'running') { Touch-Heartbeat 'busy' }
+}
+# 暫時性失敗 → 放回佇列：state 回 queued、記第幾次重試與「不早於」時刻；pending ticket 的時間戳直接用那個時刻，
+# Claim-Job 看到時間戳還沒到就跳過（網頁建的 ticket 時間戳一定是過去）
+function Requeue-Job([string]$id, [int]$attempt, [string]$reason) {
+    $path = Join-Path (Join-Path $UserRoot 'jobs') "$id.xml"
+    [xml]$doc = Get-Content $path -Encoding UTF8
+    $when = [DateTime]::UtcNow.AddSeconds($RetryDelay)
+    $doc.job.state = 'queued'
+    $doc.job.phase = "暫時性失敗，$RetryDelay 秒後自動重試（第 $attempt 次重試，最多 $($RetryMax - 1) 次）：$reason"
+    $doc.job.error = ''
+    $doc.job.updatedUtc = [DateTime]::UtcNow.ToString('o')
+    Set-JobStamp $doc 'retryCount' ([string]$attempt) $true
+    Set-JobStamp $doc 'notBeforeUtc' ($when.ToString('o')) $true
+    Save-Xml $doc $path
+    $ticket = $when.ToString('yyyyMMddHHmmssfffffff') + "-$id.ticket"
+    New-Item -ItemType File -Force -Path (Join-Path (Join-Path $UserRoot 'pending') $ticket) | Out-Null
+}
+# 哪些錯誤算「暫時性」（畫面沒跟上、找不到控制項、逾時…重做一次通常就好）；iAUTO 明確拒絕（Duplicate、格式錯誤、超過有效時間、
+# 查無資料、網頁對照設定不對…）不算，重做也會一樣。沒列到的一律當非暫時性，不要無限重試
+function Test-TransientError([string]$msg) {
+    if (-not $msg) { return $false }
+    if ($msg -match '失敗：|Duplicate|格式錯誤|超過NC單有效時間|限制|不可為空|缺少必要欄位|沒有任何 action|找不到對應的延測|狀態為|無法決定|沒有符合|查詢結果沒有|下拉清單裡沒有|加錯列|設定檔沒有') { return $false }
+    if ($msg -match '^工作逾時') { return $true }
+    if ($msg -match '找不到 iAUTO|還在排隊|找不到.*(按鈕|功能表|表格|儲存格|選項)|等不到|不在畫面上|無法點擊|無法點選|無法雙擊|無法用鍵盤|沒有回到第一頁|回不到第一頁|沒有開出|欄位無法設定為|勾不起來|無法在查詢結果選到|表格沒有新增列|RESET 之後') { return $true }
+    return $false
 }
 # ---------- 測項排程時刻快取（sched_cache.json）----------
 # 延測的 QUERY 結果有每個測項的 SCHSTARTDATE / SCHSTARTTIME；加測決定 Life Time 要知道這個時刻，所以每次查詢都記下來，
 # key = EQPID|MONITOR NAME，值 = 日期、時刻、記錄時間（超過 3 天的不用）
-function Get-SchedCachePath { return (Join-Path $UserRoot 'sched_cache.json') }
+function Get-SchedCachePath { return (Get-SharedFile 'sched_cache.json') }
 function Load-SchedCache {
     $h = @{}
     try {
@@ -144,7 +215,7 @@ function Save-SchedCache($headers, $rows) {
         [void]$sb.Append('"' + $k.Replace('\', '\\').Replace('"', '\"') + '":{"d":"' + [string]$v.d + '","t":"' + [string]$v.t + '","at":"' + [string]$v.at + '"}')
     }
     [void]$sb.Append('}')
-    [System.IO.File]::WriteAllText((Get-SchedCachePath), $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+    try { Write-TextAtomic (Get-SchedCachePath) $sb.ToString() } catch { Log "寫入 sched_cache.json 失敗（忽略）：$($_.Exception.Message)" 'Yellow'; return }
     Log "已記下 $n 個測項的排程時刻（加測決定 Life Time 用）" 'Gray'
 }
 # 回傳測項的排程時刻 [DateTime]，沒有或太舊回 $null
@@ -170,15 +241,58 @@ $script:CurrentJobId = ''
 function Get-CancelFlagPath([string]$id) { return (Join-Path (Join-Path $UserRoot 'cancel') "$id.cancel") }
 function Test-CancelRequested([string]$id) { if (-not $id) { return $false }; return (Test-Path (Get-CancelFlagPath $id)) }
 function Clear-CancelFlag([string]$id) { if ($id) { Remove-Item (Get-CancelFlagPath $id) -Force -ErrorAction SilentlyContinue } }
+# 工作逾時：Run-Job 開始時記 JobStart；按 SUBMIT 之前的每個檢查點比一下時間，超過 jobTimeoutSeconds 就丟出固定開頭的訊息。
+# 按了 SUBMIT（SubmitStarted）之後不再逾時：NC 可能已經建立，中途放棄反而不知道結果
+$script:JobStart = $null
+$script:SubmitStarted = $false
+$script:TimeoutMsg = "工作逾時：超過 $JobTimeout 秒還沒做到 SUBMIT"
+function Check-Timeout {
+    if ($script:JobStart -and $JobTimeout -gt 0 -and -not $script:SubmitStarted) {
+        if (((Get-Date) - $script:JobStart).TotalSeconds -gt $JobTimeout) { throw $script:TimeoutMsg }
+    }
+}
 function Check-Cancel {
+    Check-Timeout
+    Touch-Heartbeat 'busy'
     if (Test-CancelRequested $script:CurrentJobId) { throw $script:CancelMsg }
+}
+# 把 iAUTO 畫面清回第一頁（第二頁 CANCEL → RESET）；中止 / 逾時 / 自動重排前用。回傳 $null = 成功，否則是錯誤說明
+function Clear-IautoScreen([string]$why) {
+    try {
+        $w = Find-MainWindow
+        if (-not $w) { Log '找不到 iAUTO 視窗，無法清畫面' 'Yellow'; return '找不到 iAUTO 視窗，無法清畫面' }
+        $formOpen = $false
+        try { $formOpen = ($null -ne (Find-Control $w 'BTN_ADD_ACTION')) -or ($null -ne (Find-Control $w 'BTN_APPLY')) } catch { $formOpen = $true }
+        if ($formOpen) { Recover-ToFirstPage $w; Log "已清回第一頁（$why）" } else { Log '表單還沒開啟，不用清畫面' }
+        return $null
+    } catch {
+        Log "清畫面失敗：$($_.Exception.Message)（請手動在 iAUTO 按 CANCEL / RESET）" 'Yellow'
+        return ('清畫面失敗：' + $_.Exception.Message + '（請手動在 iAUTO 按 CANCEL / RESET）')
+    }
+}
+# 閒置時每 12 小時清一次超過 keepDays 的 logs\ images\ jobs\（網頁的排程工作窗格最多只看 21 天）
+$script:LastPrune = [DateTime]::MinValue
+function Remove-OldFiles {
+    if ($KeepDays -le 0) { return }
+    if (((Get-Date) - $script:LastPrune).TotalHours -lt 12) { return }
+    $script:LastPrune = Get-Date
+    $cut = (Get-Date).AddDays(-$KeepDays); $n = 0
+    foreach ($spec in @(@('logs', '*.txt'), @('images', '*.png'), @('jobs', '*.xml'))) {
+        foreach ($f in Get-ChildItem (Join-Path $UserRoot $spec[0]) -Filter $spec[1] -ErrorAction SilentlyContinue) {
+            if ($f.LastWriteTime -lt $cut) { try { Remove-Item $f.FullName -Force -ErrorAction Stop; $n++ } catch { } }
+        }
+    }
+    if ($n -gt 0) { Log "已清掉 $n 個超過 $KeepDays 天的紀錄 / 截圖 / 工作檔" 'Gray' }
 }
 function Claim-Job {
     $pending = Join-Path $UserRoot 'pending'
     $tickets = Get-ChildItem -Path $pending -Filter '*.ticket' -ErrorAction SilentlyContinue | Sort-Object Name
+    $nowStamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfffffff')
     foreach ($t in $tickets) {
-        if ($t.Name -notmatch '^\d{21}-([a-f0-9]{32})\.ticket$') { continue }
-        $id = $Matches[1]
+        if ($t.Name -notmatch '^(\d{21})-([a-f0-9]{32})\.ticket$') { continue }
+        # 自動重排的 ticket 時間戳是「不早於」時刻（UTC），還沒到就先跳過
+        if ([string]::CompareOrdinal($Matches[1], $nowStamp) -gt 0) { continue }
+        $id = $Matches[2]
         $dest = Join-Path (Join-Path $UserRoot 'running') $t.Name
         try { Move-Item $t.FullName $dest -ErrorAction Stop } catch { continue }
         $jobPath = Join-Path (Join-Path $UserRoot 'jobs') "$id.xml"
@@ -343,6 +457,7 @@ function Find-PopupItem($win, [string]$name, [int]$waitMs = 2500, $anchor = $nul
 function Wait-ComboAccepts($root, $el, [string]$field, [string]$value, [int]$maxSec) {
     $t0 = Get-Date; $n = 0
     while ($true) {
+        Check-Timeout
         $n++
         $st = $(if ($n % 2 -eq 1) { 'openTypeTab' } else { 'typeTab' })
         try {
@@ -373,7 +488,7 @@ function Open-ComboPopup($root, $el) {
 }
 # 每個欄位各自記住成功的填法（第一頁 typeTab、第二頁 typeList…），存在使用者佇列的 strategy.json，重啟還在
 $script:StrategyVersion = '2'
-function Get-StrategyFile { return (Join-Path $UserRoot 'strategy.json') }
+function Get-StrategyFile { return (Get-SharedFile 'strategy.json') }
 function Load-FieldStrategy {
     $script:FieldStrategy = @{}
     try {
@@ -398,7 +513,7 @@ function Save-FieldStrategy([string]$field, [string]$st) {
         $o = New-Object PSObject
         $o | Add-Member -NotePropertyName '_v' -NotePropertyValue $script:StrategyVersion
         foreach ($k in ($script:FieldStrategy.Keys | Sort-Object)) { $o | Add-Member -NotePropertyName $k -NotePropertyValue $script:FieldStrategy[$k] }
-        [IO.File]::WriteAllText((Get-StrategyFile), ($o | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
+        Write-TextAtomic (Get-StrategyFile) ($o | ConvertTo-Json)
     } catch { Log "寫入 strategy.json 失敗（忽略）：$($_.Exception.Message)" 'Yellow' }
 }
 # 診斷：下拉鈕按下後把同程序的其他視窗、以及主視窗內所有 List / ListItem / Popup 類型的控制項印進 log
@@ -890,6 +1005,7 @@ function Select-Radio($root, [string]$name) {
 function Wait-Control($scope, [string]$field, [int]$seconds, [bool]$present = $true) {
     $until = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $until) {
+        Check-Timeout
         $el = $null
         try { $el = Find-Control $scope $field; if ($el -and $el.Current.IsOffscreen) { $el = $null } } catch { $el = $null }
         if ($present -and $el) { return $el }
@@ -1761,10 +1877,15 @@ function Run-Job($claim) {
     $id = $claim.Id; $job = $claim.Xml.job
     $script:LogFile = Join-Path (Join-Path $UserRoot 'logs') "$id.txt"
     $script:CurrentJobId = $id
+    $script:JobStart = Get-Date; $script:SubmitStarted = $false
     $data = Get-JobFields $claim.Xml
     $F = $data.Fields; $acts = $data.Actions
     $action = $job.action
-    Log "開始工作 $id：$action $($job.machine) / $($job.item) / $($job.date)" 'Cyan'
+    $script:HbJob = @{ id = $id; desc = ($(if ($action -eq 'adhoc') { '加測' } else { '延測' }) + " $($job.machine) / $($job.item) / $($job.date)"); since = [DateTime]::UtcNow.ToString('o') }
+    Write-Heartbeat 'busy'
+    $retryNo = 0; try { $retryNo = [int][string]$job.retryCount } catch { }
+    Log ("開始工作 $id：$action $($job.machine) / $($job.item) / $($job.date)" + $(if ($retryNo -gt 0) { "（第 $retryNo 次自動重試）" } else { '' })) 'Cyan'
+    if ($JobTimeout -gt 0) { Log "逾時上限 $JobTimeout 秒（SUBMIT 之前）" 'Gray' }
     $script:PickedNames = @()
     # 先把網頁送來的欄位印出來，缺必要欄位就直接失敗（不要按 NEW 之後才被 iAUTO 擋「Area不可為空值」）
     Log ('工作欄位：' + (($F.Keys | Sort-Object | ForEach-Object { "$_=$($F[$_])" }) -join ' | '))
@@ -1793,6 +1914,8 @@ function Run-Job($claim) {
             if (-not (Test-Path $refPath)) { throw "找不到對應的延測工作 $ref，無法決定加測的 PORT（MONITOR NAME $mon）" }
             [xml]$refJob = Get-Content $refPath -Encoding UTF8
             $st = [string]$refJob.job.state
+            # 延測被自動重排（還在排隊 / 執行中）→ 這筆加測也當暫時性失敗重排，等延測重試完再做
+            if ($st -eq 'queued' -or $st -eq 'running') { throw "延測工作 $ref 還在排隊 / 執行中（$st：$($refJob.job.phase)），等它完成後再做加測" }
             if ($st -ne 'completed') { throw "延測工作 $ref 狀態為 $st（$($refJob.job.phase) $($refJob.job.error)），加測的 PORT 無法決定，這筆加測不執行；延測成功後請在網頁重送加測" }
         } else {
             $best = $null; $bestT = [DateTime]::MinValue
@@ -1848,6 +1971,16 @@ function Run-Job($claim) {
     Log "階段設定：$stage" 'Gray'
     $menuPath = if ($action -eq 'adhoc') { $App.menu.adhoc } else { $App.menu.extend }
     $formRx = if ($action -eq 'adhoc') { $App.formTitleRegex.adhoc } else { $App.formTitleRegex.extend }
+    # 上一筆失敗 / 中止可能把第二頁留在畫面上：先 CANCEL 回第一頁（含 RESET）再開功能表，不然功能表切不過去、欄位也填不進
+    if (-not $DryRun) {
+        $stale = $null
+        try { $stale = Find-Control $win 'BTN_APPLY'; if ($stale -and $stale.Current.IsOffscreen) { $stale = $null } } catch { $stale = $null }
+        if ($stale) {
+            Log '畫面上還留著上一筆的第二頁，先 CANCEL 回第一頁' 'Yellow'
+            Update-Job $id 'running' '清掉上一筆殘留的畫面（第二頁 CANCEL / RESET）' ''
+            Recover-ToFirstPage $win
+        }
+    }
     Update-Job $id 'running' "開啟功能表 $menuPath" ''
     Open-Menu $win $menuPath
     $form = Wait-Form $win $formRx 15
@@ -2032,7 +2165,7 @@ function Run-Job($claim) {
         break
       } catch {
         $msg = $_.Exception.Message
-        if ($msg -eq $script:CancelMsg) { throw }
+        if ($msg -eq $script:CancelMsg -or $msg -eq $script:TimeoutMsg) { throw }
         # 被擋「超過NC單有效時間」：Life Time 只能一天，只有「排程日前一天起」和「排程日當天起」兩種可能，換成另一種再做一次
         $rs = ''; $re = ''
         if ($action -eq 'adhoc' -and $msg -match $lifeRx -and $lifeDay0) {
@@ -2067,6 +2200,8 @@ function Run-Job($claim) {
     if (-not $submit) { throw '找不到 SUBMIT 按鈕' }
     Log 'SUBMIT'
     $script:ShotPath = $shot      # 結果視窗關掉前先截圖到這裡
+    # 從這裡起不再逾時、也不自動重排：NC 可能已建立，重做會變成 Duplicate 或重複建單
+    $script:SubmitStarted = $true
     Invoke-Element $submit
     Start-Sleep -Milliseconds 800
     $result = Wait-ResultDialog $win
@@ -2083,56 +2218,70 @@ function Run-Job($claim) {
 
 # ---------- 主迴圈 ----------
 Log "NPW iAUTO 背景工具 $ToolVersion 啟動：使用者 $UserName（$($OwnerKey.Substring(0,8))…）佇列 $UserRoot" 'Green'
+Log ("逾時 " + $(if ($JobTimeout -gt 0) { "$JobTimeout 秒" } else { '不限' }) + "；暫時性失敗最多做 $RetryMax 次（間隔 $RetryDelay 秒）；保留 $KeepDays 天；共用資料夾 $SharedRoot") 'Gray'
 if ($DryRun) { Log 'DryRun 模式：只找控制項與填表，不按 SUBMIT' 'Yellow' }
 Load-FieldStrategy
 if ($script:FieldStrategy.Count -gt 0) { Log ('已記住的欄位填法：' + (($script:FieldStrategy.Keys | Sort-Object | ForEach-Object { "$_=$($script:FieldStrategy[$_])" }) -join ' | ')) 'Gray' }
 # 上次中斷留下的 running ticket → 標記失敗
 foreach ($t in Get-ChildItem (Join-Path $UserRoot 'running') -Filter '*.ticket' -ErrorAction SilentlyContinue) {
-    if ($t.Name -match '-([a-f0-9]{32})\.ticket$') { try { Update-Job $Matches[1] 'failed' '上次執行中斷' '背景工具重新啟動，未自動重跑' } catch { } }
+    # 中斷在 SUBMIT 前後不得而知（NC 可能已建立），所以不自動重跑，請在網頁重送
+    if ($t.Name -match '-([a-f0-9]{32})\.ticket$') { try { Update-Job $Matches[1] 'failed' '上次執行中斷' '背景工具重新啟動，未自動重跑（無法確認上次是否已 SUBMIT）；請在網頁確認 iAUTO 後重送' } catch { } }
     Remove-Item $t.FullName -Force
 }
-$lastHb = [DateTime]::MinValue
 try {
     while ($true) {
-        if (((Get-Date) - $lastHb).TotalSeconds -ge $HeartbeatSeconds) { Write-Heartbeat 'idle'; $lastHb = Get-Date }
+        if (((Get-Date) - $script:LastHb).TotalSeconds -ge $HeartbeatSeconds) { Write-Heartbeat 'idle' }
         $claim = Claim-Job
         if ($claim) {
-            Write-Heartbeat 'busy'
-            $ok = $false; $msg = ''; $cancelled = $false
+            $ok = $false; $msg = ''; $cancelled = $false; $requeueNo = 0
             try {
                 $res = Run-Job $claim
                 $ok = $res.Ok; $msg = $res.Message
             } catch {
                 $msg = $_.Exception.Message
+                # 逾時 / 中止 / 清畫面都不要再被 Check-Timeout、Check-Cancel 打斷
+                $script:JobStart = $null
                 if ($msg -eq $script:CancelMsg) {
                     # 網頁按了「中止」：把 iAUTO 畫面清回第一頁（第二頁 CANCEL → RESET），不送出任何東西
                     $cancelled = $true
                     # 先把旗標拿掉，清畫面時才不會又被 Check-Cancel 打斷
                     Clear-CancelFlag $claim.Id; $script:CurrentJobId = ''
                     Log '使用者從網頁中止這筆工作，清掉 iAUTO 畫面（第二頁 CANCEL / 第一頁 RESET）' 'Yellow'
-                    try {
-                        $w = Find-MainWindow
-                        $formOpen = $false
-                        if ($w) { try { $formOpen = ($null -ne (Find-Control $w 'BTN_ADD_ACTION')) -or ($null -ne (Find-Control $w 'BTN_APPLY')) } catch { $formOpen = $true } }
-                        if ($formOpen) { Recover-ToFirstPage $w; Log '已清回第一頁' } else { Log '表單還沒開啟，不用清畫面' }
+                    $ce = Clear-IautoScreen '使用者中止'
+                    if ($ce) { $msg = $msg + '；' + $ce }
+                } else {
+                    Log "工作失敗：$msg" 'Red'
+                    $timedOut = ($msg -eq $script:TimeoutMsg)
+                    # 暫時性失敗且還沒按 SUBMIT → 清畫面後放回佇列，$RetryDelay 秒後再做（最多 $RetryMax 次）
+                    if (-not $script:SubmitStarted -and (Test-TransientError $msg)) {
+                        $prev = 0; try { $prev = [int][string]$claim.Xml.job.retryCount } catch { }
+                        if ($prev + 1 -lt $RetryMax) { $requeueNo = $prev + 1 }
+                        elseif ($RetryMax -gt 1) { Log "已自動重試 $prev 次仍失敗，不再重排" 'Yellow'; $msg = $msg + "（已自動重試 $prev 次）" }
                     }
-                    catch { Log "清畫面失敗：$($_.Exception.Message)（請手動在 iAUTO 按 CANCEL / RESET）" 'Yellow'; $msg = $msg + '；清畫面失敗：' + $_.Exception.Message + '（請手動在 iAUTO 按 CANCEL / RESET）' }
-                } else { Log "工作失敗：$msg" 'Red' }
+                    if ($timedOut -or $requeueNo -gt 0) {
+                        $script:CurrentJobId = ''
+                        $ce = Clear-IautoScreen $(if ($timedOut) { '逾時' } else { '自動重排前' })
+                        if ($ce -and $requeueNo -gt 0) { Log '畫面清不乾淨，不自動重排（下一筆開始前會再清一次）' 'Yellow'; $msg = $msg + '；' + $ce; $requeueNo = 0 }
+                        elseif ($ce) { $msg = $msg + '；' + $ce }
+                    }
+                }
                 try { $w = Find-MainWindow; if ($w) { Save-Screenshot $w (Join-Path (Join-Path $UserRoot 'images') "$($claim.Id).png") } } catch { }
             }
             try {
                 if ($ok) { Update-Job $claim.Id 'completed' ('完成：' + $msg) '' ; Log "工作完成 $($claim.Id)" 'Green' }
                 elseif ($cancelled) { Update-Job $claim.Id 'failed' '已由使用者中止' $msg; Log "工作已中止 $($claim.Id)" 'Yellow' }
+                elseif ($requeueNo -gt 0) { Requeue-Job $claim.Id $requeueNo $msg; Log "暫時性失敗，$RetryDelay 秒後自動重試（第 $requeueNo 次）$($claim.Id)" 'Yellow' }
                 else { Update-Job $claim.Id 'failed' '執行失敗' $msg }
             } catch { Log "回寫狀態失敗：$($_.Exception.Message)" 'Red' }
             Clear-CancelFlag $claim.Id
-            $script:CurrentJobId = ''
+            $script:CurrentJobId = ''; $script:JobStart = $null; $script:SubmitStarted = $false; $script:HbJob = $null
             if ($script:CapsLockRestore) { try { if (Set-CapsLock $true) { Log 'Caps Lock 還原為開啟' } } catch { }; $script:CapsLockRestore = $false }
             Remove-Item $claim.Ticket -Force -ErrorAction SilentlyContinue
             $script:LogFile = $null
-            Write-Heartbeat 'idle'; $lastHb = Get-Date
+            Write-Heartbeat 'idle'
             if ($Once) { break }
         } else {
+            Remove-OldFiles
             Start-Sleep -Seconds $PollSeconds
         }
     }

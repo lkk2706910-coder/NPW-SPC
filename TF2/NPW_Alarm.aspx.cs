@@ -158,6 +158,7 @@ public partial class NPW_Alarm : Page
                     else if (string.Equals(opStr, "iautostatus", StringComparison.OrdinalIgnoreCase)) HandleIautoStatus();
                     else if (string.Equals(opStr, "iautojobs", StringComparison.OrdinalIgnoreCase)) HandleIautoJobs();
                     else if (string.Equals(opStr, "iautohealth", StringComparison.OrdinalIgnoreCase)) HandleIautoHealth();
+                    else if (string.Equals(opStr, "iautoworkers", StringComparison.OrdinalIgnoreCase)) HandleIautoWorkers();
                     else if (string.Equals(opStr, "iautolog", StringComparison.OrdinalIgnoreCase)) HandleIautoLog();
                     else if (string.Equals(opStr, "iautocancel", StringComparison.OrdinalIgnoreCase)) HandleIautoCancel();
                     else { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"unknown op\"}"); }
@@ -200,6 +201,7 @@ public partial class NPW_Alarm : Page
     //   GET      ?op=iautostatus&user=&id=     one job
     //   GET      ?op=iautojobs&user=[&days=]   recent jobs of that user
     //   GET      ?op=iautohealth&user=         worker heartbeat
+    //   GET      ?op=iautoworkers              every user's worker heartbeat (overview pane)
     //   GET      ?op=iautolog&user=&id=        worker log text (JSON)
     //   GET      ?op=iautoimage&user=&id=      screenshot PNG
     //   POST     ?op=iautocancel  body JSON    { user, id }  (only while queued)
@@ -272,8 +274,10 @@ public partial class NPW_Alarm : Page
             { "machine", XmlText(r, "machine") }, { "item", XmlText(r, "item") }, { "date", XmlText(r, "date") },
             { "state", XmlText(r, "state") }, { "phase", XmlText(r, "phase") }, { "error", XmlText(r, "error") },
             { "createdUtc", XmlText(r, "createdUtc") }, { "updatedUtc", XmlText(r, "updatedUtc") },
-            // written by the worker: startedUtc when it first marks the job running, finishedUtc on completed / failed
+            // written by the worker: startedUtc when it first marks the job running, finishedUtc on completed / failed,
+            // retryCount / notBeforeUtc when a transient failure put the job back into the queue, workerMachine = PC that ran it
             { "startedUtc", XmlText(r, "startedUtc") }, { "finishedUtc", XmlText(r, "finishedUtc") },
+            { "retryCount", XmlText(r, "retryCount") }, { "notBeforeUtc", XmlText(r, "notBeforeUtc") }, { "workerMachine", XmlText(r, "workerMachine") },
             { "fields", fields }, { "actions", actions }
         };
     }
@@ -449,6 +453,44 @@ public partial class NPW_Alarm : Page
         }
         catch (Exception ex) { info["error"] = ex.Message; }
         Response.Write(new JavaScriptSerializer().Serialize(info));
+    }
+
+    // Overview of every user's worker: one row per users\<ownerKey>\heartbeat.xml. The worker writes the heartbeat
+    // every few seconds (also while running a job, with jobId / jobDesc / jobSinceUtc); online = not stopped and younger than 30 s.
+    private void HandleIautoWorkers()
+    {
+        var list = new List<object>();
+        string usersDir = Path.Combine(IautoQueueRoot(), "users");
+        if (Directory.Exists(usersDir))
+        {
+            foreach (string dir in Directory.GetDirectories(usersDir))
+            {
+                try
+                {
+                    string hb = Path.Combine(dir, "heartbeat.xml");
+                    if (!File.Exists(hb)) continue;
+                    var doc = new System.Xml.XmlDocument();
+                    using (var fs = new FileStream(hb, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
+                    var r = doc.DocumentElement;
+                    var w = new Dictionary<string, object>();
+                    foreach (string k in new[] { "userName", "machine", "toolVersion", "state", "updatedUtc", "startedUtc", "jobId", "jobDesc", "jobSinceUtc", "pendingCount" }) w[k] = XmlText(r, k);
+                    double age = -1;
+                    try
+                    {
+                        DateTime t = DateTime.Parse(XmlText(r, "updatedUtc"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
+                        age = Math.Round((DateTime.UtcNow - t.ToUniversalTime()).TotalSeconds, 1);
+                    }
+                    catch { }
+                    w["ageSeconds"] = age;
+                    w["online"] = XmlText(r, "state") != "stopped" && age >= 0 && age < 30;
+                    // tickets waiting right now (the count inside the heartbeat can be a few seconds old)
+                    try { string pd = Path.Combine(dir, "pending"); w["pending"] = Directory.Exists(pd) ? Directory.GetFiles(pd, "*.ticket").Length : 0; } catch { w["pending"] = -1; }
+                    list.Add(w);
+                }
+                catch { }
+            }
+        }
+        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "workers", list }, { "serverUtc", DateTime.UtcNow.ToString("o") } }));
     }
 
     private string IautoJobPath(out string root)

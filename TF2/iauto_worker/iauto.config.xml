@@ -6,6 +6,8 @@
               這裡填從「使用者電腦」看得到的 UNC 路徑）
   userName  : 網頁上輸入的「使用者名字」（作業區勾選用的 npw.user）。留空 = Windows 登入帳號。
               兩邊必須一致，工具只處理自己名字的佇列。
+  jobTimeoutSeconds / retry / keepDays : 逾時、暫時性失敗自動重排、舊檔保留天數（見下方各項說明）。
+              欄位填法記憶 strategy.json 與測項排程時刻 sched_cache.json 放在 <queueRoot>\shared\，所有使用者共用。
   windowTitleRegex : iAUTO 主視窗標題（Regex）。
   menu      : 功能表路徑，用 | 分隔（Full Auto → NPW Customization 延測 / 加測）。
   controls  : 每個表單欄位怎麼找到控制項。先用 Inspect-IautoUi.ps1 把 iAUTO 的控制項清單印出來，
@@ -37,7 +39,13 @@
   <userName></userName>
   <pollSeconds>2</pollSeconds>
   <heartbeatSeconds>5</heartbeatSeconds>
-  <jobTimeoutSeconds>180</jobTimeoutSeconds>
+  <!-- 一筆工作做到 SUBMIT 之前最多幾秒；超過就清畫面、當暫時性失敗重排（0 = 不限制） -->
+  <jobTimeoutSeconds>300</jobTimeoutSeconds>
+  <!-- 暫時性失敗（找不到視窗 / 按鈕、等不到畫面、逾時）自動重排：同一筆最多做 maxAttempts 次（含第一次），delaySeconds 秒後再做；
+       iAUTO 明確拒絕（Duplicate、格式錯誤、超過有效時間…）不會重試。按過 SUBMIT 之後也不會重試 -->
+  <retry maxAttempts="2" delaySeconds="60" />
+  <!-- logs\ images\ jobs\ 保留天數，閒置時自動清理（0 = 不清理） -->
+  <keepDays>30</keepDays>
   <screenshotFull>false</screenshotFull>
 
   <app>
