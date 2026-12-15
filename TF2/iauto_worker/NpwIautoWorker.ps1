@@ -1,7 +1,8 @@
 ﻿#   NPW iAUTO 背景工具（個人版）
 #   ---------------------------
-#   在使用者自己的電腦上執行：監看共用佇列中自己的工作，於已登入的 iAUTO User Interface 視窗
-#   用 UI Automation 開啟 Full Auto → NPW Customization 延測 / 加測、填表、SUBMIT、擷取畫面、回寫結果。
+#   在使用者自己的電腦上執行：向網頁（webUrl）領自己的工作，於已登入的 iAUTO User Interface 視窗
+#   用 UI Automation 開啟 Full Auto → NPW Customization 延測 / 加測、填表、SUBMIT、擷取畫面、回報結果。
+#   2.0 起所有讀寫都走網頁的 ?op=iauto… API，工具不碰共用資料夾，使用者不需要任何資料夾權限。
 #
 #   用法（必須 STA）：
 #     powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1
@@ -24,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '1.1'
+$ToolVersion = '2.0'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -56,7 +57,16 @@ function Set-CapsLock([bool]$on) {
 
 # ---------- 設定 ----------
 [xml]$Cfg = Get-Content -Path $ConfigPath -Encoding UTF8
-$QueueRoot = $Cfg.config.queueRoot.Trim()
+# 網頁網址（NPW_Alarm.aspx）：工具的所有讀寫都經由它的 ?op=iauto… 端點。從網頁「下載背景工具」拿到的設定檔已自動填好
+$WebUrl = ''
+try { $WebUrl = ([string]$Cfg.config.webUrl).Trim() } catch { }
+if (-not $WebUrl) { Write-Host '設定檔缺少 webUrl（網頁 NPW_Alarm.aspx 的網址，例如 http://主機/TF2/NPW_Alarm.aspx）。從網頁「下載背景工具」拿到的設定檔會自動填好。' -ForegroundColor Red; exit 2 }
+if ($WebUrl -notmatch '^https?://') { Write-Host "webUrl 必須是 http:// 或 https:// 開頭：$WebUrl" -ForegroundColor Red; exit 2 }
+$WebUrl = $WebUrl -replace '[?#].*$', ''
+$WebTimeout = 30
+# https 的網站需要 TLS 1.2（PowerShell 5.1 預設可能只開 TLS 1.0）
+if ($WebUrl -match '^https://') { try { [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12 } catch { } }
+try { if (([string]$Cfg.config.queueRoot).Trim()) { Write-Host 'queueRoot 已不再使用（2.0 起改走網頁 API，共用資料夾只有網站會寫），可從設定檔刪掉' -ForegroundColor Gray } } catch { }
 $UserName  = $Cfg.config.userName.Trim()
 if (-not $UserName) { $UserName = $env:USERNAME }
 $PollSeconds = [int]$Cfg.config.pollSeconds
@@ -85,96 +95,106 @@ try { $im = [string]$Cfg.config.inputMode; if ($im) { $InputMode = $im.Trim().To
 $Background = ($InputMode -eq 'background')
 $App = $Cfg.config.app
 
-function Get-OwnerKey([string]$name) {
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($name.Trim().ToUpperInvariant()))
-    return ([BitConverter]::ToString($bytes)).Replace('-', '')
+# ---------- 網頁 API ----------
+# 每個呼叫都帶 user（網站有 Windows 驗證時以登入帳號為準）。失敗時 Invoke-RestMethod 會丟例外，Web-ErrorText 把網站回的 error 接在訊息後面
+function Web-Url([string]$op, [hashtable]$query) {
+    $u = $WebUrl + '?op=' + $op + '&user=' + [Uri]::EscapeDataString($UserName)
+    if ($query) { foreach ($k in $query.Keys) { $u += '&' + $k + '=' + [Uri]::EscapeDataString([string]$query[$k]) } }
+    return $u
 }
-$OwnerKey = Get-OwnerKey $UserName
-$UserRoot = Join-Path (Join-Path $QueueRoot 'users') $OwnerKey
-foreach ($d in @('', 'jobs', 'pending', 'running', 'images', 'logs')) { New-Item -ItemType Directory -Force -Path (Join-Path $UserRoot $d) | Out-Null }
-# 所有使用者共用的資料（欄位填法記憶 strategy.json、測項排程時刻 sched_cache.json）：新電腦不用從頭學；建不出來就退回自己的資料夾
-$SharedRoot = Join-Path $QueueRoot 'shared'
-try { New-Item -ItemType Directory -Force -Path $SharedRoot -ErrorAction Stop | Out-Null } catch { $SharedRoot = $UserRoot }
-# 共用檔案路徑：共用資料夾還沒有、但自己資料夾有舊檔時先搬過去（沿用已學到的內容）
-function Get-SharedFile([string]$name) {
-    $shared = Join-Path $SharedRoot $name
-    $mine = Join-Path $UserRoot $name
-    if ($SharedRoot -ne $UserRoot -and -not (Test-Path $shared) -and (Test-Path $mine)) { try { Copy-Item $mine $shared -ErrorAction Stop } catch { } }
-    return $shared
+function Web-Get([string]$op, [hashtable]$query) {
+    return Invoke-RestMethod -Uri (Web-Url $op $query) -Method Get -UseDefaultCredentials -TimeoutSec $WebTimeout -Headers @{ 'Cache-Control' = 'no-cache' }
 }
-# 整檔改寫時先寫暫存檔再換名，別台電腦同時在讀才不會讀到半截
-function Write-TextAtomic([string]$path, [string]$text) {
-    $tmp = "$path." + [Guid]::NewGuid().ToString('N') + '.tmp'
-    [System.IO.File]::WriteAllText($tmp, $text, (New-Object System.Text.UTF8Encoding($false)))
-    Move-Item $tmp $path -Force
+function Web-Post([string]$op, [hashtable]$body, [hashtable]$query) {
+    if (-not $body) { $body = @{} }
+    $body['user'] = $UserName
+    $json = $body | ConvertTo-Json -Compress -Depth 5
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)   # 用 byte[] 送，PowerShell 5.1 才不會把中文照 ANSI 編碼
+    return Invoke-RestMethod -Uri (Web-Url $op $query) -Method Post -Body $bytes -ContentType 'application/json; charset=utf-8' -UseDefaultCredentials -TimeoutSec $WebTimeout
 }
+function Web-PostFile([string]$op, [hashtable]$query, [string]$file, [string]$contentType) {
+    return Invoke-RestMethod -Uri (Web-Url $op $query) -Method Post -InFile $file -ContentType $contentType -UseDefaultCredentials -TimeoutSec $WebTimeout
+}
+function Web-ErrorText($err) {
+    $m = [string]$err.Exception.Message
+    try {
+        $resp = $err.Exception.Response
+        if ($resp) {
+            $sr = New-Object System.IO.StreamReader($resp.GetResponseStream()); $t = $sr.ReadToEnd(); $sr.Dispose()
+            if ($t) { try { $j = $t | ConvertFrom-Json; if ($j.error) { $m = $m + '：' + [string]$j.error } } catch { $m = $m + '：' + $t.Substring(0, [Math]::Min(200, $t.Length)) } }
+        }
+    } catch { }
+    return $m
+}
+# 網頁連不上時只印一次，恢復時再印一次（心跳每 5 秒、領工作每 2 秒，不然會洗版）
+$script:WebDown = $false
+function Note-WebFail([string]$what, $err) {
+    if (-not $script:WebDown) { Write-Host ('[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + "] $what 失敗：" + (Web-ErrorText $err) + "（網頁 $WebUrl；會一直重試）") -ForegroundColor Yellow; $script:WebDown = $true }
+}
+function Note-WebOk { if ($script:WebDown) { Write-Host ('[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] 網頁連線恢復') -ForegroundColor Green; $script:WebDown = $false } }
 
-$script:LogFile = $null
+# 工作紀錄：執行工作時每一行都累積起來，隔幾秒或滿 4 KB 送一次到網頁（logs\<id>.txt），工作結束再送最後一批
+$script:LogJobId = ''
+$script:LogBuf = New-Object System.Text.StringBuilder
+$script:LogFlushAt = Get-Date
+function Flush-Log {
+    $script:LogFlushAt = Get-Date
+    if (-not $script:LogJobId -or $script:LogBuf.Length -eq 0) { return }
+    $text = $script:LogBuf.ToString(); [void]$script:LogBuf.Clear()
+    try { Web-Post 'iautologappend' @{ id = $script:LogJobId; text = $text } | Out-Null }
+    catch { Write-Host ('  （工作紀錄送不到網頁：' + (Web-ErrorText $_) + '）') -ForegroundColor Yellow }
+}
 function Log([string]$msg, [string]$color = 'Gray') {
     $line = '[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $msg
     Write-Host $line -ForegroundColor $color
-    if ($script:LogFile) { Add-Content -Path $script:LogFile -Value $line -Encoding UTF8 }
+    if ($script:LogJobId) {
+        [void]$script:LogBuf.AppendLine($line)
+        if ($script:LogBuf.Length -ge 4096 -or ((Get-Date) - $script:LogFlushAt).TotalSeconds -ge 3) { Flush-Log }
+    }
 }
+# 本機截圖暫存（上傳到網頁後留著備查，2 天後自動清）
+$ShotDir = Join-Path $env:TEMP 'npw_iauto_shots'
+New-Item -ItemType Directory -Force -Path $ShotDir | Out-Null
+function Get-ShotPath([string]$id) { return (Join-Path $ShotDir "$id.png") }
 
-# ---------- 佇列檔案 ----------
-function Save-Xml([xml]$doc, [string]$path) {
-    $tmp = "$path." + [Guid]::NewGuid().ToString('N') + '.tmp'
-    $doc.Save($tmp)
-    if (Test-Path $path) { Remove-Item $path -Force }
-    Move-Item $tmp $path -Force
-}
-# 心跳：網頁以「30 秒內有心跳且 state 不是 stopped」當在線。執行工作時也要持續寫（每個步驟 / Check-Cancel 都會 Touch），
-# 不然一筆 3 分鐘的工作做到一半網頁就顯示未連線。附帶目前工作（id / 說明 / 開始時間）與排隊數給「所有背景工具」總覽看
+# ---------- 佇列（經由網頁 API）----------
+# 心跳：網頁以「30 秒內有心跳且 state 不是 stopped」當在線。執行工作時也要持續送（每個步驟 / Check-Cancel 都會 Touch），
+# 不然一筆 3 分鐘的工作做到一半網頁就顯示未連線。附帶目前工作（id / 說明 / 開始時間）給「所有背景工具」總覽看。
+# 網頁回應裡的 cancel = 使用者按了「中止」，順便記下來，不用另外查
 $script:LastHb = [DateTime]::MinValue
 $script:HbJob = $null
+$script:CancelSeen = $false
 function Write-Heartbeat([string]$state) {
     try {
-        $doc = New-Object System.Xml.XmlDocument
-        $root = $doc.CreateElement('worker'); $doc.AppendChild($root) | Out-Null
-        $pendingN = 0; try { $pendingN = @(Get-ChildItem (Join-Path $UserRoot 'pending') -Filter '*.ticket' -ErrorAction SilentlyContinue).Count } catch { }
-        $kvs = @(@('updatedUtc', [DateTime]::UtcNow.ToString('o')), @('state', $state), @('machine', $env:COMPUTERNAME), @('ownerKey', $OwnerKey), @('userName', $UserName), @('toolVersion', $ToolVersion),
-                 @('pid', [string]$PID), @('pendingCount', [string]$pendingN), @('startedUtc', $script:StartedUtc))
-        if ($script:HbJob -and $state -ne 'idle' -and $state -ne 'stopped') { $kvs += ,@('jobId', [string]$script:HbJob.id); $kvs += ,@('jobDesc', [string]$script:HbJob.desc); $kvs += ,@('jobSinceUtc', [string]$script:HbJob.since) }
-        foreach ($kv in $kvs) {
-            $e = $doc.CreateElement($kv[0]); $e.InnerText = [string]$kv[1]; $root.AppendChild($e) | Out-Null
-        }
-        Save-Xml $doc (Join-Path $UserRoot 'heartbeat.xml')
-    } catch { Write-Host "heartbeat 寫入失敗：$($_.Exception.Message)" -ForegroundColor Yellow }
+        $b = @{ state = $state; machine = $env:COMPUTERNAME; toolVersion = $ToolVersion; pid = [string]$PID; startedUtc = $script:StartedUtc }
+        if ($script:HbJob -and $state -ne 'idle' -and $state -ne 'stopped') { $b.jobId = [string]$script:HbJob.id; $b.jobDesc = [string]$script:HbJob.desc; $b.jobSinceUtc = [string]$script:HbJob.since }
+        $r = Web-Post 'iautoheartbeat' $b
+        Note-WebOk
+        if ($r -and $r.cancel -and $b.jobId -and $script:CurrentJobId -eq $b.jobId) { $script:CancelSeen = $true }
+    } catch { Note-WebFail 'heartbeat' $_ }
     $script:LastHb = Get-Date
 }
 $script:StartedUtc = [DateTime]::UtcNow.ToString('o')
-# 執行中的工作每隔 heartbeatSeconds 才真的寫一次（各步驟都會呼叫，不用自己算時間）
+# 執行中的工作每隔 heartbeatSeconds 才真的送一次（各步驟都會呼叫，不用自己算時間）
 function Touch-Heartbeat([string]$state = 'busy') {
     if (((Get-Date) - $script:LastHb).TotalSeconds -ge $HeartbeatSeconds) { Write-Heartbeat $state }
 }
+# 網站記 state / phase / error；第一次 running 記 startedUtc，完成或失敗記 finishedUtc（網頁排程工作窗格算花費時間用）
+# 進度回報（running）送不出去只記警告、不中斷工作；最後的完成 / 失敗送不出去才丟例外
 function Update-Job([string]$id, [string]$state, [string]$phase, [string]$error) {
-    $path = Join-Path (Join-Path $UserRoot 'jobs') "$id.xml"
-    [xml]$doc = Get-Content $path -Encoding UTF8
-    $doc.job.state = $state; $doc.job.phase = $phase; $doc.job.error = $error
-    $now = [DateTime]::UtcNow.ToString('o')
-    $doc.job.updatedUtc = $now
-    # 網頁的「排程工作」窗格要算開始 / 完成時間與花費：第一次變成 running 時記 startedUtc，完成或失敗時記 finishedUtc
-    if ($state -eq 'running') { Set-JobStamp $doc 'startedUtc' $now $false; Set-JobStamp $doc 'workerMachine' $env:COMPUTERNAME $true }
-    elseif ($state -eq 'completed' -or $state -eq 'failed') { Set-JobStamp $doc 'finishedUtc' $now $true }
-    Save-Xml $doc $path
+    try { Web-Post 'iautoupdate' @{ id = $id; state = $state; phase = $phase; error = $error; machine = $env:COMPUTERNAME } | Out-Null; Note-WebOk }
+    catch { if ($state -eq 'running') { Log ('進度回報失敗（忽略）：' + (Web-ErrorText $_)) 'Yellow' } else { throw ('回報結果到網頁失敗：' + (Web-ErrorText $_)) } }
     if ($state -eq 'running') { Touch-Heartbeat 'busy' }
 }
-# 暫時性失敗 → 放回佇列：state 回 queued、記第幾次重試與「不早於」時刻；pending ticket 的時間戳直接用那個時刻，
-# Claim-Job 看到時間戳還沒到就跳過（網頁建的 ticket 時間戳一定是過去）
+# 暫時性失敗 → 請網站放回佇列：state 回 queued、記第幾次重試與「不早於」時刻；網站會建一張時間戳 = 那個時刻的 ticket，到時才領得到
 function Requeue-Job([string]$id, [int]$attempt, [string]$reason) {
-    $path = Join-Path (Join-Path $UserRoot 'jobs') "$id.xml"
-    [xml]$doc = Get-Content $path -Encoding UTF8
-    $when = [DateTime]::UtcNow.AddSeconds($RetryDelay)
-    $doc.job.state = 'queued'
-    $doc.job.phase = "暫時性失敗，$RetryDelay 秒後自動重試（第 $attempt 次重試，最多 $($RetryMax - 1) 次）：$reason"
-    $doc.job.error = ''
-    $doc.job.updatedUtc = [DateTime]::UtcNow.ToString('o')
-    Set-JobStamp $doc 'retryCount' ([string]$attempt) $true
-    Set-JobStamp $doc 'notBeforeUtc' ($when.ToString('o')) $true
-    Save-Xml $doc $path
-    $ticket = $when.ToString('yyyyMMddHHmmssfffffff') + "-$id.ticket"
-    New-Item -ItemType File -Force -Path (Join-Path (Join-Path $UserRoot 'pending') $ticket) | Out-Null
+    $phase = "暫時性失敗，$RetryDelay 秒後自動重試（第 $attempt 次重試，最多 $($RetryMax - 1) 次）：$reason"
+    try { Web-Post 'iautorequeue' @{ id = $id; attempt = $attempt; delaySeconds = $RetryDelay; phase = $phase } | Out-Null }
+    catch { throw ('重排工作失敗：' + (Web-ErrorText $_)) }
+}
+# 工作結束（不論成敗）：請網站拿掉 running ticket 與中止旗標
+function Release-Job([string]$id) {
+    try { Web-Post 'iautorelease' @{ id = $id } | Out-Null } catch { Log ('釋放工作失敗：' + (Web-ErrorText $_)) 'Yellow' }
 }
 # 哪些錯誤算「暫時性」（畫面沒跟上、找不到控制項、逾時…重做一次通常就好）；iAUTO 明確拒絕（Duplicate、格式錯誤、超過有效時間、
 # 查無資料、網頁對照設定不對…）不算，重做也會一樣。沒列到的一律當非暫時性，不要無限重試
@@ -185,15 +205,23 @@ function Test-TransientError([string]$msg) {
     if ($msg -match '找不到 iAUTO|還在排隊|找不到.*(按鈕|功能表|表格|儲存格|選項)|等不到|不在畫面上|無法點擊|無法點選|無法雙擊|無法用鍵盤|沒有回到第一頁|回不到第一頁|沒有開出|欄位無法設定為|勾不起來|無法在查詢結果選到|表格沒有新增列|RESET 之後') { return $true }
     return $false
 }
+# ---------- 所有使用者共用的檔案（網站 shared\ 資料夾，經由 ?op=iautoshared）----------
+# 欄位填法記憶 strategy.json、測項排程時刻 sched_cache.json：新電腦不用從頭學
+function Get-SharedText([string]$name) {
+    try { $r = Web-Get 'iautoshared' @{ name = $name }; Note-WebOk; return [string]$r.text }
+    catch { Log ("讀取共用 $name 失敗（忽略）：" + (Web-ErrorText $_)) 'Yellow'; return '' }
+}
+function Set-SharedText([string]$name, [string]$text) {
+    Web-Post 'iautoshared' @{ name = $name; text = $text } | Out-Null
+}
 # ---------- 測項排程時刻快取（sched_cache.json）----------
 # 延測的 QUERY 結果有每個測項的 SCHSTARTDATE / SCHSTARTTIME；加測決定 Life Time 要知道這個時刻，所以每次查詢都記下來，
 # key = EQPID|MONITOR NAME，值 = 日期、時刻、記錄時間（超過 3 天的不用）
-function Get-SchedCachePath { return (Get-SharedFile 'sched_cache.json') }
 function Load-SchedCache {
     $h = @{}
     try {
-        $p = Get-SchedCachePath
-        if (Test-Path $p) { $raw = Get-Content $p -Raw -Encoding UTF8; if ($raw -and $raw.Trim()) { $obj = $raw | ConvertFrom-Json; foreach ($prop in $obj.PSObject.Properties) { $h[[string]$prop.Name] = $prop.Value } } }
+        $raw = Get-SharedText 'sched_cache.json'
+        if ($raw -and $raw.Trim()) { $obj = $raw | ConvertFrom-Json; foreach ($prop in $obj.PSObject.Properties) { $h[[string]$prop.Name] = $prop.Value } }
     } catch { }
     return $h
 }
@@ -221,7 +249,7 @@ function Save-SchedCache($headers, $rows) {
         [void]$sb.Append('"' + $k.Replace('\', '\\').Replace('"', '\"') + '":{"d":"' + [string]$v.d + '","t":"' + [string]$v.t + '","at":"' + [string]$v.at + '"}')
     }
     [void]$sb.Append('}')
-    try { Write-TextAtomic (Get-SchedCachePath) $sb.ToString() } catch { Log "寫入 sched_cache.json 失敗（忽略）：$($_.Exception.Message)" 'Yellow'; return }
+    try { Set-SharedText 'sched_cache.json' $sb.ToString() } catch { Log ('寫入 sched_cache.json 失敗（忽略）：' + (Web-ErrorText $_)) 'Yellow'; return }
     Log "已記下 $n 個測項的排程時刻（加測決定 Life Time 用）" 'Gray'
 }
 # 回傳測項的排程時刻 [DateTime]，沒有或太舊回 $null
@@ -235,18 +263,20 @@ function Get-SchedTime([string]$eqp, [string]$name) {
         return [DateTime]::ParseExact(([string]$v.d) + ([string]$v.t).PadLeft(6, '0'), 'yyyyMMddHHmmss', $null)
     } catch { return $null }
 }
-function Set-JobStamp([xml]$doc, [string]$name, [string]$value, [bool]$overwrite) {
-    $n = $doc.job.SelectSingleNode($name)
-    if ($n) { if ($overwrite -or -not $n.InnerText) { $n.InnerText = $value } }
-    else { $e = $doc.CreateElement($name); $e.InnerText = $value; [void]$doc.job.AppendChild($e) }
-}
-# 網頁「中止」執行中的工作：網站會在 cancel\<id>.cancel 放一個旗標檔；每個步驟開始前檢查，看到就丟出固定訊息，
-# 主迴圈接到後把 iAUTO 畫面清掉（第二頁 CANCEL、第一頁 RESET）並把工作標成「已由使用者中止」
+# 網頁「中止」執行中的工作：網站記一個旗標；每個步驟開始前檢查（最多每秒問網頁一次，心跳回應也會帶），看到就丟出固定訊息，
+# 主迴圈接到後把 iAUTO 畫面清掉（第二頁 CANCEL、第一頁 RESET）並把工作標成「已由使用者中止」。旗標由網站在 Release-Job 時清掉
 $script:CancelMsg = '使用者從網頁中止這筆工作'
 $script:CurrentJobId = ''
-function Get-CancelFlagPath([string]$id) { return (Join-Path (Join-Path $UserRoot 'cancel') "$id.cancel") }
-function Test-CancelRequested([string]$id) { if (-not $id) { return $false }; return (Test-Path (Get-CancelFlagPath $id)) }
-function Clear-CancelFlag([string]$id) { if ($id) { Remove-Item (Get-CancelFlagPath $id) -Force -ErrorAction SilentlyContinue } }
+$script:LastCancelCheck = [DateTime]::MinValue
+function Test-CancelRequested([string]$id) {
+    if (-not $id) { return $false }
+    if ($script:CancelSeen) { return $true }
+    if (((Get-Date) - $script:LastCancelCheck).TotalMilliseconds -lt 1000) { return $false }
+    $script:LastCancelCheck = Get-Date
+    try { $r = Web-Get 'iautocancelled' @{ id = $id }; if ($r.cancel) { $script:CancelSeen = $true; return $true } } catch { }
+    return $false
+}
+function Clear-CancelFlag([string]$id) { $script:CancelSeen = $false }
 # 工作逾時：Run-Job 開始時記 JobStart；按 SUBMIT 之前的每個檢查點比一下時間，超過 jobTimeoutSeconds 就丟出固定開頭的訊息。
 # 按了 SUBMIT（SubmitStarted）之後不再逾時：NC 可能已經建立，中途放棄反而不知道結果
 $script:JobStart = $null
@@ -276,48 +306,39 @@ function Clear-IautoScreen([string]$why) {
         return ('清畫面失敗：' + $_.Exception.Message + '（請手動在 iAUTO 按 CANCEL / RESET）')
     }
 }
-# 閒置時每 12 小時清一次超過 keepDays 的 logs\ images\ jobs\（網頁的排程工作窗格最多只看 21 天）
+# 閒置時每 12 小時請網站清一次超過 keepDays 的 logs\ images\ jobs\（網頁的排程工作窗格最多只看 21 天）；本機截圖暫存清 2 天前的
 $script:LastPrune = [DateTime]::MinValue
 function Remove-OldFiles {
-    if ($KeepDays -le 0) { return }
     if (((Get-Date) - $script:LastPrune).TotalHours -lt 12) { return }
     $script:LastPrune = Get-Date
-    $cut = (Get-Date).AddDays(-$KeepDays); $n = 0
-    foreach ($spec in @(@('logs', '*.txt'), @('images', '*.png'), @('jobs', '*.xml'))) {
-        foreach ($f in Get-ChildItem (Join-Path $UserRoot $spec[0]) -Filter $spec[1] -ErrorAction SilentlyContinue) {
-            if ($f.LastWriteTime -lt $cut) { try { Remove-Item $f.FullName -Force -ErrorAction Stop; $n++ } catch { } }
-        }
-    }
-    if ($n -gt 0) { Log "已清掉 $n 個超過 $KeepDays 天的紀錄 / 截圖 / 工作檔" 'Gray' }
+    try { foreach ($f in Get-ChildItem $ShotDir -Filter '*.png' -ErrorAction SilentlyContinue) { if ($f.LastWriteTime -lt (Get-Date).AddDays(-2)) { Remove-Item $f.FullName -Force -ErrorAction SilentlyContinue } } } catch { }
+    if ($KeepDays -le 0) { return }
+    try {
+        $r = Web-Post 'iautoprune' @{ keepDays = $KeepDays }
+        if ($r -and [int]$r.deleted -gt 0) { Log "已清掉 $($r.deleted) 個超過 $KeepDays 天的紀錄 / 截圖 / 工作檔" 'Gray' }
+    } catch { }
 }
+# 向網站領一筆到期的工作（網站把 ticket 從 pending\ 移到 running\ 並回傳工作內容）；沒有就 $null
 function Claim-Job {
-    $pending = Join-Path $UserRoot 'pending'
-    $tickets = Get-ChildItem -Path $pending -Filter '*.ticket' -ErrorAction SilentlyContinue | Sort-Object Name
-    $nowStamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfffffff')
-    foreach ($t in $tickets) {
-        if ($t.Name -notmatch '^(\d{21})-([a-f0-9]{32})\.ticket$') { continue }
-        # 自動重排的 ticket 時間戳是「不早於」時刻（UTC），還沒到就先跳過
-        if ([string]::CompareOrdinal($Matches[1], $nowStamp) -gt 0) { continue }
-        $id = $Matches[2]
-        $dest = Join-Path (Join-Path $UserRoot 'running') $t.Name
-        try { Move-Item $t.FullName $dest -ErrorAction Stop } catch { continue }
-        $jobPath = Join-Path (Join-Path $UserRoot 'jobs') "$id.xml"
-        if (-not (Test-Path $jobPath)) { Remove-Item $dest -Force; continue }
-        [xml]$job = Get-Content $jobPath -Encoding UTF8
-        if ($job.job.state -ne 'queued') { Remove-Item $dest -Force; continue }
-        return @{ Id = $id; Xml = $job; Ticket = $dest }
-    }
-    return $null
+    try { $r = Web-Post 'iautoclaim' @{} ; Note-WebOk } catch { Note-WebFail '向網頁領工作' $_; return $null }
+    if (-not $r -or -not $r.job) { return $null }
+    # 之後的程式用 $claim.Xml.job.xxx 讀工作（與 1.x 的 XML 寫法相同），所以包一層 job
+    return @{ Id = [string]$r.job.id; Xml = [pscustomobject]@{ job = $r.job }; Ticket = [string]$r.ticket }
 }
-function Get-JobFields([xml]$job) {
+# 網站回的 JSON：fields = { 名稱: 值 }，actions = [ { 名稱: 值 }, … ]
+function Get-JobFields($job) {
     $f = @{}
-    foreach ($n in $job.job.fields.field) { if ($n) { $f[$n.GetAttribute('name')] = $n.InnerText } }
+    $fo = $job.job.fields
+    if ($fo) { foreach ($p in $fo.PSObject.Properties) { $f[[string]$p.Name] = [string]$p.Value } }
     $acts = @()
-    foreach ($a in $job.job.actions.action) {
-        if (-not $a) { continue }
-        $one = @{}
-        foreach ($n in $a.field) { if ($n) { $one[$n.GetAttribute('name')] = $n.InnerText } }
-        $acts += ,$one
+    $ao = $job.job.actions
+    if ($ao) {
+        foreach ($a in @($ao)) {
+            if (-not $a) { continue }
+            $one = @{}
+            foreach ($p in $a.PSObject.Properties) { $one[[string]$p.Name] = [string]$p.Value }
+            $acts += ,$one
+        }
     }
     return @{ Fields = $f; Actions = $acts }
 }
@@ -494,21 +515,17 @@ function Open-ComboPopup($root, $el) {
     if ($btn) { Click-At $btn; Start-Sleep -Milliseconds 400 }
     else { Click-At $el; Send-Keys('%{DOWN}'); Start-Sleep -Milliseconds 400 }
 }
-# 每個欄位各自記住成功的填法（第一頁 typeTab、第二頁 typeList…），存在使用者佇列的 strategy.json，重啟還在
+# 每個欄位各自記住成功的填法（第一頁 typeTab、第二頁 typeList…），存在網站共用的 strategy.json，重啟 / 換電腦都還在
 $script:StrategyVersion = '2'
-function Get-StrategyFile { return (Get-SharedFile 'strategy.json') }
 function Load-FieldStrategy {
     $script:FieldStrategy = @{}
     try {
-        $p = Get-StrategyFile
-        if (Test-Path $p) {
-            $raw = Get-Content $p -Raw -Encoding UTF8
-            if ($raw -and $raw.Trim()) {
-                $obj = $raw | ConvertFrom-Json
-                # _v：填法順序改過（typeTab 優先）時舊的記憶作廢重學，不然學到的還是慢的方式
-                if ([string]$obj._v -ne $script:StrategyVersion) { Log '欄位填法記憶是舊版格式，重新學習' 'Gray' }
-                else { foreach ($prop in $obj.PSObject.Properties) { if ($prop.Name -ne '_v' -and $prop.Value) { $script:FieldStrategy[[string]$prop.Name] = [string]$prop.Value } } }
-            }
+        $raw = Get-SharedText 'strategy.json'
+        if ($raw -and $raw.Trim()) {
+            $obj = $raw | ConvertFrom-Json
+            # _v：填法順序改過（typeTab 優先）時舊的記憶作廢重學，不然學到的還是慢的方式
+            if ([string]$obj._v -ne $script:StrategyVersion) { Log '欄位填法記憶是舊版格式，重新學習' 'Gray' }
+            else { foreach ($prop in $obj.PSObject.Properties) { if ($prop.Name -ne '_v' -and $prop.Value) { $script:FieldStrategy[[string]$prop.Name] = [string]$prop.Value } } }
         }
     } catch { Log "讀取 strategy.json 失敗（忽略）：$($_.Exception.Message)" 'Yellow'; $script:FieldStrategy = @{} }
 }
@@ -521,8 +538,8 @@ function Save-FieldStrategy([string]$field, [string]$st) {
         $o = New-Object PSObject
         $o | Add-Member -NotePropertyName '_v' -NotePropertyValue $script:StrategyVersion
         foreach ($k in ($script:FieldStrategy.Keys | Sort-Object)) { $o | Add-Member -NotePropertyName $k -NotePropertyValue $script:FieldStrategy[$k] }
-        Write-TextAtomic (Get-StrategyFile) ($o | ConvertTo-Json)
-    } catch { Log "寫入 strategy.json 失敗（忽略）：$($_.Exception.Message)" 'Yellow' }
+        Set-SharedText 'strategy.json' ($o | ConvertTo-Json)
+    } catch { Log ('寫入 strategy.json 失敗（忽略）：' + (Web-ErrorText $_)) 'Yellow' }
 }
 # 診斷：下拉鈕按下後把同程序的其他視窗、以及主視窗內所有 List / ListItem / Popup 類型的控制項印進 log
 function Dump-DropdownDebug($win) {
@@ -1198,7 +1215,10 @@ function Save-Screenshot($win, [string]$path) {
         if (-not $printed) { $g.CopyFromScreen($rect.Location, [System.Drawing.Point]::Empty, $rect.Size) }
         $g.Dispose()
         $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
-        Log "已存截圖 $path"
+        # 存在本機暫存後上傳到網頁（images\<id>.png），網頁徽章視窗就看得到
+        $id = [System.IO.Path]::GetFileNameWithoutExtension($path)
+        try { Web-PostFile 'iautoupload' @{ id = $id } $path 'image/png' | Out-Null; Log "已截圖並上傳到網頁（本機暫存 $path）" }
+        catch { Log ('截圖上傳失敗：' + (Web-ErrorText $_) + "（本機暫存 $path）") 'Yellow' }
     } catch { Log "截圖失敗：$($_.Exception.Message)" 'Yellow' }
 }
 # 訊息視窗的內容：文字（Text 等）與按鈕分開
@@ -2022,7 +2042,7 @@ function Fill-SubForm($scope, $a) {
 # ---------- 執行一筆工作 ----------
 function Run-Job($claim) {
     $id = $claim.Id; $job = $claim.Xml.job
-    $script:LogFile = Join-Path (Join-Path $UserRoot 'logs') "$id.txt"
+    $script:LogJobId = $id; [void]$script:LogBuf.Clear()
     $script:CurrentJobId = $id
     $script:JobStart = Get-Date; $script:SubmitStarted = $false
     $data = Get-JobFields $claim.Xml
@@ -2057,25 +2077,27 @@ function Run-Job($claim) {
         $ref = [string]$a['PORT_FROM_EXTEND']
         $refJob = $null
         if ($ref) {
-            $refPath = Join-Path (Join-Path $UserRoot 'jobs') "$ref.xml"
-            if (-not (Test-Path $refPath)) { throw "找不到對應的延測工作 $ref，無法決定加測的 PORT（MONITOR NAME $mon）" }
-            [xml]$refJob = Get-Content $refPath -Encoding UTF8
+            # 向網站查那筆延測工作（iautostatus 與網頁徽章用的是同一個端點）
+            try { $rr = Web-Get 'iautostatus' @{ id = $ref }; if ($rr -and $rr.job) { $refJob = [pscustomobject]@{ job = $rr.job } } } catch { }
+            if (-not $refJob) { throw "找不到對應的延測工作 $ref，無法決定加測的 PORT（MONITOR NAME $mon）" }
             $st = [string]$refJob.job.state
             # 延測被自動重排（還在排隊 / 執行中）→ 這筆加測也當暫時性失敗重排，等延測重試完再做
             if ($st -eq 'queued' -or $st -eq 'running') { throw "延測工作 $ref 還在排隊 / 執行中（$st：$($refJob.job.phase)），等它完成後再做加測" }
             if ($st -ne 'completed') { throw "延測工作 $ref 狀態為 $st（$($refJob.job.phase) $($refJob.job.error)），加測的 PORT 無法決定，這筆加測不執行；延測成功後請在網頁重送加測" }
         } else {
             $best = $null; $bestT = [DateTime]::MinValue
+            # 向網站要最近 21 天的工作清單（沒有 fields / actions，但有機台 / 測項 / 日期 / 狀態 / phase，夠用）
+            $recent = @()
+            try { $rr = Web-Get 'iautojobs' @{ days = 21 }; if ($rr -and $rr.jobs) { $recent = @($rr.jobs) } } catch { Log ('讀取工作清單失敗：' + (Web-ErrorText $_)) 'Yellow' }
             # NOTE: PowerShell variable names are case-insensitive: never use $f here, it would overwrite $F (the job fields)
-            foreach ($jobFile in Get-ChildItem (Join-Path $UserRoot 'jobs') -Filter '*.xml' -ErrorAction SilentlyContinue) {
+            foreach ($j0 in $recent) {
                 try {
-                    [xml]$j = Get-Content $jobFile.FullName -Encoding UTF8
-                    if ([string]$j.job.action -ne 'extend' -or [string]$j.job.state -ne 'completed') { continue }
-                    if ([string]$j.job.machine -ne [string]$job.machine -or [string]$j.job.date -ne [string]$job.date) { continue }
-                    if ((([string]$j.job.item) -replace '#.*$', '') -ne $baseItem) { continue }
-                    if ([string]$j.job.phase -notmatch '延測項目：') { continue }
-                    $t = [DateTime]::MinValue; try { $t = [DateTime]::Parse([string]$j.job.updatedUtc) } catch { }
-                    if ($t -gt $bestT) { $bestT = $t; $best = $j; $ref = $jobFile.BaseName }
+                    if ([string]$j0.action -ne 'extend' -or [string]$j0.state -ne 'completed') { continue }
+                    if ([string]$j0.machine -ne [string]$job.machine -or [string]$j0.date -ne [string]$job.date) { continue }
+                    if ((([string]$j0.item) -replace '#.*$', '') -ne $baseItem) { continue }
+                    if ([string]$j0.phase -notmatch '延測項目：') { continue }
+                    $t = [DateTime]::MinValue; try { $t = [DateTime]::Parse([string]$j0.updatedUtc) } catch { }
+                    if ($t -gt $bestT) { $bestT = $t; $best = [pscustomobject]@{ job = $j0 }; $ref = [string]$j0.id }
                 } catch { }
             }
             if (-not $best) { throw "加測 MONITOR NAME「$mon」含萬用字元（PORT 要跟延測一樣），但佇列裡找不到這一格（$($job.machine) / $baseItem / $($job.date)）已完成的延測工作；請先做延測，或在網頁選「延測 + 加測」一起送" }
@@ -2233,7 +2255,7 @@ function Run-Job($claim) {
 
         # 階段性測試：stage = firstPage 時只做到第一頁（不 ADD ACTION、不 SUBMIT）
         if ($stage -eq 'firstPage') {
-            $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
+            $shot = Get-ShotPath $id
             Start-Sleep -Milliseconds 500
             Save-Screenshot $win $shot
             $modeFp = if ($action -eq 'adhoc') { $App.actionMode.adhoc } else { $App.actionMode.extend }
@@ -2333,7 +2355,7 @@ function Run-Job($claim) {
       }
     }
 
-    $shot = Join-Path (Join-Path $UserRoot 'images') "$id.png"
+    $shot = Get-ShotPath $id
     if ($DryRun) { Save-Screenshot $win $shot; Log '[DryRun] 不按 SUBMIT' 'Yellow'; return @{ Ok = $true; Message = 'DryRun：已填表（未送出）' } }
     if ($stage -eq 'noSubmit') {
         Start-Sleep -Milliseconds 500
@@ -2365,18 +2387,25 @@ function Run-Job($claim) {
 }
 
 # ---------- 主迴圈 ----------
-Log "NPW iAUTO 背景工具 $ToolVersion 啟動：使用者 $UserName（$($OwnerKey.Substring(0,8))…）佇列 $UserRoot" 'Green'
-Log ("逾時 " + $(if ($JobTimeout -gt 0) { "$JobTimeout 秒" } else { '不限' }) + "；暫時性失敗最多做 $RetryMax 次（間隔 $RetryDelay 秒）；保留 $KeepDays 天；共用資料夾 $SharedRoot") 'Gray'
+Log "NPW iAUTO 背景工具 $ToolVersion 啟動：使用者 $UserName；網頁 $WebUrl" 'Green'
+Log ("逾時 " + $(if ($JobTimeout -gt 0) { "$JobTimeout 秒" } else { '不限' }) + "；暫時性失敗最多做 $RetryMax 次（間隔 $RetryDelay 秒）；保留 $KeepDays 天") 'Gray'
 Log ("輸入方式：" + $(if ($Background) { 'background（視窗訊息，不搶前景、不動滑鼠鍵盤）' } else { 'foreground（真實滑鼠鍵盤，執行中請勿操作電腦）' })) $(if ($Background) { 'Green' } else { 'Yellow' })
 if ($DryRun) { Log 'DryRun 模式：只找控制項與填表，不按 SUBMIT' 'Yellow' }
+# 向網站報到：建自己的佇列資料夾；上次中斷留下的 running ticket 由網站標記失敗
+# （中斷在 SUBMIT 前後不得而知，NC 可能已建立，所以不自動重跑，請在網頁重送）
+try {
+    $st = Web-Post 'iautostart' @{ machine = $env:COMPUTERNAME; toolVersion = $ToolVersion
+        crashPhase = '上次執行中斷'; crashError = '背景工具重新啟動，未自動重跑（無法確認上次是否已 SUBMIT）；請在網頁確認 iAUTO 後重送' }
+    if ([string]$st.user -and [string]$st.user -ne $UserName) { Log "網站認定的使用者是「$($st.user)」（設定檔 / Windows 帳號是「$UserName」），工作以網站認定的為準" 'Yellow' }
+    if ([int]$st.failedRunning -gt 0) { Log "上次中斷時還有 $($st.failedRunning) 筆執行中的工作，已標記失敗（請在網頁確認 iAUTO 後重送）" 'Yellow' }
+    Log "已向網站報到（佇列 $($st.userRoot)）" 'Gray'
+} catch {
+    Log ('連不上網頁 API：' + (Web-ErrorText $_)) 'Red'
+    Log "請確認設定檔 webUrl（$WebUrl）正確、瀏覽器開得了這個網址，且網站已更新到支援背景工具 2.0 的版本（NPW_Alarm.aspx.cs）" 'Red'
+    exit 3
+}
 Load-FieldStrategy
 if ($script:FieldStrategy.Count -gt 0) { Log ('已記住的欄位填法：' + (($script:FieldStrategy.Keys | Sort-Object | ForEach-Object { "$_=$($script:FieldStrategy[$_])" }) -join ' | ')) 'Gray' }
-# 上次中斷留下的 running ticket → 標記失敗
-foreach ($t in Get-ChildItem (Join-Path $UserRoot 'running') -Filter '*.ticket' -ErrorAction SilentlyContinue) {
-    # 中斷在 SUBMIT 前後不得而知（NC 可能已建立），所以不自動重跑，請在網頁重送
-    if ($t.Name -match '-([a-f0-9]{32})\.ticket$') { try { Update-Job $Matches[1] 'failed' '上次執行中斷' '背景工具重新啟動，未自動重跑（無法確認上次是否已 SUBMIT）；請在網頁確認 iAUTO 後重送' } catch { } }
-    Remove-Item $t.FullName -Force
-}
 try {
     while ($true) {
         if (((Get-Date) - $script:LastHb).TotalSeconds -ge $HeartbeatSeconds) { Write-Heartbeat 'idle' }
@@ -2414,7 +2443,7 @@ try {
                         elseif ($ce) { $msg = $msg + '；' + $ce }
                     }
                 }
-                try { $w = Find-MainWindow; if ($w) { Save-Screenshot $w (Join-Path (Join-Path $UserRoot 'images') "$($claim.Id).png") } } catch { }
+                try { $w = Find-MainWindow; if ($w) { Save-Screenshot $w (Get-ShotPath $claim.Id) } } catch { }
             }
             try {
                 if ($ok) { Update-Job $claim.Id 'completed' ('完成：' + $msg) '' ; Log "工作完成 $($claim.Id)" 'Green' }
@@ -2425,8 +2454,8 @@ try {
             Clear-CancelFlag $claim.Id
             $script:CurrentJobId = ''; $script:JobStart = $null; $script:SubmitStarted = $false; $script:HbJob = $null
             if ($script:CapsLockRestore) { try { if (Set-CapsLock $true) { Log 'Caps Lock 還原為開啟' } } catch { }; $script:CapsLockRestore = $false }
-            Remove-Item $claim.Ticket -Force -ErrorAction SilentlyContinue
-            $script:LogFile = $null
+            Release-Job $claim.Id
+            Flush-Log; $script:LogJobId = ''
             Write-Heartbeat 'idle'
             if ($Once) { break }
         } else {

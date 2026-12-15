@@ -162,6 +162,18 @@ public partial class NPW_Alarm : Page
                     else if (string.Equals(opStr, "iautoworkers", StringComparison.OrdinalIgnoreCase)) HandleIautoWorkers();
                     else if (string.Equals(opStr, "iautolog", StringComparison.OrdinalIgnoreCase)) HandleIautoLog();
                     else if (string.Equals(opStr, "iautocancel", StringComparison.OrdinalIgnoreCase)) HandleIautoCancel();
+                    // worker API (the tool on the user's PC, see "Worker API" below)
+                    else if (string.Equals(opStr, "iautostart", StringComparison.OrdinalIgnoreCase)) HandleIautoStart();
+                    else if (string.Equals(opStr, "iautoclaim", StringComparison.OrdinalIgnoreCase)) HandleIautoClaim();
+                    else if (string.Equals(opStr, "iautoheartbeat", StringComparison.OrdinalIgnoreCase)) HandleIautoHeartbeat();
+                    else if (string.Equals(opStr, "iautoupdate", StringComparison.OrdinalIgnoreCase)) HandleIautoUpdate();
+                    else if (string.Equals(opStr, "iautorequeue", StringComparison.OrdinalIgnoreCase)) HandleIautoRequeue();
+                    else if (string.Equals(opStr, "iautorelease", StringComparison.OrdinalIgnoreCase)) HandleIautoRelease();
+                    else if (string.Equals(opStr, "iautocancelled", StringComparison.OrdinalIgnoreCase)) HandleIautoCancelled();
+                    else if (string.Equals(opStr, "iautologappend", StringComparison.OrdinalIgnoreCase)) HandleIautoLogAppend();
+                    else if (string.Equals(opStr, "iautoupload", StringComparison.OrdinalIgnoreCase)) HandleIautoUpload();
+                    else if (string.Equals(opStr, "iautoshared", StringComparison.OrdinalIgnoreCase)) HandleIautoShared();
+                    else if (string.Equals(opStr, "iautoprune", StringComparison.OrdinalIgnoreCase)) HandleIautoPrune();
                     else { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"unknown op\"}"); }
                 }
             }
@@ -181,10 +193,12 @@ public partial class NPW_Alarm : Page
     // ===== iAUTO automation jobs (down chart work area -> local worker on the user's PC) =====
     //
     // Same idea as the eFDC personal worker in refer/: the page writes a job file
-    // into a shared queue folder; a worker running on the user's own PC (see
+    // into a queue folder; a worker running on the user's own PC (see
     // iauto_worker/) picks it up, drives the iAUTO User Interface with UI
-    // Automation (NPW Customization extend / adhoc monitor), takes a screenshot and writes
-    // the result back. Everything is files, no DB:
+    // Automation (NPW Customization extend / adhoc monitor), takes a screenshot and reports
+    // the result back. Since tool 2.0 the worker talks to this page over HTTP only
+    // (see "Worker API" below), so the app pool account is the only one that touches
+    // the queue folder and users need no share permissions. Everything is files, no DB:
     //
     //   <IautoQueueRoot>\users\<ownerKey>\
     //        jobs\<id>.xml        job definition + state (web creates, worker updates)
@@ -243,7 +257,7 @@ public partial class NPW_Alarm : Page
     {
         string root = Path.Combine(Path.Combine(IautoQueueRoot(), "users"), IautoOwnerKey(userName));
         if (create)
-            foreach (string d in new[] { "", "jobs", "pending", "running", "images", "logs" })
+            foreach (string d in new[] { "", "jobs", "pending", "running", "images", "logs", "cancel" })
                 Directory.CreateDirectory(Path.Combine(root, d));
         return root;
     }
@@ -569,6 +583,8 @@ public partial class NPW_Alarm : Page
         "Inspect-IautoUi.ps1", "Inspect-IautoUi.cmd", "Inspect-Dropdown.cmd",
         "iauto.config.xml", "readme.md" };
 
+    private class ZipEntry { public string Name; public byte[] Data; public DateTime Time; }
+
     private void HandleIautoTool()
     {
         string dir = ConfigurationManager.AppSettings["IautoToolDir"];
@@ -581,7 +597,25 @@ public partial class NPW_Alarm : Page
             Response.Write("{\"ok\":false,\"error\":\"tool folder not found: " + JsonEscape(dir) + "\"}");
             return;
         }
-        byte[] zip = BuildZip(found, "iauto_worker/");
+        // the URL the user opened this page with (host as seen from their PC) goes into the config's <webUrl>,
+        // so the downloaded tool is preconfigured for this site
+        string pageUrl = "";
+        try { pageUrl = Request.Url.GetLeftPart(UriPartial.Path); } catch { pageUrl = ""; }
+        var entries = new List<ZipEntry>();
+        foreach (string p in found)
+        {
+            byte[] raw = File.ReadAllBytes(p);
+            string fn = Path.GetFileName(p);
+            if (string.Equals(fn, "iauto.config.xml", StringComparison.OrdinalIgnoreCase) && pageUrl.Length > 0)
+            {
+                string text = Encoding.UTF8.GetString(raw);   // a BOM survives as U+FEFF and is written back below
+                string filled = "<webUrl>" + System.Security.SecurityElement.Escape(pageUrl) + "</webUrl>";
+                string patched = Regex.Replace(text, "<webUrl>\\s*</webUrl>", m => filled);
+                raw = Encoding.UTF8.GetBytes(patched);
+            }
+            entries.Add(new ZipEntry { Name = "iauto_worker/" + fn, Data = raw, Time = File.GetLastWriteTime(p) });
+        }
+        byte[] zip = BuildZip(entries);
         Response.ContentType = "application/zip";
         Response.AddHeader("Content-Disposition", "attachment; filename=iauto_worker_" + DateTime.Now.ToString("yyyyMMdd") + ".zip");
         Response.AddHeader("Content-Length", zip.Length.ToString());
@@ -606,15 +640,15 @@ public partial class NPW_Alarm : Page
     private static void WriteLE(Stream s, ushort v) { s.WriteByte((byte)(v & 0xFF)); s.WriteByte((byte)(v >> 8)); }
     private static void WriteLE(Stream s, uint v) { for (int i = 0; i < 4; i++) s.WriteByte((byte)((v >> (8 * i)) & 0xFF)); }
 
-    // Minimal ZIP (PKZIP 2.0, method 8 deflate or 0 stored, no zip64). Entry names are ASCII, prefix gives the folder.
-    private static byte[] BuildZip(List<string> files, string prefix)
+    // Minimal ZIP (PKZIP 2.0, method 8 deflate or 0 stored, no zip64). Entry names are ASCII and may contain a folder prefix.
+    private static byte[] BuildZip(List<ZipEntry> entries)
     {
         var ms = new MemoryStream();
         var central = new MemoryStream();
         int count = 0;
-        foreach (string path in files)
+        foreach (ZipEntry entry in entries)
         {
-            byte[] raw = File.ReadAllBytes(path);
+            byte[] raw = entry.Data;
             byte[] packed;
             using (var cm = new MemoryStream())
             {
@@ -624,11 +658,11 @@ public partial class NPW_Alarm : Page
             ushort method = 8;
             if (packed.Length >= raw.Length) { packed = raw; method = 0; }
             uint crc = Crc32(raw);
-            DateTime mt = File.GetLastWriteTime(path);
+            DateTime mt = entry.Time;
             if (mt.Year < 1980) mt = new DateTime(1980, 1, 1);
             ushort dosTime = (ushort)((mt.Hour << 11) | (mt.Minute << 5) | (mt.Second / 2));
             ushort dosDate = (ushort)(((mt.Year - 1980) << 9) | (mt.Month << 5) | mt.Day);
-            byte[] name = Encoding.ASCII.GetBytes(prefix + Path.GetFileName(path));
+            byte[] name = Encoding.ASCII.GetBytes(entry.Name);
             uint offset = (uint)ms.Position;
             // local file header
             WriteLE(ms, 0x04034b50u); WriteLE(ms, (ushort)20); WriteLE(ms, (ushort)0); WriteLE(ms, method);
@@ -690,6 +724,323 @@ public partial class NPW_Alarm : Page
             File.WriteAllText(Path.Combine(cdir, id + ".cancel"), DateTime.UtcNow.ToString("o"));
         }
         Response.Write("{\"ok\":true,\"stopping\":true}");
+    }
+
+    // ===== Worker API =====
+    // The worker (iauto_worker/NpwIautoWorker.ps1 2.0) never opens the queue folder itself: every read / write goes
+    // through these routes, so the app pool account is the only identity that needs access to IautoQueueRoot.
+    // The user is resolved like the page routes (Windows identity when IIS authenticates, else the name sent).
+    // Texts shown on the page (phase / error) are sent by the worker, this file stays ASCII.
+    //   POST ?op=iautostart       { user, machine, toolVersion, crashPhase, crashError }
+    //                              create the user folders; tickets left in running\ by a crashed worker -> job failed
+    //   POST ?op=iautoclaim       { user }                       oldest due ticket pending\ -> running\, returns the job (null = nothing to do)
+    //   POST ?op=iautoheartbeat   { user, state, machine, toolVersion, pid, startedUtc, jobId, jobDesc, jobSinceUtc }
+    //                              writes heartbeat.xml; returns cancel = true when the page asked to stop jobId
+    //   POST ?op=iautoupdate      { user, id, state, phase, error, machine }   state / phase / error + startedUtc / finishedUtc stamps
+    //   POST ?op=iautorequeue     { user, id, attempt, delaySeconds, phase }   transient failure: back to queued, ticket due later
+    //   POST ?op=iautorelease     { user, id }                   job finished: drop the running ticket and the cancel flag
+    //   GET  ?op=iautocancelled&user=&id=                        { cancel: true } while cancel\<id>.cancel exists
+    //   POST ?op=iautologappend   { user, id, text }             append to logs\<id>.txt
+    //   POST ?op=iautoupload&user=&id=   body = PNG bytes        screenshot -> images\<id>.png
+    //   GET  ?op=iautoshared&user=&name=  /  POST { user, name, text }   shared\strategy.json | sched_cache.json
+    //   POST ?op=iautoprune       { user, keepDays }             delete logs / images / jobs older than keepDays
+    private static readonly Regex IautoTicketRx = new Regex("^([0-9]{21})-([a-f0-9]{32})\\.ticket$");
+    private static readonly string[] IautoSharedFiles = new string[] { "strategy.json", "sched_cache.json" };
+
+    private string IautoWorkerUser(Dictionary<string, object> req)
+    {
+        string user = IautoUserName(Str(req, "user", 60));
+        if (user.Length == 0) throw new ArgumentException("user required");
+        return user;
+    }
+
+    private static string IautoRequireId(Dictionary<string, object> req)
+    {
+        string id = Str(req, "id", 40);
+        if (!IautoValidId(id)) throw new ArgumentException("id required");
+        return id;
+    }
+
+    private static void IautoSetText(System.Xml.XmlElement root, string name, string value, bool overwrite)
+    {
+        var n = root.SelectSingleNode(name) as System.Xml.XmlElement;
+        if (n == null) { n = root.OwnerDocument.CreateElement(name); root.AppendChild(n); }
+        if (overwrite || n.InnerText.Length == 0) n.InnerText = value ?? "";
+    }
+
+    private static System.Xml.XmlDocument IautoLoadXml(string path)
+    {
+        var doc = new System.Xml.XmlDocument();
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
+        return doc;
+    }
+
+    // write to a temp file first and swap, so a reader never sees a half-written file
+    private static void IautoSaveXml(System.Xml.XmlDocument doc, string path)
+    {
+        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { doc.Save(fs); fs.Flush(true); }
+        if (File.Exists(path)) File.Delete(path);
+        File.Move(tmp, path);
+    }
+
+    private static string IautoBodyText(Dictionary<string, object> req, string key, int max)
+    {
+        object v; if (req == null || !req.TryGetValue(key, out v) || v == null) return "";
+        string s = Convert.ToString(v);
+        return s.Length > max ? s.Substring(0, max) : s;
+    }
+
+    private void HandleIautoStart()
+    {
+        var req = ReadJsonBody();
+        string user = IautoWorkerUser(req);
+        string root = IautoUserRoot(user, true);
+        Directory.CreateDirectory(Path.Combine(IautoQueueRoot(), "shared"));
+        string crashPhase = Str(req, "crashPhase", 200), crashError = Str(req, "crashError", 500);
+        if (crashPhase.Length == 0) crashPhase = "interrupted";
+        int failed = 0;
+        lock (_iautoLock)
+        {
+            // a ticket still in running\ means the previous worker died mid-job; the job is not retried
+            // (it may already have been submitted), the user resends it from the page
+            foreach (string t in Directory.GetFiles(Path.Combine(root, "running"), "*.ticket"))
+            {
+                var m = IautoTicketRx.Match(Path.GetFileName(t));
+                if (m.Success)
+                {
+                    string jp = Path.Combine(Path.Combine(root, "jobs"), m.Groups[2].Value + ".xml");
+                    if (File.Exists(jp))
+                    {
+                        try
+                        {
+                            var doc = IautoLoadXml(jp); var r = doc.DocumentElement;
+                            string now = DateTime.UtcNow.ToString("o");
+                            IautoSetText(r, "state", "failed", true); IautoSetText(r, "phase", crashPhase, true); IautoSetText(r, "error", crashError, true);
+                            IautoSetText(r, "updatedUtc", now, true); IautoSetText(r, "finishedUtc", now, true);
+                            IautoSaveXml(doc, jp); failed++;
+                        }
+                        catch { }
+                    }
+                }
+                File.Delete(t);
+            }
+        }
+        Response.Write(new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
+            { "ok", true }, { "user", user }, { "userRoot", root }, { "failedRunning", failed }, { "serverUtc", DateTime.UtcNow.ToString("o") } }));
+    }
+
+    private void HandleIautoClaim()
+    {
+        var req = ReadJsonBody();
+        string user = IautoWorkerUser(req);
+        string root = IautoUserRoot(user, true);
+        string pending = Path.Combine(root, "pending"), running = Path.Combine(root, "running"), jobs = Path.Combine(root, "jobs");
+        string nowStamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff");
+        var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        lock (_iautoLock)
+        {
+            var tickets = new List<string>(Directory.GetFiles(pending, "*.ticket"));
+            tickets.Sort(StringComparer.Ordinal);   // same folder, so this is the ticket-name (time stamp) order
+            foreach (string t in tickets)
+            {
+                string name = Path.GetFileName(t);
+                var m = IautoTicketRx.Match(name);
+                if (!m.Success) continue;
+                // a requeued ticket carries its "not before" time in the stamp
+                if (string.CompareOrdinal(m.Groups[1].Value, nowStamp) > 0) continue;
+                string id = m.Groups[2].Value;
+                string dest = Path.Combine(running, name);
+                try { if (File.Exists(dest)) File.Delete(dest); File.Move(t, dest); } catch { continue; }
+                string jp = Path.Combine(jobs, id + ".xml");
+                if (!File.Exists(jp)) { File.Delete(dest); continue; }
+                Dictionary<string, object> job;
+                try { job = IautoReadJob(jp); } catch { File.Delete(dest); continue; }
+                if (Convert.ToString(job["state"]) != "queued") { File.Delete(dest); continue; }
+                Response.Write(ser.Serialize(new Dictionary<string, object> { { "ok", true }, { "job", job }, { "ticket", name } }));
+                return;
+            }
+        }
+        Response.Write("{\"ok\":true,\"job\":null}");
+    }
+
+    private void HandleIautoHeartbeat()
+    {
+        var req = ReadJsonBody();
+        string user = IautoWorkerUser(req);
+        string root = IautoUserRoot(user, true);
+        string state = Str(req, "state", 20); if (state.Length == 0) state = "idle";
+        string jobId = Str(req, "jobId", 40);
+        int pendingN = 0; try { pendingN = Directory.GetFiles(Path.Combine(root, "pending"), "*.ticket").Length; } catch { }
+        var doc = new System.Xml.XmlDocument();
+        var w = doc.CreateElement("worker"); doc.AppendChild(w);
+        Action<string, string> add = (n, v) => { var e = doc.CreateElement(n); e.InnerText = v ?? ""; w.AppendChild(e); };
+        add("updatedUtc", DateTime.UtcNow.ToString("o")); add("state", state); add("machine", Str(req, "machine", 80));
+        add("ownerKey", IautoOwnerKey(user)); add("userName", user); add("toolVersion", Str(req, "toolVersion", 20));
+        add("pid", Str(req, "pid", 20)); add("pendingCount", pendingN.ToString()); add("startedUtc", Str(req, "startedUtc", 40));
+        if (IautoValidId(jobId) && state != "idle" && state != "stopped")
+        { add("jobId", jobId); add("jobDesc", Str(req, "jobDesc", 200)); add("jobSinceUtc", Str(req, "jobSinceUtc", 40)); }
+        lock (_iautoLock) { IautoSaveXml(doc, Path.Combine(root, "heartbeat.xml")); }
+        bool cancel = IautoValidId(jobId) && File.Exists(Path.Combine(Path.Combine(root, "cancel"), jobId + ".cancel"));
+        Response.Write("{\"ok\":true,\"cancel\":" + (cancel ? "true" : "false") + ",\"pending\":" + pendingN.ToString() + "}");
+    }
+
+    private void HandleIautoUpdate()
+    {
+        var req = ReadJsonBody();
+        string user = IautoWorkerUser(req); string id = IautoRequireId(req);
+        string state = Str(req, "state", 20);
+        if (state != "queued" && state != "running" && state != "completed" && state != "failed") throw new ArgumentException("bad state");
+        string jp = Path.Combine(Path.Combine(IautoUserRoot(user, false), "jobs"), id + ".xml");
+        lock (_iautoLock)
+        {
+            if (!File.Exists(jp)) { Response.StatusCode = 404; Response.Write("{\"ok\":false,\"error\":\"job not found\"}"); return; }
+            var doc = IautoLoadXml(jp); var r = doc.DocumentElement;
+            string now = DateTime.UtcNow.ToString("o");
+            IautoSetText(r, "state", state, true); IautoSetText(r, "phase", Str(req, "phase", 2000), true);
+            IautoSetText(r, "error", Str(req, "error", 4000), true); IautoSetText(r, "updatedUtc", now, true);
+            // the page shows start / finish / elapsed: startedUtc is kept from the first running update, finishedUtc on completed / failed
+            if (state == "running") { IautoSetText(r, "startedUtc", now, false); IautoSetText(r, "workerMachine", Str(req, "machine", 80), true); }
+            else if (state == "completed" || state == "failed") IautoSetText(r, "finishedUtc", now, true);
+            IautoSaveXml(doc, jp);
+        }
+        Response.Write("{\"ok\":true}");
+    }
+
+    private void HandleIautoRequeue()
+    {
+        var req = ReadJsonBody();
+        string user = IautoWorkerUser(req); string id = IautoRequireId(req);
+        int attempt; if (!int.TryParse(Str(req, "attempt", 5), out attempt) || attempt < 1) attempt = 1;
+        int delay; if (!int.TryParse(Str(req, "delaySeconds", 6), out delay) || delay < 0 || delay > 86400) delay = 60;
+        string root = IautoUserRoot(user, true);
+        string jp = Path.Combine(Path.Combine(root, "jobs"), id + ".xml");
+        lock (_iautoLock)
+        {
+            if (!File.Exists(jp)) { Response.StatusCode = 404; Response.Write("{\"ok\":false,\"error\":\"job not found\"}"); return; }
+            var doc = IautoLoadXml(jp); var r = doc.DocumentElement;
+            DateTime when = DateTime.UtcNow.AddSeconds(delay);
+            IautoSetText(r, "state", "queued", true); IautoSetText(r, "phase", Str(req, "phase", 2000), true); IautoSetText(r, "error", "", true);
+            IautoSetText(r, "updatedUtc", DateTime.UtcNow.ToString("o"), true);
+            IautoSetText(r, "retryCount", attempt.ToString(), true); IautoSetText(r, "notBeforeUtc", when.ToString("o"), true);
+            IautoSaveXml(doc, jp);
+            // the ticket stamp is the "not before" time; iautoclaim skips it until then
+            string ticket = when.ToString("yyyyMMddHHmmssfffffff") + "-" + id + ".ticket";
+            using (new FileStream(Path.Combine(Path.Combine(root, "pending"), ticket), FileMode.Create)) { }
+        }
+        Response.Write("{\"ok\":true}");
+    }
+
+    private void HandleIautoRelease()
+    {
+        var req = ReadJsonBody();
+        string user = IautoWorkerUser(req); string id = IautoRequireId(req);
+        string root = IautoUserRoot(user, true);
+        lock (_iautoLock)
+        {
+            foreach (string t in Directory.GetFiles(Path.Combine(root, "running"), "*-" + id + ".ticket")) File.Delete(t);
+            string cf = Path.Combine(Path.Combine(root, "cancel"), id + ".cancel");
+            if (File.Exists(cf)) File.Delete(cf);
+        }
+        Response.Write("{\"ok\":true}");
+    }
+
+    private void HandleIautoCancelled()
+    {
+        string root; IautoJobPath(out root);   // validates user + id from the query string
+        bool cancel = File.Exists(Path.Combine(Path.Combine(root, "cancel"), Request.QueryString["id"] + ".cancel"));
+        Response.Write("{\"ok\":true,\"cancel\":" + (cancel ? "true" : "false") + "}");
+    }
+
+    private void HandleIautoLogAppend()
+    {
+        var req = ReadJsonBody();
+        string user = IautoWorkerUser(req); string id = IautoRequireId(req);
+        string text = IautoBodyText(req, "text", 200000);
+        if (text.Length > 0)
+        {
+            string dir = Path.Combine(IautoUserRoot(user, true), "logs");
+            lock (_iautoLock) { File.AppendAllText(Path.Combine(dir, id + ".txt"), text, new UTF8Encoding(false)); }
+        }
+        Response.Write("{\"ok\":true}");
+    }
+
+    // body = the PNG itself (Content-Type image/png); user and id come from the query string
+    private void HandleIautoUpload()
+    {
+        string root; IautoJobPath(out root);
+        string id = Request.QueryString["id"];
+        byte[] data;
+        using (var ms = new MemoryStream())
+        {
+            var buf = new byte[65536]; int n; long total = 0;
+            while ((n = Request.InputStream.Read(buf, 0, buf.Length)) > 0)
+            {
+                total += n;
+                if (total > 20 * 1024 * 1024) { Response.StatusCode = 413; Response.Write("{\"ok\":false,\"error\":\"image too large\"}"); return; }
+                ms.Write(buf, 0, n);
+            }
+            data = ms.ToArray();
+        }
+        if (data.Length < 8 || data[0] != 0x89 || data[1] != (byte)'P' || data[2] != (byte)'N' || data[3] != (byte)'G')
+        { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"PNG expected\"}"); return; }
+        string dir = Path.Combine(root, "images"); Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, id + ".png");
+        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        lock (_iautoLock)
+        {
+            File.WriteAllBytes(tmp, data);
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(tmp, path);
+        }
+        Response.Write("{\"ok\":true,\"bytes\":" + data.Length.ToString() + "}");
+    }
+
+    // strategy.json (how each field was filled successfully) and sched_cache.json (schedule time per monitor item)
+    // are shared by every worker; the worker reads them at start / before a job and writes them back whole.
+    private void HandleIautoShared()
+    {
+        bool post = string.Equals(Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase);
+        Dictionary<string, object> req = post ? ReadJsonBody() : null;
+        string name = post ? Str(req, "name", 40) : (Request.QueryString["name"] ?? "").Trim();
+        if (Array.IndexOf(IautoSharedFiles, name) < 0) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"unknown shared file\"}"); return; }
+        string dir = Path.Combine(IautoQueueRoot(), "shared"); Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, name);
+        if (post)
+        {
+            string text = IautoBodyText(req, "text", 2000000);
+            lock (_iautoLock)
+            {
+                string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(tmp, text, new UTF8Encoding(false));
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(tmp, path);
+            }
+            Response.Write("{\"ok\":true}");
+            return;
+        }
+        string current = "";
+        lock (_iautoLock) { if (File.Exists(path)) current = File.ReadAllText(path, Encoding.UTF8); }
+        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "name", name }, { "text", current } }));
+    }
+
+    private void HandleIautoPrune()
+    {
+        var req = ReadJsonBody();
+        string user = IautoWorkerUser(req);
+        int keep; if (!int.TryParse(Str(req, "keepDays", 4), out keep) || keep < 1 || keep > 365) keep = 30;
+        string root = IautoUserRoot(user, false);
+        DateTime cut = DateTime.UtcNow.AddDays(-keep); int n = 0;
+        foreach (string[] spec in new[] { new[] { "logs", "*.txt" }, new[] { "images", "*.png" }, new[] { "jobs", "*.xml" } })
+        {
+            string dir = Path.Combine(root, spec[0]);
+            if (!Directory.Exists(dir)) continue;
+            foreach (string f in Directory.GetFiles(dir, spec[1]))
+            {
+                try { if (File.GetLastWriteTimeUtc(f) < cut) { File.Delete(f); n++; } } catch { }
+            }
+        }
+        Response.Write("{\"ok\":true,\"deleted\":" + n.ToString() + "}");
     }
 
     // Shared schedule checkbox state, stored in a JSON file next to this page

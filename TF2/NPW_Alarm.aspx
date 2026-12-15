@@ -1336,7 +1336,7 @@
                 else{
                     let why='';
                     if(!schedUser)why='尚未設定使用者';
-                    else if(d.userRootExists===false)why='佇列裡沒有這個使用者的資料夾（背景工具從未啟動，或 queueRoot 設定不同）';
+                    else if(d.userRootExists===false)why='佇列裡沒有這個使用者的資料夾（背景工具從未啟動，或工具設定的 userName / webUrl 不是這個網頁）';
                     else if(d.heartbeatExists===false)why='沒有心跳檔（背景工具尚未啟動）';
                     else if(d.ageSeconds!=null)why='心跳 '+Math.round(d.ageSeconds)+' 秒前，已逾時（背景工具可能已關閉或電腦休眠）';
                     else why='讀不到心跳';

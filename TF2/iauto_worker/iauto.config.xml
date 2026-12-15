@@ -2,12 +2,13 @@
 <!--
   NPW iAUTO 背景工具設定（每台使用者電腦一份，放在 NpwIautoWorker.ps1 同資料夾）
 
-  queueRoot : 網頁寫入工作的共用資料夾（必須與 TF2/web.config 的 IautoQueueRoot 指到同一個地方，
-              這裡填從「使用者電腦」看得到的 UNC 路徑）
+  webUrl    : 網頁 NPW_Alarm.aspx 的網址（例 http://主機/TF2/NPW_Alarm.aspx）。2.0 起工具的所有讀寫（領工作、回報、心跳、
+              截圖、紀錄、共用資料）都經由這個網頁的 ?op=iauto… 端點，工具不碰共用資料夾，使用者不需要任何資料夾權限。
+              從網頁「下載背景工具」拿到的設定檔會自動填好；自己複製的請填瀏覽器開得了的那個網址。
   userName  : 網頁上輸入的「使用者名字」（作業區勾選用的 npw.user）。留空 = Windows 登入帳號。
-              兩邊必須一致，工具只處理自己名字的佇列。
+              兩邊必須一致，工具只處理自己名字的佇列（網站有 Windows 驗證時以登入帳號為準）。
   jobTimeoutSeconds / retry / keepDays : 逾時、暫時性失敗自動重排、舊檔保留天數（見下方各項說明）。
-              欄位填法記憶 strategy.json 與測項排程時刻 sched_cache.json 放在 <queueRoot>\shared\，所有使用者共用。
+              欄位填法記憶 strategy.json 與測項排程時刻 sched_cache.json 由網站放在佇列的 shared\，所有使用者共用。
   windowTitleRegex : iAUTO 主視窗標題（Regex）。
   menu      : 功能表路徑，用 | 分隔（Full Auto → NPW Customization 延測 / 加測）。
   controls  : 每個表單欄位怎麼找到控制項。先用 Inspect-IautoUi.ps1 把 iAUTO 的控制項清單印出來，
@@ -35,7 +36,8 @@
   result    : SUBMIT 後跳出的訊息視窗，成功判定的 Regex；waitSeconds 等待上限。
 -->
 <config>
-  <queueRoot>\\umcesidb02\TF\TF2\EQ1\AMAT\NPW\test\iauto_queue</queueRoot>
+  <!-- 留空的話，網頁「下載背景工具」打包時會自動填成你開網頁用的網址 -->
+  <webUrl></webUrl>
   <userName></userName>
   <pollSeconds>2</pollSeconds>
   <heartbeatSeconds>5</heartbeatSeconds>

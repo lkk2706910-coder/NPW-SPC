@@ -1,16 +1,18 @@
-NPW iAUTO 背景工具（個人版）1.1
+NPW iAUTO 背景工具（個人版）2.0
 ================================
 
-作業區（down chart）勾選格子 → 網頁跳出確認視窗選「延測」或「加測備控片」→ 工作寫進共用佇列 →
-**你自己電腦上的這個工具**在你已登入的 iAUTO User Interface(P58) 裡自動開 Full Auto → NPW Customization
+作業區（down chart）勾選格子 → 網頁跳出確認視窗選「延測」或「加測備控片」→ 工作進入網站的佇列 →
+**你自己電腦上的這個工具**向網頁領工作，在你已登入的 iAUTO User Interface(P58) 裡自動開 Full Auto → NPW Customization
 延測 / 加測、填表、SUBMIT，截圖後把結果回報到網頁（格子上會出現「延測·完成」之類的徽章）。
 
 架構與 eFDC 個人背景工具相同：每人一台電腦、各自並行；沒有共用的背景電腦。
+**2.0 起工具只跟網頁講話（HTTP），不碰共用資料夾**：佇列檔案全部由網站（應用程式集區帳號）讀寫，
+使用者只要瀏覽器開得了網頁就能用，不需要申請任何資料夾權限。
 
 ```
-網頁 NPW_Alarm.aspx  ──寫工作──►  <IautoQueueRoot>\users\<帳號雜湊>\pending\*.ticket + jobs\<id>.xml
-                                          ▲
-使用者電腦 NpwIautoWorker.ps1 ──讀取──────┘   → 操作 iAUTO → images\<id>.png、logs\<id>.txt、heartbeat.xml
+網頁 NPW_Alarm.aspx ──► <IautoQueueRoot>\users\<帳號雜湊>\  pending\*.ticket、jobs\<id>.xml、images\、logs\、heartbeat.xml
+        ▲  ?op=iautoclaim / iautoupdate / iautoheartbeat / iautoupload / iautologappend / iautoshared …（只有網站會碰檔案）
+使用者電腦 NpwIautoWorker.ps1（設定檔 webUrl = 這個網頁）──► 操作 iAUTO → 截圖、紀錄、結果都用 HTTP 送回網頁
 ```
 
 檔案
@@ -22,15 +24,17 @@ NPW iAUTO 背景工具（個人版）1.1
 | `DryRun-NpwWorker.cmd` | 雙擊做 DryRun：只找控制項、不輸入不送出，處理一筆就結束 |
 | `Inspect-IautoUi.ps1` / `.cmd` | 把 iAUTO 畫面所有控制項列成清單，用來填對應設定 |
 | `Probe-IautoBackground.ps1` / `.cmd` | 背景輸入實驗：iAUTO 不在最前面時，哪些方式（UIA pattern / PostMessage 鍵盤 / PostMessage 滑鼠）還能填值、選列、開細項；結果在 `iauto_bg_probe.txt` |
-| `iauto.config.xml` | 佇列路徑、使用者名稱、逾時 / 重試 / 保留天數、功能表路徑、各欄位控制項對應 |
+| `iauto.config.xml` | 網頁網址（webUrl）、使用者名稱、逾時 / 重試 / 保留天數、功能表路徑、各欄位控制項對應 |
 
 第一次使用
 ----------
 1. 在網頁作業區按「下載背景工具」拿 zip（只含需要的檔案：工具、啟動 / DryRun / Inspect 的 .cmd、設定檔、本說明），
    解壓到自己的電腦（例如 `C:\NPW\iauto_worker`）；或直接把整個 `iauto_worker` 資料夾複製過去。
-2. 編輯 `iauto.config.xml`：
-   - `queueRoot`：網站 `web.config` 的 `IautoQueueRoot`，填從你電腦看得到的 UNC 路徑（需有讀寫權限）。
+2. 看一下 `iauto.config.xml`：
+   - `webUrl`：網頁 NPW_Alarm.aspx 的網址。從網頁下載的 zip **已自動填好**（填的是你開網頁用的那個網址）；
+     自己複製資料夾的話請填瀏覽器開得了的網址，例如 `http://主機/TF2/NPW_Alarm.aspx`。
    - `userName`：和網頁作業區「使用者」顯示的名字**完全相同**（網頁右上「更改」可看）。留空 = Windows 帳號。
+   - 不需要共用資料夾權限；1.x 的 `queueRoot` 已不再使用。
 3. 第一頁的控制項對應已依「延測」與「加測」畫面的 Inspect 結果填好（cmdNew / dpStart / txtPurpose …，兩頁相同）。
    iAUTO 改版後若找不到欄位，請在該畫面執行 `Inspect-IautoUi.cmd`，
    會產生 `iauto_ui_dump.txt`（加測請在第一頁和「ADD ACTION 之後的第二頁」各做一次）。對照裡面的 Name / AutomationId，把 `iauto.config.xml` 的 `<controls>` 填好
@@ -81,6 +85,17 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
 - SUBMIT 後若出現訊息視窗，工具會讀其文字判定成功 / 失敗（`result` 的 Regex 可調）並按「確定」。
 - 工具重新啟動時，上次執行到一半的工作會標成失敗，**不會自動重跑**（無法確認上次有沒有按到 SUBMIT）；請到網頁徽章視窗按「重新送出」。
 
+2.0：改走網頁 API
+------------------
+- 工具不再讀寫 `<IautoQueueRoot>`：領工作（`iautoclaim`）、進度 / 結果（`iautoupdate`、`iautorequeue`、`iautorelease`）、心跳（`iautoheartbeat`，
+  回應順便帶「使用者按了中止」）、截圖上傳（`iautoupload`）、工作紀錄（`iautologappend`，每 3 秒或滿 4 KB 送一批）、
+  共用的 `strategy.json` / `sched_cache.json`（`iautoshared`）、清舊檔（`iautoprune`）全部是對 `webUrl` 的 HTTP 呼叫，帶 Windows 認證。
+- 啟動時先 `iautostart` 報到：網站建好這個使用者的資料夾，並把上次中斷留下的執行中工作標記失敗；連不上網頁會直接結束並說明原因。
+- 網頁連不上時只印一行警告並一直重試，恢復時印「網頁連線恢復」；執行中的進度回報失敗不會中斷工作，最後的完成 / 失敗回報失敗才算錯。
+- 截圖先存本機 `%TEMP%\npw_iauto_shots\<id>.png` 再上傳，留 2 天備查。
+- 升級：舊版 `iauto.config.xml` 把 `<queueRoot>` 換成 `<webUrl>`（或重新從網頁下載 zip）；網站要同時更新 `NPW_Alarm.aspx.cs`。
+  佇列檔案格式不變，舊工作紀錄與徽章照舊。
+
 穩定性（1.1）
 ------------
 - **逾時**：一筆工作做到 SUBMIT 之前最多 `jobTimeoutSeconds`（預設 300 秒）。超過就把 iAUTO 畫面清回第一頁（第二頁 CANCEL → RESET）並當暫時性失敗處理。
@@ -92,7 +107,7 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
 - **開工前清畫面**：每筆開始前若第二頁還留在畫面上（上一筆失敗 / 中止），先 CANCEL 回第一頁再開功能表；Create NC Action 有殘留列則 RESET。
 - **心跳**：執行工作中也每 `heartbeatSeconds` 寫一次（含目前工作與排隊數），網頁不會在長工作中誤判未連線；
   網頁作業區「所有背景工具」窗格列出每位使用者的工具狀態（在線 / 電腦 / 版本 / 目前工作 / 排隊）。
-- **共用資料**：欄位填法記憶 `strategy.json` 與測項排程時刻 `sched_cache.json` 改放 `<queueRoot>\shared\`，所有電腦共用（第一次會把自己資料夾的舊檔搬過去）。
+- **共用資料**：欄位填法記憶 `strategy.json` 與測項排程時刻 `sched_cache.json` 放在佇列的 `shared\`（由網站讀寫），所有電腦共用。
 - **清理**：閒置時每 12 小時清掉 `logs\`、`images\`、`jobs\` 裡超過 `keepDays`（預設 30 天）的檔案。
 
 背景輸入實驗結論（2026-12-15，`Probe-IautoBackground.ps1` 第 1–10 版，共 11 輪）
@@ -118,5 +133,6 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
 --------
 - 這不是 Windows 服務，不會開機自動執行；使用期間需登入 Windows、電腦不鎖定、iAUTO 保持開啟。
 - UI Automation 依賴 iAUTO 的控制項名稱 / AutomationId，iAUTO 改版後可能要重新 Inspect 並更新設定。
-- 網頁本身沒有登入機制，佇列只以「使用者名字」區分；請不要用別人的名字。
+- 網頁本身沒有登入機制，佇列只以「使用者名字」區分；請不要用別人的名字（網站若開了 Windows 驗證則以登入帳號為準）。
+- 工具只需要能用瀏覽器開網頁；若公司有 proxy 設定，PowerShell 會沿用 IE / 系統的 proxy 與例外清單。
 - 工具不會改變 iAUTO 的站點 / 廠區設定；送出的機台、測項、日期以網頁確認視窗為準。
