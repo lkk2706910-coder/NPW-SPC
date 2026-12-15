@@ -6,7 +6,8 @@
 #         執行中不用動滑鼠鍵盤，約 1 分鐘；結束後把 iauto_bg_probe.txt 的內容貼給我。
 #
 #   用法：
-#     powershell -STA -ExecutionPolicy Bypass -File Probe-IautoBackground.ps1 -Eqpid NISACVD-B01 -Keyword _DAILY_
+#     powershell -STA -ExecutionPolicy Bypass -File Probe-IautoBackground.ps1 -Eqpid NISACVD-B01 -Keyword _DAILY_ -Eqpid2 NISACVD-B02 -Keyword2 _XFER
+#     （方式 A 用 Eqpid / Keyword，方式 B 用 Eqpid2 / Keyword2，兩組要不一樣，查詢結果才分得出是哪次填的）
 #     -AllowAdd   也測 ADD（把選到的列加進 Create NC Action）和「雙擊開細項頁」，做完會自己按細項頁 CANCEL，
 #                 但 Create NC Action 會留一列，請事後手動 RESET（不會 SUBMIT）
 #
@@ -18,6 +19,8 @@ param(
     [string]$ConfigPath = '',
     [string]$Eqpid = 'NISACVD-B01',
     [string]$Keyword = '_DAILY_',
+    [string]$Eqpid2 = 'NISACVD-B02',
+    [string]$Keyword2 = '_XFER',
     [switch]$AllowAdd,
     [string]$Out = ''
 )
@@ -79,16 +82,9 @@ public static class NpwProbe {
         PostMessage(h, alt ? 0x104u : 0x100u, (IntPtr)vk, (IntPtr)down);
         PostMessage(h, alt ? 0x105u : 0x101u, (IntPtr)vk, (IntPtr)up);
     }
+    // 文字只送 WM_CHAR：WPF 的訊息迴圈會對 WM_KEYDOWN 再做 TranslateMessage，多送 KEYDOWN 每個字會被打兩次
     public static void PostChar(IntPtr h, char ch) {
-        short vks = VkKeyScan(ch); int vk = vks & 0xFF; bool shift = (vks & 0x100) != 0;
-        long sc = (long)MapVirtualKey((uint)vk, 0);
-        long down = 1L | (sc << 16); long up = down | (1L << 30) | (1L << 31);
-        long shDown = 1L | ((long)MapVirtualKey(0x10, 0) << 16); long shUp = shDown | (1L << 30) | (1L << 31);
-        if (shift) PostMessage(h, 0x100, (IntPtr)0x10, (IntPtr)shDown);
-        PostMessage(h, 0x100, (IntPtr)vk, (IntPtr)down);
-        PostMessage(h, 0x102, (IntPtr)((int)ch), (IntPtr)down);
-        PostMessage(h, 0x101, (IntPtr)vk, (IntPtr)up);
-        if (shift) PostMessage(h, 0x101, (IntPtr)0x10, (IntPtr)shUp);
+        PostMessage(h, 0x102, (IntPtr)((int)ch), (IntPtr)1);
     }
     // 滑鼠：對座標下的子視窗送 MOUSEMOVE → LBUTTONDOWN → LBUTTONUP（dbl = 再加 LBUTTONDBLCLK + UP）
     public static IntPtr PostClick(IntPtr top, int sx, int sy, bool dbl) {
@@ -292,13 +288,27 @@ function Get-KeyTarget($el) {
 }
 function Post-Text([IntPtr]$h, [string]$text) { foreach ($ch in $text.ToCharArray()) { [NpwProbe]::PostChar($h, $ch); Start-Sleep -Milliseconds 30 } }
 function Post-Key([IntPtr]$h, [int]$vk, [bool]$alt = $false) { [NpwProbe]::PostKey($h, $vk, $alt) }
-function Post-SelectAllDelete([IntPtr]$h) {
-    # Ctrl+A 再 Delete（Ctrl 用 KEYDOWN/KEYUP 包住）
-    $upBits = [long]1 -bor ([long]1 -shl 30) -bor ([long]1 -shl 31)
-    [NpwProbe]::PostMessage($h, 0x100, [IntPtr]0x11, [IntPtr]1) | Out-Null
-    Post-Key $h 0x41; Start-Sleep -Milliseconds 50
-    [NpwProbe]::PostMessage($h, 0x101, [IntPtr]0x11, [IntPtr]$upBits) | Out-Null
-    Post-Key $h 0x2E; Start-Sleep -Milliseconds 100
+# 用 ValuePattern 把文字框清空（Ctrl+A 這種組合鍵用 PostMessage 送不進 WPF：它看的是真實鍵盤狀態）
+function Clear-Edit($el) {
+    $vp = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { $vp.SetValue(''); Start-Sleep -Milliseconds 150 }
+}
+# 方式 A：SetFocus → ValuePattern.SetValue → PostMessage Tab 離開
+function Set-ValueAndTab($el, [IntPtr]$h, [string]$v) {
+    try { $el.SetFocus() } catch { }
+    Start-Sleep -Milliseconds 150
+    $vp = $null
+    if (-not $el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { throw '沒有 ValuePattern' }
+    $vp.SetValue($v); Start-Sleep -Milliseconds 400
+    Post-Key $h 0x09; Start-Sleep -Milliseconds 800
+}
+# 方式 B：SetFocus → SetValue('') 清空 → PostMessage 只送 WM_CHAR 逐字打 → Tab 離開
+function Type-ValueAndTab($el, [IntPtr]$h, [string]$v) {
+    try { $el.SetFocus() } catch { }
+    Start-Sleep -Milliseconds 150
+    Clear-Edit $el
+    Post-Text $h $v; Start-Sleep -Milliseconds 600
+    Post-Key $h 0x09; Start-Sleep -Milliseconds 800
 }
 # 把本視窗（PowerShell 主控台）拉到最前面，確認 iAUTO 真的在背景
 function Ensure-Background {
@@ -318,7 +328,7 @@ foreach ($w in $AE::RootElement.FindAll($TS::Children, [System.Windows.Automatio
 if (-not $win) { Write-Host "找不到 iAUTO 視窗（$rx），請先開啟並登入 iAUTO、開到延測畫面" -ForegroundColor Red; exit 1 }
 $script:MainHwnd = [IntPtr]$win.Current.NativeWindowHandle
 Log ("iAUTO 視窗：" + $win.Current.Name + "  hwnd=" + [NpwProbe]::Describe($script:MainHwnd) + "  pid=" + $win.Current.ProcessId) 'Cyan'
-Log ("參數：EQPID=$Eqpid  關鍵字=$Keyword  AllowAdd=" + $AllowAdd.IsPresent)
+Log ("參數：方式 A 用 EQPID=$Eqpid 關鍵字=$Keyword；方式 B 用 EQPID=$Eqpid2 關鍵字=$Keyword2；AllowAdd=" + $AllowAdd.IsPresent)
 $cur0 = Cursor-Pos
 $add0 = Find-Control $win 'BTN_ADD_ACTION'
 if (-not $add0) { Log '找不到 ADD ACTION 按鈕：請先把 iAUTO 開到「NPW Customization 延測」畫面再執行' 'Red'; [System.IO.File]::WriteAllText($Out, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false))); exit 1 }
@@ -338,121 +348,59 @@ foreach ($pair in @(@('Q_MONITOR_NAME', $qEdit), @('Q_EQPID', $qEqp), @('QUERY_G
 $bgOk = Ensure-Background
 Log ("前景視窗：" + [NpwProbe]::Describe([NpwProbe]::GetForegroundWindow()) + "  iAUTO 在背景=" + $bgOk)
 
-# ===== T1：Query 區 MONITOR NAME 文字框（type=edit）=====
-if ($qEdit) {
-    # 1a UIA ValuePattern.SetValue
-    $vp = $null
-    if ($qEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
-        try { $vp.SetValue('ZZPROBE'); Start-Sleep -Milliseconds 400; $now = Get-ElementValue $qEdit; Result 'T1a MONITOR NAME 用 ValuePattern.SetValue' ($now -eq 'ZZPROBE') "畫面值「$now」（已知畫面會顯示，但 iAUTO 可能不認；看 T3 的查詢結果）"; $vp.SetValue('') } catch { Result 'T1a MONITOR NAME 用 ValuePattern.SetValue' $false $_.Exception.Message }
-    } else { Result 'T1a MONITOR NAME 用 ValuePattern.SetValue' $false '沒有 ValuePattern' }
-    # 1b UIA SetFocus + PostMessage 打字
-    $h = Get-KeyTarget $qEdit
-    try { $qEdit.SetFocus() } catch { Log "  SetFocus 失敗：$($_.Exception.Message)" 'Yellow' }
-    Start-Sleep -Milliseconds 200
-    Log ("  鍵盤目標 hwnd=" + [NpwProbe]::Describe($h) + "  Win32 焦點=0x" + ([NpwProbe]::GetFocus()).ToString('X'))
-    Post-SelectAllDelete $h
-    Post-Text $h $Keyword
-    Start-Sleep -Milliseconds 500
-    $now = Get-ElementValue $qEdit
-    Result 'T1b MONITOR NAME 用 PostMessage 打字（不需前景）' ($now.Trim() -eq $Keyword) "畫面值「$now」，期望「$Keyword」"
-    if ($now.Trim() -ne $Keyword) { try { if ($vp) { $vp.SetValue($Keyword); Log '  改用 SetValue 把關鍵字放進去，T3 才能驗證' } } catch { } }
-}
-
-# ===== T2：Query 區 EQPID 可編輯下拉（type=combo）=====
-if ($qEqp) {
-    $btn = Find-RowButton $win $qEqp
-    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-    $combo = $null; $node = $qEqp
-    for ($i = 0; $i -lt 4 -and $node; $i++) { try { $ec = $null; if ($node.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ec)) { $combo = $node; break } } catch { }; try { $node = $walker.GetParent($node) } catch { break } }
-    Log ("  下拉鈕=" + $(if ($btn) { 'ok' } else { '找不到' }) + "  有 ExpandCollapsePattern 的祖先=" + $(if ($combo) { $combo.Current.ControlType.ProgrammaticName } else { '無' }))
-    $h = Get-KeyTarget $qEqp
-    $got = $false
-    # 2a：ExpandCollapse 開清單 → PostMessage 打字 → Tab
-    if ($combo -and -not $got) {
-        try {
-            $ec = $null; $combo.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ec) | Out-Null
-            $ec.Expand(); Start-Sleep -Milliseconds 600
-            $n = Count-PopupItems $win
-            Log "  ExpandCollapse.Expand 之後看得到的清單項目 $n 個"
-            try { $qEqp.SetFocus() } catch { }
-            Post-SelectAllDelete $h; Post-Text $h $Eqpid; Start-Sleep -Milliseconds 600; Post-Key $h 0x09; Start-Sleep -Milliseconds 800
-            $now = Get-ElementValue $qEqp
-            $got = ($now.Trim() -eq $Eqpid)
-            Result 'T2a EQPID：ExpandCollapse 開清單 + PostMessage 打字 + Tab' $got "畫面值「$now」"
-        } catch { Result 'T2a EQPID：ExpandCollapse 開清單 + PostMessage 打字 + Tab' $false $_.Exception.Message }
-    }
-    # 2b：下拉鈕 InvokePattern 開清單 → PostMessage 打字 → Tab
-    if ($btn -and -not $got) {
-        try {
-            $how = Invoke-Pattern $btn
-            Start-Sleep -Milliseconds 600
-            $n = Count-PopupItems $win
-            Log "  下拉鈕 $how 之後看得到的清單項目 $n 個"
-            try { $qEqp.SetFocus() } catch { }
-            Post-SelectAllDelete $h; Post-Text $h $Eqpid; Start-Sleep -Milliseconds 600; Post-Key $h 0x09; Start-Sleep -Milliseconds 800
-            $now = Get-ElementValue $qEqp
-            $got = ($now.Trim() -eq $Eqpid)
-            Result 'T2b EQPID：下拉鈕 Invoke 開清單 + PostMessage 打字 + Tab' $got "畫面值「$now」（鈕用 $how）"
-        } catch { Result 'T2b EQPID：下拉鈕 Invoke 開清單 + PostMessage 打字 + Tab' $false $_.Exception.Message }
-    }
-    # 2c：PostMessage Alt+Down 開清單 → 打字 → Tab
-    if (-not $got) {
-        try {
-            try { $qEqp.SetFocus() } catch { }
-            Post-Key $h 0x28 $true; Start-Sleep -Milliseconds 600
-            $n = Count-PopupItems $win
-            Log "  PostMessage Alt+Down 之後看得到的清單項目 $n 個"
-            Post-SelectAllDelete $h; Post-Text $h $Eqpid; Start-Sleep -Milliseconds 600; Post-Key $h 0x09; Start-Sleep -Milliseconds 800
-            $now = Get-ElementValue $qEqp
-            $got = ($now.Trim() -eq $Eqpid)
-            Result 'T2c EQPID：PostMessage Alt+Down 開清單 + 打字 + Tab' $got "畫面值「$now」"
-        } catch { Result 'T2c EQPID：PostMessage Alt+Down 開清單 + 打字 + Tab' $false $_.Exception.Message }
-    }
-    # 2d：打字 + 方向鍵 Down + Enter（不開清單）
-    if (-not $got) {
-        try {
-            try { $qEqp.SetFocus() } catch { }
-            Post-SelectAllDelete $h; Post-Text $h $Eqpid; Start-Sleep -Milliseconds 800; Post-Key $h 0x28; Start-Sleep -Milliseconds 300; Post-Key $h 0x0D; Start-Sleep -Milliseconds 800
-            $now = Get-ElementValue $qEqp
-            $got = ($now.Trim() -eq $Eqpid)
-            Result 'T2d EQPID：PostMessage 打字 + Down + Enter' $got "畫面值「$now」"
-        } catch { Result 'T2d EQPID：PostMessage 打字 + Down + Enter' $false $_.Exception.Message }
-    }
-    # 2e：純 ValuePattern（已知畫面會顯示但常被還原）
-    if (-not $got) {
-        $vp = $null
-        if ($qEqp.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
-            try { $vp.SetValue($Eqpid); Start-Sleep -Milliseconds 300; Post-Key $h 0x09; Start-Sleep -Milliseconds 800; $now = Get-ElementValue $qEqp; $got = ($now.Trim() -eq $Eqpid); Result 'T2e EQPID：ValuePattern.SetValue + Tab' $got "畫面值「$now」" } catch { Result 'T2e EQPID：ValuePattern.SetValue + Tab' $false $_.Exception.Message }
-        } else { Result 'T2e EQPID：ValuePattern.SetValue + Tab' $false '沒有 ValuePattern' }
-    }
-    if (-not $got) { Log '  EQPID 所有背景方式都填不進去；T3 的查詢結果會沒有資料（或是上一次留下的 EQPID）' 'Yellow' }
-}
-
-# ===== T3：QUERY（InvokePattern）→ 結果列數、MONITOR NAME 是否都含關鍵字 =====
-$rows = 0
-if ($qBtn -and $qGrid) {
+# 按 QUERY（InvokePattern）等結果，回傳 @{ Rows; Names }（MONITOR NAME 欄前 30 列）
+function Run-Query([string]$label) {
     $before = Get-GridRowCount $qGrid
     $how = Invoke-Pattern $qBtn
-    if (-not $how) { Result 'T3 QUERY 按鈕 InvokePattern' $false '按鈕沒有 InvokePattern' }
-    else {
-        $ok = Wait-Until { (Get-GridRowCount $qGrid) -gt 0 -and (Get-GridRowCount $qGrid) -ne $before } 20
-        Start-Sleep -Milliseconds 800
-        $rows = Get-GridRowCount $qGrid
-        $gp = Get-GridPattern $qGrid
-        $nameCol = -1; $names = @()
-        try {
-            $tp = $null
-            if ($qGrid.TryGetCurrentPattern([System.Windows.Automation.TablePattern]::Pattern, [ref]$tp)) { $hs = $tp.Current.GetColumnHeaders(); for ($i = 0; $i -lt $hs.Length; $i++) { if (([string]$hs[$i].Current.Name).Trim().ToUpper() -eq 'MONITOR NAME') { $nameCol = $i } } }
-        } catch { }
-        if ($gp -and $nameCol -ge 0) { for ($r = 0; $r -lt [Math]::Min($rows, 30); $r++) { try { $names += (Get-CellText $gp.GetItem($r, $nameCol)) } catch { } } }
-        $allKw = ($names.Count -gt 0) -and (@($names | Where-Object { $_ -notmatch [regex]::Escape($Keyword) }).Count -eq 0)
-        $allEqp = ($names.Count -gt 0) -and (@($names | Where-Object { $_ -notmatch ('^' + [regex]::Escape($Eqpid)) }).Count -eq 0)
-        Result 'T3 QUERY（InvokePattern，不需前景）' ($rows -gt 0) ("之前 $before 列 → 現在 $rows 列（$how）")
-        Log ("  MONITOR NAME 前幾列：" + (($names | Select-Object -First 8) -join ' / '))
-        Result 'T3 結果是否都含關鍵字（= iAUTO 有認 T1 填的字）' $allKw ("$($names.Count) 列檢查，關鍵字「$Keyword」")
-        Result 'T3 結果是否都是這台機台（= iAUTO 有認 T2 填的 EQPID）' $allEqp ("EQPID「$Eqpid」")
-    }
+    if (-not $how) { Result "$label QUERY 按鈕 InvokePattern" $false '按鈕沒有 InvokePattern'; return @{ Rows = 0; Names = @() } }
+    # 結果可能跟上一次一樣多列：等 1.5 秒讓畫面刷新，再最多等 20 秒有資料
+    Start-Sleep -Milliseconds 1500
+    [void](Wait-Until { (Get-GridRowCount $qGrid) -gt 0 } 20)
+    Start-Sleep -Milliseconds 800
+    $n = Get-GridRowCount $qGrid
+    $gp = Get-GridPattern $qGrid
+    $nameCol = -1; $names = @()
+    try {
+        $tp = $null
+        if ($qGrid.TryGetCurrentPattern([System.Windows.Automation.TablePattern]::Pattern, [ref]$tp)) { $hs = $tp.Current.GetColumnHeaders(); for ($i = 0; $i -lt $hs.Length; $i++) { if (([string]$hs[$i].Current.Name).Trim().ToUpper() -eq 'MONITOR NAME') { $nameCol = $i } } }
+    } catch { }
+    if ($gp -and $nameCol -ge 0) { for ($r = 0; $r -lt [Math]::Min($n, 30); $r++) { try { $names += (Get-CellText $gp.GetItem($r, $nameCol)) } catch { } } }
+    Log ("  $label QUERY（$how）：之前 $before 列 → $n 列；MONITOR NAME 前幾列：" + (($names | Select-Object -First 8) -join ' / '))
+    return @{ Rows = $n; Names = $names }
 }
+function Test-AllMatch($names, [string]$rx) { if (-not $names -or $names.Count -eq 0) { return $false }; return (@($names | Where-Object { $_ -notmatch $rx }).Count -eq 0) }
+
+# ===== T1 + T2 + T3：Query 區 EQPID / MONITOR NAME 用兩種背景方式填，各 QUERY 一次，由結果驗證 iAUTO 有沒有真的認 =====
+#   方式 A：ValuePattern.SetValue + PostMessage Tab（第一版實驗 EQPID 用這個成功）
+#   方式 B：SetValue('') 清空 + PostMessage 只送 WM_CHAR 打字 + Tab（第一版送 KEYDOWN 會被 WPF 再翻譯一次而打兩遍，這版只送 WM_CHAR）
+$rows = 0
+if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
+    $hE = Get-KeyTarget $qEqp; $hM = Get-KeyTarget $qEdit
+    Log ("  鍵盤目標 hwnd=" + [NpwProbe]::Describe($hM))
+    # ---- 方式 A ----
+    [void](Ensure-Background)
+    $okA1 = $false; $okA2 = $false
+    try { Set-ValueAndTab $qEqp $hE $Eqpid; $now = Get-ElementValue $qEqp; $okA1 = ($now.Trim() -eq $Eqpid); Result 'T1a EQPID：SetValue + PostMessage Tab' $okA1 "畫面值「$now」" } catch { Result 'T1a EQPID：SetValue + PostMessage Tab' $false $_.Exception.Message }
+    try { Set-ValueAndTab $qEdit $hM $Keyword; $now = Get-ElementValue $qEdit; $okA2 = ($now.Trim() -eq $Keyword); Result 'T1b MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $okA2 "畫面值「$now」" } catch { Result 'T1b MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $false $_.Exception.Message }
+    $qa = Run-Query 'T1c'
+    Result 'T1c 方式 A 後 QUERY：結果全是這台機台（iAUTO 認了 EQPID）' (Test-AllMatch $qa.Names ('^' + [regex]::Escape($Eqpid))) "$($qa.Rows) 列，EQPID「$Eqpid」"
+    Result 'T1d 方式 A 後 QUERY：結果全含關鍵字（iAUTO 認了 MONITOR NAME）' (Test-AllMatch $qa.Names ([regex]::Escape($Keyword))) "$($qa.Rows) 列，關鍵字「$Keyword」"
+    # ---- 方式 B（換另一台機台 / 另一個關鍵字，結果才分得出是不是這次填的）----
+    [void](Ensure-Background)
+    $okB1 = $false; $okB2 = $false
+    try { Type-ValueAndTab $qEqp $hE $Eqpid2; $now = Get-ElementValue $qEqp; $okB1 = ($now.Trim() -eq $Eqpid2); Result 'T2a EQPID：清空 + PostMessage WM_CHAR 打字 + Tab' $okB1 "畫面值「$now」" } catch { Result 'T2a EQPID：清空 + PostMessage WM_CHAR 打字 + Tab' $false $_.Exception.Message }
+    try { Type-ValueAndTab $qEdit $hM $Keyword2; $now = Get-ElementValue $qEdit; $okB2 = ($now.Trim() -eq $Keyword2); Result 'T2b MONITOR NAME 關鍵字：清空 + PostMessage WM_CHAR 打字 + Tab' $okB2 "畫面值「$now」" } catch { Result 'T2b MONITOR NAME 關鍵字：清空 + PostMessage WM_CHAR 打字 + Tab' $false $_.Exception.Message }
+    $qb = Run-Query 'T2c'
+    Result 'T2c 方式 B 後 QUERY：結果全是這台機台（iAUTO 認了 EQPID）' (Test-AllMatch $qb.Names ('^' + [regex]::Escape($Eqpid2))) "$($qb.Rows) 列，EQPID「$Eqpid2」"
+    Result 'T2d 方式 B 後 QUERY：結果全含關鍵字（iAUTO 認了 MONITOR NAME）' (Test-AllMatch $qb.Names ([regex]::Escape($Keyword2))) "$($qb.Rows) 列，關鍵字「$Keyword2」"
+    # ---- 方式 C：關鍵字只用 SetValue 不送 Tab（對照組；第一版看起來不被認）----
+    [void](Ensure-Background)
+    try { $vp = $null; if ($qEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { $vp.SetValue($Keyword); Start-Sleep -Milliseconds 400 } } catch { }
+    $qc = Run-Query 'T3'
+    Result 'T3 對照：關鍵字只 SetValue 不送 Tab → QUERY 結果全含關鍵字' (Test-AllMatch $qc.Names ([regex]::Escape($Keyword))) "$($qc.Rows) 列，關鍵字「$Keyword」（EQPID 仍是 $Eqpid2）"
+    $rows = $qc.Rows
+} else { Log 'Query 區控制項不齊，T1–T3 略過' 'Yellow' }
+
 
 # ===== T4：Query 結果表格選列（不動游標）=====
 if ($qGrid -and $rows -gt 0) {
