@@ -1046,7 +1046,9 @@
                 'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
                 'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_FSPUMP_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},      // NISACVD-B04_DAILY_FSPUMP_AC_PA / _FSPUMP_BC_PA
                 // DAILY_PA：網頁照樣勾 A/B/C；A、B 包在 DAILY_AB_PA（只勾其中一個時，工具在第二頁把另一個 chamber 的列 DEL 掉），C 是 DAILY_C_PA
-                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'}
+                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'},
+                // SACVD（2026-12-15 依 iAUTO 查詢結果）：5.5K = SACVD-B04_DAILY_NOSCRB_PA_A / _B / _C
+                'SACVD|5.5K':{MONITOR_NAME:'%_DAILY_NOSCRB_PA_{CH}'}
             },
             // 個別機台例外（機台|測項，優先於 typeItems）：
             // NISACVD-B01 的週 PA 只有一個測項 NISACVD-B01_Weekly_PA_ABC 包三個 chamber → 跟 DAILY_PA 一樣用 {GRP}，只勾部分 chamber 時第二頁把其他列 DEL 掉
@@ -1091,7 +1093,8 @@
                 'NISACVD|XFER':{MONITOR_NAME:'*_DAILY_XFER-PORT*'},
                 'NISACVD|Weekly PA':{MONITOR_NAME:'%_Weekly_{CH}_PA'},
                 'NISACVD|FSPA':{MONITOR_NAME:'%_DAILY_FSPUMP_{CH}_PA',CHAMBERS:'AC,BC',CHILD_EQPID:'-'},
-                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'}
+                'NISACVD|DAILY_PA':{MONITOR_NAME:'%_DAILY_{GRP}_PA',CHAMBERS:'A,B,C',GROUPS:'AB,C',CHILD_EQPID:'-'},
+                'SACVD|5.5K':{MONITOR_NAME:'%_DAILY_NOSCRB_PA_{CH}'}
             },
             machineItems:{'SACVD-B10|5.5K':{MONITOR_NAME:''}}
         };
