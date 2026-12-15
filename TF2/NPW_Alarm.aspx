@@ -1050,7 +1050,10 @@
                 // SACVD（2026-12-15 依 iAUTO 查詢結果）：5.5K = SACVD-B04_DAILY_NOSCRB_PA_A / _B / _C
                 'SACVD|5.5K':{MONITOR_NAME:'%_DAILY_NOSCRB_PA_{CH}'},
                 // SACVD 的 XFER 只有一個測項、沒有 PORT（ISBYEQP=T）：SA_HARP 的 SACVD-B04_DAILY_XFER、SA_SA 的 SACVD-B02_DAILY_XFER 都是這個樣式
-                'SACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER'}
+                'SACVD|XFER':{MONITOR_NAME:'%_DAILY_XFER'},
+                // SA_SA 的 2K：SACVD-B02_NOSCRB_USG2K_PA_A / _B / _C；排程表的「CHC 2K」= 只有 chamber C 的 2K
+                'SACVD|2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}'},
+                'SACVD|CHC 2K':{MONITOR_NAME:'%_NOSCRB_USG2K_PA_{CH}',CHAMBERS:'C'}
             },
             // 個別機台例外（機台|測項，優先於 typeItems）：
             // NISACVD-B01 的週 PA 只有一個測項 NISACVD-B01_Weekly_PA_ABC 包三個 chamber → 跟 DAILY_PA 一樣用 {GRP}，只勾部分 chamber 時第二頁把其他列 DEL 掉
