@@ -77,6 +77,12 @@ if ($RetryMax -lt 1) { $RetryMax = 1 }
 # logs\ images\ jobs\ 保留天數（0 = 不清理）
 $KeepDays = 30
 if ($null -ne $Cfg.config.keepDays -and [string]$Cfg.config.keepDays -ne '') { $KeepDays = [int]$Cfg.config.keepDays }
+# 輸入方式：foreground = 真的滑鼠鍵盤（iAUTO 要在最前面、執行中使用者不能動電腦）；
+#           background = 用 PostMessage 對 iAUTO 視窗送滑鼠 / 鍵盤訊息 + UIA pattern（不動游標、不搶前景、使用者可以繼續用電腦）
+#           Probe-IautoBackground 實驗結果：WM_CHAR 打字 + Tab、SetValue + Tab、PostMessage 滑鼠點列、InvokePattern 按鈕在背景都被 iAUTO 接受
+$InputMode = 'foreground'
+try { $im = [string]$Cfg.config.inputMode; if ($im) { $InputMode = $im.Trim().ToLower() } } catch { }
+$Background = ($InputMode -eq 'background')
 $App = $Cfg.config.app
 
 function Get-OwnerKey([string]$name) {
@@ -329,6 +335,8 @@ function Find-MainWindow {
 function Bring-ToFront($win) {
     $h = [IntPtr]$win.Current.NativeWindowHandle
     if ($h -ne [IntPtr]::Zero) {
+        # 背景模式：不搶前景；只有被縮到最小時用 SW_SHOWNOACTIVATE 還原（縮小時控制項沒有座標，滑鼠訊息送不到）
+        if ($Background) { if ([NpwNative]::IsIconic($h)) { [NpwNative]::ShowWindow($h, 4) | Out-Null; Start-Sleep -Milliseconds 300 }; return }
         if ([NpwNative]::IsIconic($h)) { [NpwNative]::ShowWindow($h, 9) | Out-Null }
         [NpwNative]::SetForegroundWindow($h) | Out-Null
     }
@@ -708,7 +716,7 @@ function Invoke-Element($el) {
     # 退而求其次：點擊中心點
     $pt = Get-Center $el
     if (-not $pt) { throw '控制項不在畫面上，無法點擊' }
-    Click-Point $pt
+    Click-Point $pt $el
 }
 Add-Type @"
 using System;
@@ -720,7 +728,126 @@ public static class NpwMouse {
 }
 "@
 function Click-Mouse { [NpwMouse]::Click(); Note-Synthetic; Start-Sleep -Milliseconds 150 }
-function DoubleClick-Point($pt) {
+# ---------- 背景模式：PostMessage 視窗訊息（不動游標、不需要 iAUTO 在最前面） ----------
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class NpwBg {
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hWnd, ref POINT pt);
+    [DllImport("user32.dll")] public static extern IntPtr RealChildWindowFromPoint(IntPtr hwndParent, POINT pt);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rc);
+    // 從頂層視窗往下找螢幕座標所在的最深子視窗（別的程式蓋在上面也沒關係）
+    public static IntPtr ChildAt(IntPtr top, int sx, int sy) {
+        IntPtr h = top;
+        for (int i = 0; i < 20; i++) {
+            POINT p; p.X = sx; p.Y = sy; ScreenToClient(h, ref p);
+            IntPtr c = RealChildWindowFromPoint(h, p);
+            if (c == IntPtr.Zero || c == h) break;
+            h = c;
+        }
+        return h;
+    }
+    public static IntPtr PostClick(IntPtr top, int sx, int sy, bool dbl) {
+        IntPtr h = ChildAt(top, sx, sy);
+        POINT p; p.X = sx; p.Y = sy; ScreenToClient(h, ref p);
+        IntPtr lp = (IntPtr)((p.Y << 16) | (p.X & 0xFFFF));
+        PostMessage(h, 0x200, IntPtr.Zero, lp);
+        PostMessage(h, 0x201, (IntPtr)1, lp); PostMessage(h, 0x202, IntPtr.Zero, lp);
+        if (dbl) { System.Threading.Thread.Sleep(80); PostMessage(h, 0x203, (IntPtr)1, lp); PostMessage(h, 0x202, IntPtr.Zero, lp); }
+        return h;
+    }
+    // 功能鍵：WM_KEYDOWN / WM_KEYUP（alt = WM_SYSKEYDOWN）。文字一律只送 WM_CHAR：WPF 的訊息迴圈會對 KEYDOWN 再做 TranslateMessage，多送會打兩次
+    public static void PostKey(IntPtr h, int vk, bool alt) {
+        long sc = (long)MapVirtualKey((uint)vk, 0);
+        long down = 1L | (sc << 16); if (alt) down |= (1L << 29);
+        long up = down | (1L << 30) | (1L << 31);
+        PostMessage(h, alt ? 0x104u : 0x100u, (IntPtr)vk, (IntPtr)down);
+        PostMessage(h, alt ? 0x105u : 0x101u, (IntPtr)vk, (IntPtr)up);
+    }
+    public static void PostChar(IntPtr h, char ch) { PostMessage(h, 0x102, (IntPtr)((int)ch), (IntPtr)1); }
+}
+"@
+$script:BgFocus = $null      # 背景模式最後聚焦 / 點過的控制項（^a 清空、鍵盤要送到哪個視窗用）
+# 元素所屬的頂層視窗 hwnd（主視窗 / 訊息框 / 下拉 Popup）；拿不到就回主視窗
+function Get-TopHwndOf($el) {
+    try {
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        $node = $el
+        for ($i = 0; $i -lt 30 -and $node; $i++) {
+            $h = [IntPtr]$node.Current.NativeWindowHandle
+            $parent = $walker.GetParent($node)
+            if ($null -eq $parent -or $parent -eq $AE::RootElement) { if ($h -ne [IntPtr]::Zero) { return $h }; break }
+            $node = $parent
+        }
+    } catch { }
+    return (Get-MainHwnd)
+}
+function Get-MainHwnd {
+    $w = $script:MainWin; if (-not $w) { $w = Find-MainWindow; $script:MainWin = $w }
+    if ($w) { return [IntPtr]$w.Current.NativeWindowHandle }
+    return [IntPtr]::Zero
+}
+# 螢幕座標所在的頂層視窗：先看同程序的其他視窗（訊息框、Popup 在主視窗上面），再退回主視窗
+function Get-TopHwndAt($pt, $el = $null) {
+    if ($el) { return (Get-TopHwndOf $el) }
+    $w = $script:MainWin; if (-not $w) { $w = Find-MainWindow }
+    if ($w) {
+        foreach ($p in (Get-ProcessPopups $w)) {
+            try { $b = $p.Current.BoundingRectangle; if ($b.Width -gt 0 -and $pt.X -ge $b.Left -and $pt.X -le $b.Right -and $pt.Y -ge $b.Top -and $pt.Y -le $b.Bottom) { $h = [IntPtr]$p.Current.NativeWindowHandle; if ($h -ne [IntPtr]::Zero) { return $h } } } catch { }
+        }
+    }
+    return (Get-MainHwnd)
+}
+function Get-BgKeyHwnd { if ($script:BgFocus) { return (Get-TopHwndOf $script:BgFocus) }; return (Get-MainHwnd) }
+# 背景模式的 Ctrl+A：組合鍵用 PostMessage 送不進 WPF（它看真實鍵盤狀態），改用 ValuePattern 把最後聚焦的文字框清空
+function Clear-BgFocused {
+    $el = $script:BgFocus
+    if (-not $el) { try { $el = [System.Windows.Automation.AutomationElement]::FocusedElement } catch { } }
+    if (-not $el) { Log '  [背景] 不知道目前聚焦的欄位，無法清空' 'Yellow'; return }
+    $vp = $null
+    try { if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp) -and -not $vp.Current.IsReadOnly) { $vp.SetValue(''); Start-Sleep -Milliseconds 120; return } } catch { }
+    # 沒有 ValuePattern：Home + Shift 選不到，退而求其次 End 再退格 60 次
+    $h = Get-BgKeyHwnd
+    [NpwBg]::PostKey($h, 0x23, $false); for ($i = 0; $i -lt 60; $i++) { [NpwBg]::PostKey($h, 0x08, $false) }; Start-Sleep -Milliseconds 150
+}
+$script:BgVk = @{ TAB = 0x09; ENTER = 0x0D; RETURN = 0x0D; ESC = 0x1B; ESCAPE = 0x1B; BS = 0x08; BACKSPACE = 0x08; DEL = 0x2E; DELETE = 0x2E; HOME = 0x24; END = 0x23; UP = 0x26; DOWN = 0x28; LEFT = 0x25; RIGHT = 0x27; PGUP = 0x21; PGDN = 0x22; INS = 0x2D; INSERT = 0x2D; SPACE = 0x20 }
+for ($fi = 1; $fi -le 12; $fi++) { $script:BgVk["F$fi"] = 0x6F + $fi }
+# 把 SendKeys 語法（{TAB} {ENTER} ^a %{DOWN} 一般文字）翻成 PostMessage：功能鍵送 KEYDOWN/UP、文字送 WM_CHAR、^a 清空、Alt 當 SYSKEY、其他修飾鍵忽略
+function Post-SendKeys([string]$keys) {
+    $h = Get-BgKeyHwnd
+    $i = 0; $alt = $false; $ctrl = $false; $shift = $false
+    while ($i -lt $keys.Length) {
+        $c = $keys[$i]
+        if ($c -eq '^') { $ctrl = $true; $i++; continue }
+        if ($c -eq '%') { $alt = $true; $i++; continue }
+        if ($c -eq '+') { $shift = $true; $i++; continue }
+        $tok = ''
+        if ($c -eq '{') {
+            $j = $keys.IndexOf('}', $i + 1)
+            if ($j -eq $i + 1 -and $keys.Length -gt $j + 1 -and $keys[$j + 1] -eq '}') { $j = $j + 1 }   # {}} = 右大括號本身
+            if ($j -lt 0) { $tok = [string]$c; $i++ } else { $tok = $keys.Substring($i + 1, $j - $i - 1); $i = $j + 1 }
+        } else { $tok = [string]$c; $i++ }
+        $up = $tok.ToUpper()
+        if ($ctrl -and $up -eq 'A') { Clear-BgFocused }
+        elseif ($up -eq 'CAPSLOCK') { }
+        elseif ($script:BgVk.ContainsKey($up)) { [NpwBg]::PostKey($h, [int]$script:BgVk[$up], $alt) }
+        elseif ($tok.Length -eq 1) {
+            if ($ctrl) { Log "  [背景] 不支援 Ctrl+$tok，略過" 'Yellow' }
+            else { $ch = $tok[0]; if ($shift) { $ch = [char]::ToUpper($ch) }; [NpwBg]::PostChar($h, $ch) }
+        }
+        else { Log "  [背景] 不認得的按鍵 {$tok}，略過" 'Yellow' }
+        $alt = $false; $ctrl = $false; $shift = $false
+        Start-Sleep -Milliseconds 25
+    }
+}
+function Post-Chars([string]$text) { $h = Get-BgKeyHwnd; foreach ($ch in $text.ToCharArray()) { [NpwBg]::PostChar($h, $ch); Start-Sleep -Milliseconds 20 } }
+function DoubleClick-Point($pt, $el = $null) {
+    if ($Background) { $h = Get-TopHwndAt $pt $el; [NpwBg]::PostClick($h, [int]$pt.X, [int]$pt.Y, $true) | Out-Null; Start-Sleep -Milliseconds 300; return }
     Wait-UserIdle
     [System.Windows.Forms.Cursor]::Position = $pt
     [NpwMouse]::DoubleClick(); Note-Synthetic; Start-Sleep -Milliseconds 300
@@ -746,6 +873,7 @@ function Get-UserIdleMs {
     return [Math]::Max(0, $now - $last)
 }
 function Wait-UserIdle([int]$needMs = 700, [int]$maxWaitSec = 20) {
+    if ($Background) { return }   # 背景模式不碰真實滑鼠鍵盤，使用者可以一直用電腦
     $start = Get-Date; $warned = $false
     while ((Get-UserIdleMs) -lt $needMs) {
         if (-not $warned) { Log '  偵測到使用者正在操作滑鼠 / 鍵盤，先暫停等待停下…' 'Yellow'; $warned = $true }
@@ -755,13 +883,21 @@ function Wait-UserIdle([int]$needMs = 700, [int]$maxWaitSec = 20) {
     }
 }
 # 把滑鼠移到座標並點一下（點之前先確認使用者沒在動）
-function Click-Point($pt) {
+function Click-Point($pt, $el = $null) {
+    if ($Background) {
+        if ($el) { $script:BgFocus = $el }
+        $h = Get-TopHwndAt $pt $el
+        [NpwBg]::PostClick($h, [int]$pt.X, [int]$pt.Y, $false) | Out-Null
+        Start-Sleep -Milliseconds 150
+        return
+    }
     Wait-UserIdle
     [System.Windows.Forms.Cursor]::Position = $pt
     Click-Mouse
 }
 # 送鍵盤（送之前先確認使用者沒在打字；送完記下時間，避免把自己的輸入當成使用者）
 function Send-Keys([string]$keys) {
+    if ($Background) { Post-SendKeys $keys; return }
     Wait-UserIdle
     [System.Windows.Forms.SendKeys]::SendWait($keys)
     Note-Synthetic
@@ -770,18 +906,20 @@ function Send-Keys([string]$keys) {
 function Click-At($el) {
     $pt = Get-Center $el
     if (-not $pt) { throw '控制項不在畫面上，無法點擊' }
-    Click-Point $pt
+    Click-Point $pt $el
 }
 function Focus-Element($el) {
     $ok = $false
     try { $el.SetFocus(); $ok = $true } catch { }
+    if ($Background) { $script:BgFocus = $el }
     if (-not $ok) {
         $pt = Get-Center $el
-        if ($pt) { Click-Point $pt } else { Log '  無法聚焦：控制項不在畫面上' 'Yellow' }
+        if ($pt) { Click-Point $pt $el } else { Log '  無法聚焦：控制項不在畫面上' 'Yellow' }
     }
     Start-Sleep -Milliseconds 120
 }
 function Send-Text([string]$text) {
+    if ($Background) { Post-Chars $text; Start-Sleep -Milliseconds 120; return }
     # SendKeys 特殊字元跳脫
     $t = $text -replace '([+^%~(){}\[\]])', '{$1}'
     Send-Keys($t)
@@ -865,7 +1003,7 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
                         $item = Find-PopupItem $root $value 2500 $el $dump
                         if (-not $item) { Close-Popup $root $el $btn; $skip = $true; break }
                         $pt = Get-Center $item
-                        if ($pt) { Click-Point $pt } else { Invoke-Element $item }
+                        if ($pt) { Click-Point $pt $item } else { Invoke-Element $item }
                         Start-Sleep -Milliseconds 400
                     }
                     'typeList' {
@@ -873,7 +1011,7 @@ function Set-ComboValue($el, [string]$value, $root = $null, [string]$field = '')
                         Click-At $el; Send-Keys('^a'); Start-Sleep -Milliseconds 80
                         Send-Text $value; Start-Sleep -Milliseconds 900
                         $item = Find-PopupItem $root $value 2000 $el $dump
-                        if ($item) { $pt = Get-Center $item; if ($pt) { Click-Point $pt } else { Invoke-Element $item }; Start-Sleep -Milliseconds 400 }
+                        if ($item) { $pt = Get-Center $item; if ($pt) { Click-Point $pt $item } else { Invoke-Element $item }; Start-Sleep -Milliseconds 400 }
                         else { Log '  打字後清單裡沒有這個項目，直接 Tab 試試'; $btn = Find-RowButton $root $el; Close-Popup $root $el $btn }
                     }
                     'typeTab' {
@@ -1048,7 +1186,16 @@ function Save-Screenshot($win, [string]$path) {
         } else { $rect = New-Object System.Drawing.Rectangle([int]$b.Left, [int]$b.Top, [int]$b.Width, [int]$b.Height) }
         $bmp = New-Object System.Drawing.Bitmap($rect.Width, $rect.Height)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
-        $g.CopyFromScreen($rect.Location, [System.Drawing.Point]::Empty, $rect.Size)
+        $printed = $false
+        if ($Background -and $Cfg.config.screenshotFull -ne 'true') {
+            # 背景模式 iAUTO 可能被別的視窗蓋住：用 PrintWindow（PW_RENDERFULLCONTENT）直接向視窗要畫面，不是抓螢幕
+            try {
+                $h = [IntPtr]$win.Current.NativeWindowHandle
+                $hdc = $g.GetHdc()
+                try { $printed = [NpwBg]::PrintWindow($h, $hdc, 2) } finally { $g.ReleaseHdc($hdc) }
+            } catch { $printed = $false }
+        }
+        if (-not $printed) { $g.CopyFromScreen($rect.Location, [System.Drawing.Point]::Empty, $rect.Size) }
         $g.Dispose()
         $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
         Log "已存截圖 $path"
@@ -1264,7 +1411,7 @@ function Select-GridRow($grid, $row, [int]$col = 0, [string]$how = 'select') {
         $first = Get-GridCell $grid @{ Index = 0; First = $null } $col
         $pt = $null; if ($first) { $pt = Get-Center $first }
         if (-not $pt) { throw '表格第一列不在畫面上，無法用鍵盤移動選取' }
-        Click-Point $pt; Start-Sleep -Milliseconds 300
+        Click-Point $pt $first; Start-Sleep -Milliseconds 300
         for ($i = 0; $i -lt $row.Index; $i++) { Send-Keys('{DOWN}'); Start-Sleep -Milliseconds 60 }
         Start-Sleep -Milliseconds 300
         return
@@ -1278,7 +1425,7 @@ function Select-GridRow($grid, $row, [int]$col = 0, [string]$how = 'select') {
     $pt = Get-Center $cell
     if (-not $pt -and $row.First) { $pt = Get-Center $row.First }
     if (-not $pt) { throw "第 $($row.Index + 1) 列不在畫面上，無法點選" }
-    Click-Point $pt; Start-Sleep -Milliseconds 300
+    Click-Point $pt $cell; Start-Sleep -Milliseconds 300
 }
 # 目前表格選取的列文字（用來驗證有沒有選到想要的那一列）；讀不到回 ''
 function Get-GridSelectionText($grid) {
@@ -1549,14 +1696,14 @@ function Tick-RemoveCell($cell) {
                 if ($tp.Current.ToggleState.ToString() -ne 'On') { $tp.Toggle(); Start-Sleep -Milliseconds 250 }
                 if ($tp.Current.ToggleState.ToString() -eq 'On') { return $true }
                 # Toggle 沒生效：改用滑鼠點
-                $pt = Get-Center $t; if ($pt) { Click-Point $pt; Start-Sleep -Milliseconds 300 }
+                $pt = Get-Center $t; if ($pt) { Click-Point $pt $t; Start-Sleep -Milliseconds 300 }
                 return ($tp.Current.ToggleState.ToString() -eq 'On')
             }
         } catch { }
     }
     $pt = Get-Center $cell
     if (-not $pt) { return $false }
-    Click-Point $pt; Start-Sleep -Milliseconds 300
+    Click-Point $pt $cell; Start-Sleep -Milliseconds 300
     return $null
 }
 # KEEP_CHAMBERS（例如 'A'）：APPLY 之後把 NPW MONITOR ITEM INFO 表格裡 chamber 不在名單的列 REMOVE 打勾 → DEL，再核對剩下的列
@@ -1738,7 +1885,7 @@ function Edit-ActionRowItems($scope, $grid, $row, [int]$col, [string]$key, [stri
         if (-not $pt -and $row.First) { $pt = Get-Center $row.First }
         if (-not $pt) { throw "Create NC Action 第 $($row.Index + 1) 列不在畫面上，無法雙擊" }
         Check-Cancel
-        DoubleClick-Point $pt
+        DoubleClick-Point $pt $cell
         $opened = [bool](Wait-Control $scope 'BTN_CONFIRM' $wait)
         if (-not $opened) { Log "  雙擊後沒開出細項頁（找不到 CONFIRM），再試一次" 'Yellow'; $col = 0 }
     }
@@ -1951,12 +2098,13 @@ function Run-Job($claim) {
     if (-not $win -and $App.exePath) { Log "啟動 iAUTO：$($App.exePath)"; Start-Process $App.exePath | Out-Null; $until = (Get-Date).AddSeconds(60); while (-not $win -and (Get-Date) -lt $until) { Start-Sleep 2; $win = Find-MainWindow } }
     if (-not $win) { throw '找不到 iAUTO User Interface 視窗，請先開啟並登入 iAUTO' }
     $script:MainWin = $win
-    # 使用者還在操作電腦時先不要動（會點歪、鍵盤會打到別的視窗）：等閒置 3 秒再開始，最多等 60 秒
-    if ((Get-UserIdleMs) -lt 3000) { Log '使用者正在操作電腦，等停下 3 秒再開始（最多等 60 秒）…' 'Yellow'; Wait-UserIdle 3000 60 }
+    # 使用者還在操作電腦時先不要動（會點歪、鍵盤會打到別的視窗）：等閒置 3 秒再開始，最多等 60 秒（背景模式不用）
+    if (-not $Background -and (Get-UserIdleMs) -lt 3000) { Log '使用者正在操作電腦，等停下 3 秒再開始（最多等 60 秒）…' 'Yellow'; Wait-UserIdle 3000 60 }
+    if ($Background) { Log '背景模式：用視窗訊息操作 iAUTO，不搶前景、不動滑鼠鍵盤' 'Gray'; $script:BgFocus = $null }
     Bring-ToFront $win
-    # Caps Lock 開著時 SendKeys 打出來的字母大小寫會反過來（COMMENT 變成 dOWN MONITOR）：先關掉，工作結束再還原
+    # Caps Lock 開著時 SendKeys 打出來的字母大小寫會反過來（COMMENT 變成 dOWN MONITOR）：先關掉，工作結束再還原（背景模式送的是字元本身，不受影響）
     try {
-        if ([System.Console]::CapsLock) {
+        if (-not $Background -and [System.Console]::CapsLock) {
             $script:CapsLockRestore = $true
             if (Set-CapsLock $false) { Log 'Caps Lock 是開的，先關掉（工作結束會還原）' 'Yellow' }
             else { Log 'Caps Lock 是開的，但關不掉（打出來的字母大小寫會反過來）' 'Yellow' }
@@ -2219,6 +2367,7 @@ function Run-Job($claim) {
 # ---------- 主迴圈 ----------
 Log "NPW iAUTO 背景工具 $ToolVersion 啟動：使用者 $UserName（$($OwnerKey.Substring(0,8))…）佇列 $UserRoot" 'Green'
 Log ("逾時 " + $(if ($JobTimeout -gt 0) { "$JobTimeout 秒" } else { '不限' }) + "；暫時性失敗最多做 $RetryMax 次（間隔 $RetryDelay 秒）；保留 $KeepDays 天；共用資料夾 $SharedRoot") 'Gray'
+Log ("輸入方式：" + $(if ($Background) { 'background（視窗訊息，不搶前景、不動滑鼠鍵盤）' } else { 'foreground（真實滑鼠鍵盤，執行中請勿操作電腦）' })) $(if ($Background) { 'Green' } else { 'Yellow' })
 if ($DryRun) { Log 'DryRun 模式：只找控制項與填表，不按 SUBMIT' 'Yellow' }
 Load-FieldStrategy
 if ($script:FieldStrategy.Count -gt 0) { Log ('已記住的欄位填法：' + (($script:FieldStrategy.Keys | Sort-Object | ForEach-Object { "$_=$($script:FieldStrategy[$_])" }) -join ' | ')) 'Gray' }

@@ -46,6 +46,9 @@
   <retry maxAttempts="2" delaySeconds="60" />
   <!-- logs\ images\ jobs\ 保留天數，閒置時自動清理（0 = 不清理） -->
   <keepDays>30</keepDays>
+  <!-- 輸入方式：background = 用視窗訊息（PostMessage）+ UIA pattern 操作 iAUTO，不搶前景、不動滑鼠鍵盤，執行中可以繼續用電腦；
+       foreground = 真實滑鼠鍵盤（舊方式，iAUTO 要在最前面、執行中不能動電腦）。背景模式有問題時改回 foreground -->
+  <inputMode>background</inputMode>
   <screenshotFull>false</screenshotFull>
 
   <app>
