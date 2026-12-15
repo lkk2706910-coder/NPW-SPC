@@ -213,12 +213,12 @@ public partial class NPW_Alarm : Page
     // the page (npw.user). Routes:
     //   GET/POST ?op=iautomap                  mapping file (machine/item -> form values), JSON
     //   POST     ?op=iautocreate   body JSON    { user, action: extend|adhoc, machine, item, date, fields:{}, actions:[{}] }
-    //   GET      ?op=iautostatus&user=&id=     one job
-    //   GET      ?op=iautojobs&user=[&days=]   recent jobs of that user
+    //   GET      ?op=iautostatus&user=&id=[&owner=]   one job (owner = another user's queue; badges are shared)
+    //   GET      ?op=iautojobs&user=[&days=][&all=1]  recent jobs of that user, or of everyone (all=1)
     //   GET      ?op=iautohealth&user=         worker heartbeat
     //   GET      ?op=iautoworkers              every user's worker heartbeat (overview pane)
-    //   GET      ?op=iautolog&user=&id=        worker log text (JSON)
-    //   GET      ?op=iautoimage&user=&id=      screenshot PNG
+    //   GET      ?op=iautolog&user=&id=[&owner=]    worker log text (JSON)
+    //   GET      ?op=iautoimage&user=&id=[&owner=]  screenshot PNG
     //   POST     ?op=iautocancel  body JSON    { user, id }  (only while queued)
     private const string IautoMapFile = "iauto_map.json";
     private static readonly object _iautoLock = new object();
@@ -508,9 +508,13 @@ public partial class NPW_Alarm : Page
         Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "workers", list }, { "serverUtc", DateTime.UtcNow.ToString("o") } }));
     }
 
+    // owner = whose queue holds the job. Badges are shared between users, so the page may look at another
+    // user's job (status / log / screenshot) by passing owner=; without it the caller's own queue is used.
     private string IautoJobPath(out string root)
     {
-        string user = IautoUserName(Request.QueryString["user"]);
+        string owner = (Request.QueryString["owner"] ?? "").Trim();
+        if (owner.Length > 60) owner = owner.Substring(0, 60);
+        string user = owner.Length > 0 ? owner : IautoUserName(Request.QueryString["user"]);
         string id = Request.QueryString["id"];
         if (user.Length == 0 || !IautoValidId(id)) throw new ArgumentException("user and id required");
         root = IautoUserRoot(user, false);
@@ -528,18 +532,30 @@ public partial class NPW_Alarm : Page
         Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "job", job }, { "workerOnline", IautoWorkerOnline(root) } }));
     }
 
+    // all=1: every user's jobs (the work area shows everyone's badges; each job carries ownerName).
+    // workerOnline still refers to the calling user's own worker.
     private void HandleIautoJobs()
     {
+        bool all = Request.QueryString["all"] == "1";
         string user = IautoUserName(Request.QueryString["user"]);
-        if (user.Length == 0) { Response.Write("{\"ok\":true,\"jobs\":[]}"); return; }
+        if (user.Length == 0 && !all) { Response.Write("{\"ok\":true,\"jobs\":[]}"); return; }
         int days; if (!int.TryParse(Request.QueryString["days"], out days) || days < 1 || days > 90) days = 21;
-        string root = IautoUserRoot(user, false);
-        var list = new List<object>();
-        string jobsDir = Path.Combine(root, "jobs");
-        if (Directory.Exists(jobsDir))
+        var roots = new List<string>();
+        if (all)
         {
-            DateTime since = DateTime.UtcNow.AddDays(-days);
-            foreach (string f in Directory.GetFiles(jobsDir, "*.xml"))
+            string usersDir = Path.Combine(IautoQueueRoot(), "users");
+            if (Directory.Exists(usersDir)) roots.AddRange(Directory.GetDirectories(usersDir));
+        }
+        else roots.Add(IautoUserRoot(user, false));
+        var list = new List<object>();
+        DateTime since = DateTime.UtcNow.AddDays(-days);
+        foreach (string root in roots)
+        {
+            string jobsDir = Path.Combine(root, "jobs");
+            if (!Directory.Exists(jobsDir)) continue;
+            string[] files;
+            try { files = Directory.GetFiles(jobsDir, "*.xml"); } catch { continue; }
+            foreach (string f in files)
             {
                 try
                 {
@@ -551,7 +567,8 @@ public partial class NPW_Alarm : Page
                 catch { }
             }
         }
-        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "jobs", list }, { "workerOnline", IautoWorkerOnline(root) } }));
+        bool online = user.Length > 0 && IautoWorkerOnline(IautoUserRoot(user, false));
+        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "jobs", list }, { "workerOnline", online } }));
     }
 
     private void HandleIautoLog()

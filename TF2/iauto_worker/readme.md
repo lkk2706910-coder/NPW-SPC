@@ -89,6 +89,8 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
 ------------------
 - 伺服器負擔：閒置時每 `pollSeconds`（預設 3 秒）只打一次網頁（領工作 + 心跳同一個請求），執行中約每秒 1～2 次；
   每次只是讀寫一兩個小檔，沒有 SQL。人多時把 `pollSeconds` 調大即可。
+- 徽章與「排程工作」窗格是**所有人共用**的：網頁用 `iautojobs&all=1` 讀每個人的佇列，別人送的徽章後面標送出者，
+  點開可看截圖 / 紀錄，但只有自己送的才能取消 / 中止；窗格可切「所有人 / 只看我的」。
 - 工具不再讀寫 `<IautoQueueRoot>`：領工作（`iautoclaim`）、進度 / 結果（`iautoupdate`、`iautorequeue`、`iautorelease`）、心跳（`iautoheartbeat`，
   回應順便帶「使用者按了中止」）、截圖上傳（`iautoupload`）、工作紀錄（`iautologappend`，每 3 秒或滿 4 KB 送一批）、
   共用的 `strategy.json` / `sched_cache.json`（`iautoshared`）、清舊檔（`iautoprune`）全部是對 `webUrl` 的 HTTP 呼叫，帶 Windows 認證。

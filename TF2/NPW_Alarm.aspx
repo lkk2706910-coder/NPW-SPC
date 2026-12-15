@@ -435,8 +435,9 @@
                     <summary>排程工作 <span id="iautoQueueSum" class="hint" style="font-weight:400;"></span></summary>
                     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px;">
                         <label class="hint">顯示 <select id="iautoQueueRange"><option value="0">進行中 + 今天完成的</option><option value="3">最近 3 天</option><option value="21">全部（21 天內）</option></select></label>
+                        <label class="hint">送出者 <select id="iautoQueueWho"><option value="all">所有人</option><option value="mine">只看我的</option></select></label>
                         <button type="button" id="iautoQueueRefresh" class="iauto-sbtn">重新整理</button>
-                        <span class="hint">點一列可看詳細、中止或重送；時間是你電腦的本地時間，花費 = 背景工具開始到完成。</span>
+                        <span class="hint">所有人送的工作與徽章都看得到（別人的徽章後面標送出者）；點一列可看詳細，自己的才能中止；時間是你電腦的本地時間，花費 = 背景工具開始到完成。</span>
                     </div>
                     <div id="iautoQueue" style="margin-top:6px;overflow:auto;"></div>
                 </details>
@@ -992,7 +993,7 @@
         }
 
         // ===== iAUTO 自動執行（作業區勾選 → 確認視窗 → 工作佇列 → 使用者電腦上的背景工具）=====
-        // 後端：?op=iautocreate / iautostatus / iautojobs / iautohealth / iautolog / iautoimage / iautomap / iautocancel
+        // 後端：?op=iautocreate / iautostatus / iautojobs（&all=1 = 所有人）/ iautohealth / iautolog / iautoimage / iautomap / iautocancel；看別人的工作帶 &owner=
         // 工作以「機台|日期|測項」對應回格子，格內顯示狀態徽章；queued/running 會每 3 秒輪詢。
         let _iautoMap={};            // 對照設定（iauto_map.json）
         let _iautoJobs={};           // 'machine|date|item' -> 該格的 job 清單（加測一個 chamber 一筆，item 形如 'HTSIN130_11#A'；同一 sub 只留最新）
@@ -1003,6 +1004,10 @@
         const iautoSlot=j=>(j.action||'')+'|'+iautoSub(j.item);
         function iautoPutJob(j){const k=iautoKeyOf(j);const list=_iautoJobs[k]||(_iautoJobs[k]=[]);const i=list.findIndex(x=>iautoSlot(x)===iautoSlot(j));if(i<0)list.push(j);else if(String(j.createdUtc)>=String(list[i].createdUtc))list[i]=j;list.sort((a,b)=>(a.action===b.action?0:(a.action==='extend'?-1:1))||iautoSub(a.item).localeCompare(iautoSub(b.item)));}
         const iautoAllJobs=()=>[].concat(...Object.values(_iautoJobs));
+        // 徽章是所有人共用的（?op=iautojobs&all=1）：每筆工作帶 ownerName = 送出者；只有自己的工作可以取消 / 中止
+        const iautoOwner=j=>String((j&&j.ownerName)||'');
+        const iautoMine=j=>!!schedUser&&iautoOwner(j).toUpperCase()===String(schedUser).toUpperCase();
+        const iautoOwnerOf=id=>{const j=_iautoJobList.find(x=>x.id===id);return j?iautoOwner(j):'';};
         let _iautoJobList=[];        // 伺服器回的全部工作（含同一格重送過的舊筆），排程工作窗格用
         let _iautoPoll=null;
         // ---- 排程工作窗格：時間格式（本地時間）、花費時間 ----
@@ -1022,7 +1027,9 @@
             const box=document.getElementById('iautoQueue');if(!box)return;
             const sel=document.getElementById('iautoQueueRange');const range=parseInt((sel&&sel.value)||'0',10);
             const t0=new Date();t0.setHours(0,0,0,0);const since=range?(Date.now()-range*86400000):t0.getTime();
-            const all=_iautoJobList;
+            const who=document.getElementById('iautoQueueWho');const mineOnly=!!(who&&who.value==='mine');
+            try{localStorage.setItem('npwIautoQueueWho',mineOnly?'mine':'all');}catch(e){}
+            const all=mineOnly?_iautoJobList.filter(iautoMine):_iautoJobList;
             const rows=all.filter(j=>{if(j.state==='queued'||j.state==='running')return true;const t=iautoJobTimes(j);const f=t.finished||t.created;return !!f&&f.getTime()>=since;});
             const ord={running:0,queued:1,completed:2,failed:2};
             rows.sort((a,b)=>{const d=(ord[a.state]==null?3:ord[a.state])-(ord[b.state]==null?3:ord[b.state]);if(d)return d;
@@ -1033,7 +1040,7 @@
             if(!rows.length){box.innerHTML='<div class="hint">（沒有排程工作）</div>';return;}
             const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
             const lab={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'};
-            let h='<table class="queue"><tr><th>#</th><th>狀態</th><th>動作</th><th>機台</th><th>測項</th><th>排程日</th><th>進度</th><th>送出</th><th>開始</th><th>完成</th><th>花費</th></tr>';
+            let h='<table class="queue"><tr><th>#</th><th>狀態</th><th>送出者</th><th>動作</th><th>機台</th><th>測項</th><th>排程日</th><th>進度</th><th>送出</th><th>開始</th><th>完成</th><th>花費</th></tr>';
             rows.forEach((j,i)=>{
                 const t=iautoJobTimes(j);const sub=iautoSub(j.item);const act=(j.action==='extend'?'延測':'加測')+(sub?('('+sub+')'):'');
                 let prog=j.phase||'';if(j.state==='failed'&&j.error)prog+=(prog?'：':'')+j.error;if(prog.length>110)prog=prog.slice(0,110)+'…';
@@ -1042,7 +1049,7 @@
                 if(rc>0){if(j.state==='queued'&&j.notBeforeUtc){const nb=new Date(j.notBeforeUtc);const left=isNaN(nb)?0:Math.ceil((nb.getTime()-Date.now())/1000);prog=(left>0?('約 '+left+' 秒後自動重試（第 '+rc+' 次）'):('等待背景工具重試（第 '+rc+' 次）'))+(prog?('　'+prog):'');}
                     else prog='〔第 '+rc+' 次自動重試〕'+prog;}
                 const spent=(j.state==='queued')?(t.wait!=null?('等待 '+iautoFmtDur(t.wait)):''):iautoFmtDur(t.elapsed);
-                h+='<tr class="'+esc(j.state)+'" data-job="'+esc(j.id)+'"><td>'+(i+1)+'</td><td><span class="iauto-badge '+esc(j.state)+'">'+esc(lab[j.state]||j.state)+'</span></td><td>'+esc(act)+'</td><td>'+esc(j.machine)+'</td><td>'+esc(iautoBaseItem(j.item))+'</td><td>'+esc(j.date)+'</td><td class="prog" title="'+esc((j.phase||'')+(j.error?('\n'+j.error):''))+'">'+esc(prog)+'</td><td>'+iautoFmtT(j.createdUtc)+'</td><td>'+iautoFmtT(j.startedUtc)+'</td><td>'+(t.finished?iautoFmtT(t.finished):'')+'</td><td class="dur">'+spent+'</td></tr>';
+                h+='<tr class="'+esc(j.state)+'" data-job="'+esc(j.id)+'"><td>'+(i+1)+'</td><td><span class="iauto-badge '+esc(j.state)+'">'+esc(lab[j.state]||j.state)+'</span></td><td>'+esc(iautoOwner(j))+(iautoMine(j)?' <span class="hint">（你）</span>':'')+'</td><td>'+esc(act)+'</td><td>'+esc(j.machine)+'</td><td>'+esc(iautoBaseItem(j.item))+'</td><td>'+esc(j.date)+'</td><td class="prog" title="'+esc((j.phase||'')+(j.error?('\n'+j.error):''))+'">'+esc(prog)+'</td><td>'+iautoFmtT(j.createdUtc)+'</td><td>'+iautoFmtT(j.startedUtc)+'</td><td>'+(t.finished?iautoFmtT(t.finished):'')+'</td><td class="dur">'+spent+'</td></tr>';
             });
             box.innerHTML=h+'</table>';
         }
@@ -1453,7 +1460,10 @@
         function iautoBadgeHtml(j){
             const lab={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state;
             const sub=iautoSub(j.item);const act=(j.action==='extend'?'延測':'加測')+(sub?('('+sub+')'):'');
-            return '<span class="iauto-badge '+j.state+'" data-job="'+j.id+'" title="iAUTO '+act+'：'+(j.phase||'')+(j.error?('\n'+j.error):'')+'">'+act+'·'+lab+'</span>';
+            // 別人送的工作在徽章後面標送出者（自己的不標）
+            const mine=iautoMine(j),owner=iautoOwner(j);
+            const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+            return '<span class="iauto-badge '+j.state+'" data-job="'+j.id+'" title="iAUTO '+esc(act)+'：'+esc(j.phase||'')+(j.error?('\n'+esc(j.error)):'')+'\n送出者：'+esc(owner||'—')+(mine?'（你）':'')+'">'+esc(act)+'·'+esc(lab)+(mine||!owner?'':'·'+esc(owner))+'</span>';
         }
         function iautoApplyBadges(){
             const box=document.getElementById('downSchedule');if(!box)return;
@@ -1464,8 +1474,8 @@
             });
         }
         async function iautoLoadJobs(){
-            if(!schedUser)return;
-            try{const r=await fetch(PAGE+'?op=iautojobs&user='+encodeURIComponent(schedUser),{cache:'no-store'});const d=await r.json();
+            // all=1：所有人的工作（徽章共用）；workerOnline 仍是自己的背景工具
+            try{const r=await fetch(PAGE+'?op=iautojobs&all=1&user='+encodeURIComponent(schedUser||''),{cache:'no-store'});const d=await r.json();
                 if(!d||!d.ok)return;
                 _iautoJobs={};_iautoJobList=d.jobs||[];_iautoJobList.forEach(iautoPutJob);iautoApplyBadges();iautoRenderQueue();
                 const dot=document.getElementById('iautoDot'),h=document.getElementById('iautoHealth');
@@ -1487,29 +1497,32 @@
             m.dataset.job=id;m.hidden=false;
             if(!silent)body.textContent='讀取中…';
             try{
-                const r=await fetch(PAGE+'?op=iautostatus&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(id),{cache:'no-store'});
+                // 別人的工作要帶 owner= 才找得到他的佇列
+                const owner=iautoOwnerOf(id)||schedUser||'';const q='&user='+encodeURIComponent(schedUser||'')+'&owner='+encodeURIComponent(owner)+'&id='+encodeURIComponent(id);
+                const r=await fetch(PAGE+'?op=iautostatus'+q,{cache:'no-store'});
                 const d=await r.json();if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
                 const j=d.job;const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+                const mine=iautoMine(j);
                 const act=j.action==='extend'?'延測':'加測備控片';
                 document.getElementById('iautoJobTitle').textContent='iAUTO '+act+'：'+j.machine+' / '+j.item+' / '+j.date;
                 let html='<div>狀態：<b>'+esc({queued:'排隊中',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state)+'</b>　'+esc(j.phase||'')+(j.stopRequested?'　<span class="err">已要求中止，等背景工具在目前步驟停下並清掉 iAUTO 畫面…</span>':'')+'</div>';
                 if(j.error)html+='<div class="err">'+esc(j.error)+'</div>';
                 const tt=iautoJobTimes(j);
                 html+='<div>送出 '+(iautoFmtT(j.createdUtc,true)||'—')+'　開始 '+(iautoFmtT(j.startedUtc,true)||'—')+'　完成 '+(tt.finished?iautoFmtT(tt.finished,true):'—')+'　花費 '+(iautoFmtDur(tt.elapsed)||'—')+'（本地時間）　工作編號 '+esc(j.id)+'</div>';
-                html+='<div>背景工具：'+(d.workerOnline?'在線':'未連線')+(j.workerMachine?('　執行電腦 '+esc(j.workerMachine)):'')+((parseInt(j.retryCount||'0',10)||0)>0?('　自動重試 '+esc(j.retryCount)+' 次'):'')+'</div>';
+                html+='<div>送出者：<b>'+esc(iautoOwner(j)||'—')+'</b>'+(mine?'（你）':'')+'　背景工具：'+(d.workerOnline?'在線':'未連線')+(j.workerMachine?('　執行電腦 '+esc(j.workerMachine)):'')+((parseInt(j.retryCount||'0',10)||0)>0?('　自動重試 '+esc(j.retryCount)+' 次'):'')+'</div>';
                 const f=j.fields||{},a=(j.actions||[])[0]||{};
                 // 欄位用可換行的小標籤顯示（只列有值的；空白欄位省略），不用表格以免欄位多時超出視窗
                 const kv=(title,o)=>{const ks=Object.keys(o).filter(k=>String(o[k]==null?'':o[k]).trim()!=='');if(!ks.length)return '';return '<div class="kv"><span class="t">'+esc(title)+'</span>'+ks.map(k=>'<span><b>'+esc(k)+'</b>'+esc(o[k])+'</span>').join('')+'</div>';};
                 html+=kv('表單',f);
                 (j.actions||[]).forEach((x,i)=>{html+=kv((j.actions.length>1?('ADD ACTION '+(i+1)):'ADD ACTION'),x);});
-                if(j.hasImage)html+='<img class="shot" src="'+PAGE+'?op=iautoimage&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(j.id)+'&_='+Date.now()+'" alt="iAUTO 畫面">';
+                if(j.hasImage)html+='<img class="shot" src="'+PAGE+'?op=iautoimage'+q+'&_='+Date.now()+'" alt="iAUTO 畫面">';
                 html+='<details style="margin-top:6px;"><summary>工具紀錄</summary><pre class="log" id="iautoLogPre">讀取中…</pre></details>';
                 body.innerHTML=html;
                 const cbtn=document.getElementById('iautoJobCancel');
-                cbtn.hidden=!(j.state==='queued'||(j.state==='running'&&!j.stopRequested));
+                cbtn.hidden=!mine||!(j.state==='queued'||(j.state==='running'&&!j.stopRequested));   // 只能取消 / 中止自己送的
                 cbtn.textContent=(j.state==='running')?'中止執行中工作':'取消此工作';
                 document.getElementById('iautoJobRetry').hidden=!(j.state==='failed'||j.state==='completed');
-                body.querySelector('details').addEventListener('toggle',async function(){if(!this.open)return;try{const rr=await fetch(PAGE+'?op=iautolog&user='+encodeURIComponent(schedUser||'')+'&id='+encodeURIComponent(j.id),{cache:'no-store'});const dd=await rr.json();document.getElementById('iautoLogPre').textContent=(dd&&dd.log)||'（尚無紀錄）';}catch(e){}});
+                body.querySelector('details').addEventListener('toggle',async function(){if(!this.open)return;try{const rr=await fetch(PAGE+'?op=iautolog'+q,{cache:'no-store'});const dd=await rr.json();document.getElementById('iautoLogPre').textContent=(dd&&dd.log)||'（尚無紀錄）';}catch(e){}});
                 m.dataset.jobData=JSON.stringify(j);
             }catch(e){body.innerHTML='<span class="err">讀取失敗：'+e.message+'</span>';}
         }
@@ -1556,6 +1569,9 @@
             // 排程工作窗格：點列開詳細、切換範圍、重新整理；執行中 / 排隊中每秒重畫一次讓「花費 / 等待」會跳
             document.getElementById('iautoQueue').addEventListener('click',e=>{const tr=e.target.closest('tr[data-job]');if(tr)iautoOpenJob(tr.getAttribute('data-job'));});
             document.getElementById('iautoQueueRange').addEventListener('change',iautoRenderQueue);
+            const whoSel=document.getElementById('iautoQueueWho');
+            try{if(localStorage.getItem('npwIautoQueueWho')==='mine')whoSel.value='mine';}catch(e){}
+            whoSel.addEventListener('change',iautoRenderQueue);
             document.getElementById('iautoQueueRefresh').addEventListener('click',iautoLoadJobs);
             document.getElementById('iautoWorkersRefresh').addEventListener('click',iautoLoadWorkers);
             document.getElementById('iautoWorkersBox').addEventListener('toggle',iautoWorkersAuto);
