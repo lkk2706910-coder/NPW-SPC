@@ -27,6 +27,9 @@
 #           AttachThreadInput+SetFocus）後送 Space；成功的話後面重開清單都用 Space，完全不需要真的點。T1f 測真的點過之後焦點留不留。
 #   第九版：文字框本身 UIA SetFocus 會丟「無法接收焦點」，改把焦點放到下拉鈕再送 Space；真的點之前先檢查座標有沒有被別的視窗
 #           蓋住，有就不搶焦點把 iAUTO 提到最上層再點（第八輪真的點沒開出清單，疑似被使用者的編輯器視窗蓋住）。
+#   第十版：第十輪 Space 按到了 QUERY 按鈕（焦點被 T0k 的 Tab 移過去）跳出錯誤視窗擋住全部。所以 (1) 關鍵字只 SetValue 不送 Tab；
+#           (2) T0s 改成「短暫啟用 iAUTO → 放焦點 → 驗證焦點真的在文字框 → 把焦點還給本視窗 → 才送 Space」三種放法，驗證沒過不送；
+#           (3) T1a / T1b（點項目 / SelectionItem）兩輪都失敗，略過，清單開著直接 SetValue + Tab。
 #   ※ 執行期間請不要操作電腦，也不要讓別的視窗蓋在 iAUTO 上。
 #
 #   每個測試都是：先把本視窗切到最前面（iAUTO 在背景）→ 用某種方式操作 → 讀 iAUTO 畫面驗證。
@@ -698,10 +701,49 @@ function Describe-Focused {
 #          uia        AutomationElement.SetFocus
 #          attach     AttachThreadInput 後直接 Win32 SetFocus 到主視窗，再 PostMessage 點文字框
 #          none       什麼都不做（焦點可能還留在上一步）
+function Test-FocusOn($el) { try { $f = $AE::FocusedElement; if ($f) { return [System.Windows.Automation.Automation]::Compare($f, $el) } } catch { }; return $false }
+# 把 iAUTO 叫到前面（不開任何東西）：下拉鈕的 InvokePattern 會啟用視窗但清單不會開；回傳是否成功
+function Activate-Iauto($el) {
+    $b = $null; try { $b = Find-RowButton $win $el } catch { }
+    if ($b) { try { $ip = $null; if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke() } } catch { } }
+    Start-Sleep -Milliseconds 300
+    if (-not (Test-Fg)) { [void][NpwProbe]::SetForegroundWindow($script:MainHwnd); Start-Sleep -Milliseconds 300 }
+    return (Test-Fg)
+}
+# 把焦點還給本視窗（模擬還給使用者）
+function Deactivate-Iauto {
+    $con = [NpwProbe]::GetConsoleWindow()
+    $ok = $false; if ($con -ne [IntPtr]::Zero) { $ok = [NpwProbe]::SetForegroundWindow($con); Start-Sleep -Milliseconds 400 }
+    return ($ok -and -not (Test-Fg))
+}
 function Test-SpaceOpen($el, [IntPtr]$h, [string]$label, [string]$prep) {
     $before = (Get-EqpidListItems $el).Count
     $pt = Get-Center $el
+    $verified = $null   # $true / $false = 有驗證；$null = 這種方式沒辦法驗證
     switch ($prep) {
+        'activateUia' {
+            $act = Activate-Iauto $el
+            try { $el.SetFocus() } catch { Log ("    $label SetFocus 失敗：" + $_.Exception.Message.Split("`n")[0]) }
+            Start-Sleep -Milliseconds 200
+            $verified = Test-FocusOn $el
+            $back = Deactivate-Iauto
+            Log ("    $label 啟用 iAUTO=$act → SetFocus → 焦點在文字框=$verified → 還回本視窗=$back（iAUTO 在前景=" + (Test-Fg) + "）")
+        }
+        'activateClick' {
+            $act = Activate-Iauto $el
+            if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false) }
+            Start-Sleep -Milliseconds 300
+            $verified = Test-FocusOn $el
+            $back = Deactivate-Iauto
+            Log ("    $label 啟用 iAUTO=$act → PostMessage 點文字框 → 焦點在文字框=$verified → 還回本視窗=$back（iAUTO 在前景=" + (Test-Fg) + "）")
+        }
+        'attachUia' {
+            $prev = [NpwProbe]::FocusViaAttach($script:MainHwnd)
+            try { $el.SetFocus() } catch { Log ("    $label SetFocus 失敗：" + $_.Exception.Message.Split("`n")[0]) }
+            Start-Sleep -Milliseconds 200
+            $verified = Test-FocusOn $el
+            Log ("    $label AttachThreadInput+SetFocus（不啟用）→ 焦點在文字框=$verified，GetFocus=" + [NpwProbe]::Describe([NpwProbe]::GetFocus()) + "，iAUTO 在前景=" + (Test-Fg))
+        }
         'click' { if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false) } }
         'wmsetfocus' { [void][NpwProbe]::SendMessage($script:MainHwnd, 0x0007, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Milliseconds 150; if ($pt) { [void][NpwProbe]::PostClick($script:MainHwnd, $pt.X, $pt.Y, $false) } }
         'uia' { try { $el.SetFocus() } catch { Log ("    $label SetFocus 失敗：" + $_.Exception.Message.Split("`n")[0]) } }
@@ -718,6 +760,7 @@ function Test-SpaceOpen($el, [IntPtr]$h, [string]$label, [string]$prep) {
     Start-Sleep -Milliseconds 300
     $fgNow = Test-Fg
     $focused = Describe-Focused
+    if ($verified -eq $false) { Result "$label 焦點方式 $prep + PostMessage Space 開清單" $false "焦點沒進文字框，不送 Space（亂送會按到別的按鈕）；焦點元素=$focused"; return $false }
     Post-Key $h 0x20 $false
     $opened = Wait-Until { (Get-EqpidListItems $el).Count -gt $before } 4
     $n = (Get-EqpidListItems $el).Count
@@ -829,10 +872,11 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
     if ($ManualOpen) { Manual-OpenDump $qEqp $hE }
     # ---- 關鍵字先填好（SetValue + Tab 四次實驗都 PASS），後面每次 QUERY 都用同一個關鍵字 ----
     $script:FocusMode = 'post'
-    try { Set-ValueAndTab $qEdit $hM $Keyword; $now = Get-ElementValue $qEdit; Result 'T0k MONITOR NAME 關鍵字：SetValue + PostMessage Tab' ($now.Trim() -eq $Keyword) "畫面值「$now」" } catch { Result 'T0k MONITOR NAME 關鍵字：SetValue + PostMessage Tab' $false $_.Exception.Message }
+    # 第十輪起只 SetValue 不送 Tab：Tab 會把焦點移到 QUERY 按鈕，之後送 Space 就等於按 QUERY（第十輪就是這樣被錯誤視窗擋住）
+    try { $vpK = $null; if ($qEdit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vpK)) { $vpK.SetValue($Keyword); Start-Sleep -Milliseconds 400 }; $now = Get-ElementValue $qEdit; Result 'T0k MONITOR NAME 關鍵字：只 SetValue 不送 Tab' ($now.Trim() -eq $Keyword) "畫面值「$now」（QUERY 結果是否套用關鍵字看 T1c-q）" } catch { Result 'T0k MONITOR NAME 關鍵字：只 SetValue' $false $_.Exception.Message }
     # ---- T0s：Space 開清單實驗（使用者：焦點在 EQPID 時按 Space 會開）——四種放焦點的方式，開了就留著 ----
     $spaceHow = ''
-    foreach ($prep in @('click', 'wmsetfocus', 'uiabtn', 'attach')) {
+    foreach ($prep in @('activateUia', 'activateClick', 'attachUia')) {
         [void](Ensure-Background)
         if (Test-SpaceOpen $qEqp $hE 'T0s' $prep) { $spaceHow = "Space（焦點方式 $prep）"; $script:SpacePrep = $prep; break }
         # 沒開：可能 Space 打進了文字框，清掉
@@ -850,7 +894,9 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
     if ($openHow) {
         $items = Get-EqpidListItems $qEqp
         Log ("  清單項目 " + $items.Count + " 個：" + (($items | ForEach-Object { $_.Text } | Select-Object -First 16) -join ' / '))
-        # ---- T1a：PostMessage 點清單裡的項目 ----
+        # ---- T1a：PostMessage 點清單裡的項目（第七、九輪都失敗，第十版起略過，直接做 T1c）----
+        $done = $true; $skipT1a = $true
+        if (-not $skipT1a) {
         $r = Select-EqpidItem $qEqp $Eqpid 'post'
         Start-Sleep -Milliseconds 600
         $now = Get-ElementValue $qEqp
@@ -860,8 +906,9 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
         $ok = Test-QueryOk $qa $Eqpid
         Result 'T1a-q QUERY 認了 EQPID（有列、全是這台、沒錯誤視窗）' $ok "$($qa.Rows) 列，EQPID「$Eqpid」"
         if ($ok) { $done = $true; $script:EqpidMethod = 'postItem'; $rows = $qa.Rows }
-        # ---- T1b：項目 SelectionItemPattern.Select（＋ Tab 離開）----
-        if (-not $done) {
+        }
+        # ---- T1b：項目 SelectionItemPattern.Select（＋ Tab 離開）（第七、九輪都失敗，略過）----
+        if (-not $done -and -not $skipT1a) {
             [void](Ensure-Background)
             $o2 = Open-EqpidList $qEqp $hE 'T1b' $true $true
             if ($o2) {
@@ -876,10 +923,11 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
                 if ($ok) { $done = $true; $script:EqpidMethod = 'uiaItem'; $rows = $qb.Rows }
             } else { Result 'T1b 清單開著：項目 SelectionItemPattern' $false '清單開不起來' }
         }
-        # ---- T1c：清單開著時 SetValue + Tab（第三次實驗的成功情境可能就是這樣）----
+        # ---- T1c：清單開著時 SetValue + Tab（第七、九輪 PASS；清單現在已經開著就直接用）----
+        $done = $false
         if (-not $done) {
             [void](Ensure-Background)
-            $o3 = Open-EqpidList $qEqp $hE 'T1c' $true $true
+            $o3 = $(if ((Get-EqpidListItems $qEqp).Count -gt 0) { $openHow } else { Open-EqpidList $qEqp $hE 'T1c' $true $true })
             if ($o3) {
                 $n0 = (Get-EqpidListItems $qEqp).Count
                 Set-ValueAndTab $qEqp $hE $Eqpid
@@ -888,6 +936,7 @@ if ($qEdit -and $qEqp -and $qBtn -and $qGrid) {
                 $qc = Run-Query 'T1c-q'
                 $ok = Test-QueryOk $qc $Eqpid
                 Result 'T1c-q QUERY 認了 EQPID' $ok "$($qc.Rows) 列"
+                Result 'T1c-k QUERY 結果全含關鍵字（只 SetValue 沒送 Tab 也算數）' (Test-AllMatch $qc.Names ([regex]::Escape($Keyword))) "關鍵字「$Keyword」"
                 if ($ok) { $done = $true; $script:EqpidMethod = 'setValueOpen'; $rows = $qc.Rows }
             } else { Result 'T1c 清單開著：SetValue + Tab' $false '清單開不起來' }
         }
@@ -1003,7 +1052,7 @@ if ($qGrid -and $rows -gt 0) {
         $pt0 = Get-Center $c
         if (-not $pt0) { try { $sp0 = $null; if ($c.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sp0)) { $sp0.ScrollIntoView(); Start-Sleep -Milliseconds 400; $c = $gp.GetItem($r, 0); $pt0 = Get-Center $c } } catch { } }
         $rb = $c.Current.BoundingRectangle
-        Log ("  列 $($r + 1)：位置 " + $(if ($rb.IsEmpty) { '空' } else { [int]$rb.Left.ToString() + "," + [int]$rb.Top + "," + [int]$rb.Width + "," + [int]$rb.Height }) + " 隱藏=" + $c.Current.IsOffscreen + " 「" + (Get-CellText $c) + "」")
+        Log ("  列 $($r + 1)：位置 " + $(if ($rb.IsEmpty) { '空' } else { ([int]$rb.Left).ToString() + "," + ([int]$rb.Top).ToString() + "," + ([int]$rb.Width).ToString() + "," + ([int]$rb.Height).ToString() }) + " 隱藏=" + $c.Current.IsOffscreen + " 「" + (Get-CellText $c) + "」")
         if ($pt0 -and $target -lt 0) { $target = $r; $cell = $c }
     }
     if (-not $cell) { $target = [Math]::Min(1, $rows - 1); try { $cell = $gp.GetItem($target, 0) } catch { } }
