@@ -1120,6 +1120,9 @@
             // NISACVD-B01 的週 PA 只有一個測項 NISACVD-B01_Weekly_PA_ABC 包三個 chamber → 跟 DAILY_PA 一樣用 {GRP}，只勾部分 chamber 時第二頁把其他列 DEL 掉
             machineItems:{
                 'NISACVD-B01|Weekly PA':{MONITOR_NAME:'%_Weekly_PA_{GRP}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                // NISACVD-B01 的 130 / PEOX 也是一個測項包三個 chamber（2026-12-15 iAUTO 查詢：NISACVD-B01_DAILY_ABC_PA_130 / _DAILY_ABC_PA_PEOX），同上用 {GRP}
+                'NISACVD-B01|HTSIN130_11':{MONITOR_NAME:'%_DAILY_{GRP}_PA_130',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                'NISACVD-B01|PEOX50A':{MONITOR_NAME:'%_DAILY_{GRP}_PA_PEOX',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
                 // SACVD-B07 的 D2 / D4 PA 只有 chamber A（2026-12-15 iAUTO 查詢只有 SACVD-B07_D2_PA_A / _D4_PA_A）
                 'SACVD-B07|D2_PA':{CHAMBERS:'A'},
                 'SACVD-B07|D4_PA':{CHAMBERS:'A'}
