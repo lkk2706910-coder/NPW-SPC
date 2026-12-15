@@ -52,7 +52,7 @@ NPW iAUTO 背景工具（個人版）1.0
 |---|---|---|
 | 第一頁 | Start Date / End Date / NC Type（一次性延遲測機 / 時間性延遲測機）/ PURPOSE / AREA / EQPTYPE | Start Date / End Date / NC Type（一次性測機 / 多次性測機）/ PURPOSE / ADHOC TYPE / AREA / EQPTYPE / OPERATION MODE |
 | NEW | 填完第一頁後按 NEW（`newButton` 可改） | 同左 |
-| ADD ACTION | 下方 Query NPW Monitor 區：EQPID 填機台 → QUERY → 在結果表格選 MONITOR NAME 相符的列（空白且只有一列時自動選）→ ADD → 等出現在 Create NC Action 表格 | 開第二頁：選 **ADD** → EQPID、CHILD EQPID、MONITOR NAME、CHECK EQP STATUS → **APPLY**（右半邊載入）→ SCH_MODIFY、SCH_TYPE、SCH_INTERVAL、SCH_SUBITEM、SCH_STARTDATE、SCH_STARTTIME、「起始時間與NextRunTime相同」、NEW MONITOR NAME、COMMENT → **CONFIRM** 回第一頁 |
+| ADD ACTION | 下方 Query NPW Monitor 區：EQPID 填機台 → MONITOR NAME 填規則的共同關鍵字（例如 `_DAILY_NOSCRB_PA_`，設定檔 `fillMonitorName="keyword"`；結果少、找得快）→ QUERY → 在結果表格選 MONITOR NAME 相符的列（空白且只有一列時自動選）→ ADD → 等出現在 Create NC Action 表格 | 開第二頁：選 **ADD** → EQPID、CHILD EQPID、MONITOR NAME、CHECK EQP STATUS → **APPLY**（右半邊載入）→ SCH_MODIFY、SCH_TYPE、SCH_INTERVAL、SCH_SUBITEM、SCH_STARTDATE、SCH_STARTTIME、「起始時間與NextRunTime相同」、NEW MONITOR NAME、COMMENT → **CONFIRM** 回第一頁 |
 | 最後 | SUBMIT | SUBMIT |
 
 值為空的欄位一律略過不填（維持 iAUTO 畫面預設）。CHECK EQP STATUS 填 `Y`/`N`；「起始時間與NextRunTime相同」填 `Y` 才會按。

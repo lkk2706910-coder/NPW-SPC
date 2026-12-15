@@ -1199,6 +1199,26 @@ function Wait-GridRows($grid, [int]$minRows, [int]$seconds) {
 }
 
 # 延測：Query NPW Monitor 區 → EQPID 填機台 → QUERY → 在結果表格選該測項 → ADD → 等出現在 Create NC Action
+# 從延測的 MONITOR NAME 規則取 Query 用的關鍵字：規則可多條（; 分隔）、含 % / * 萬用字元，
+# 取所有規則「萬用字元之間」共同的開頭或結尾文字（取較長的那段）。例如
+#   %_DAILY_NOSCRB_PA_A;%_DAILY_NOSCRB_PA_B;%_DAILY_NOSCRB_PA_C → _DAILY_NOSCRB_PA_
+#   %_B_DAILY2_PA;%_C_DAILY2_PA → _DAILY2_PA；%_DAILY_XFER-PORT% → _DAILY_XFER-PORT；太短（< 3 字）就不填
+function Get-QueryKeyword([string]$mon) {
+    $pats = @(([string]$mon).Replace('%', '*').Split(';') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($pats.Count -eq 0) { return '' }
+    $pres = @(); $sufs = @()
+    foreach ($p in $pats) {
+        $core = $p.TrimStart('*'); $i = $core.IndexOf('*'); $pres += $(if ($i -ge 0) { $core.Substring(0, $i) } else { $core })
+        $core = $p.TrimEnd('*'); $i = $core.LastIndexOf('*'); $sufs += $(if ($i -ge 0) { $core.Substring($i + 1) } else { $core })
+    }
+    $pre = $pres[0]
+    foreach ($s in $pres) { $n = 0; while ($n -lt $pre.Length -and $n -lt $s.Length -and [char]::ToUpper($pre[$n]) -eq [char]::ToUpper($s[$n])) { $n++ }; $pre = $pre.Substring(0, $n) }
+    $suf = $sufs[0]
+    foreach ($s in $sufs) { $n = 0; while ($n -lt $suf.Length -and $n -lt $s.Length -and [char]::ToUpper($suf[$suf.Length - 1 - $n]) -eq [char]::ToUpper($s[$s.Length - 1 - $n])) { $n++ }; $suf = $suf.Substring($suf.Length - $n) }
+    $kw = $(if ($suf.Length -gt $pre.Length) { $suf } else { $pre })
+    if ($kw.Length -lt 3) { return '' }
+    return $kw
+}
 function Fill-QueryAdd($scope, $a) {
     $q = $App.query
     $wait = [int]$q.waitSeconds
@@ -1215,7 +1235,21 @@ function Fill-QueryAdd($scope, $a) {
         return
     }
     Set-ComboVerified $scope 'Q_EQPID' $eqp
-    if ($mon -and $q.fillMonitorName -eq 'true') { Set-FieldValue $scope 'Q_MONITOR_NAME' $mon }
+    # Query 區的 MONITOR NAME 是關鍵字篩選（含這段文字的才列出）：fillMonitorName = keyword 時從規則取共同的字串填進去，結果少、找得快；
+    # true = 原樣填規則；false = 不填。不管填不填，上一筆留下的關鍵字都要清掉，不然會篩不到
+    $fm = ([string]$q.fillMonitorName).Trim().ToLower()
+    $kw = ''
+    if ($mon -and $fm -eq 'true') { $kw = $mon } elseif ($mon -and $fm -eq 'keyword') { $kw = Get-QueryKeyword $mon }
+    $qm = $null; try { $qm = Find-Control $scope 'Q_MONITOR_NAME' } catch { $qm = $null }
+    if ($qm) {
+        $cur = [string](Get-ElementValue $qm)
+        if ($kw) {
+            if ($cur.Trim() -eq $kw) { Log "Query MONITOR NAME 關鍵字已是「$kw」" } else { Log "Query MONITOR NAME 關鍵字 = 「$kw」（由規則 $mon 取出）"; Set-EditValue $qm $kw }
+        } elseif ($cur.Trim()) {
+            Log "清掉 Query MONITOR NAME 的舊值「$cur」"
+            Click-At $qm; Start-Sleep -Milliseconds 150; Send-Keys('^a'); Send-Keys('{DEL}'); Send-Keys('{TAB}'); Start-Sleep -Milliseconds 300
+        }
+    } elseif ($kw) { Log '找不到 Query 區的 MONITOR NAME 欄位（Q_MONITOR_NAME），不填關鍵字' 'Yellow' }
     Log 'QUERY'
     Invoke-Element $qbtn
     Start-Sleep -Milliseconds 800

@@ -122,8 +122,10 @@
     </actionGrid>
 
     <!-- 延測 query 模式：matchColumn = 結果表格裡用來比對網頁測項（MONITOR_NAME）的欄位標題；
-         selectIfSingle = 比對不到但只有一列時直接選；fillMonitorName = QUERY 前是否也把 MONITOR NAME 填進查詢欄 -->
-    <query matchColumn="MONITOR NAME" selectIfSingle="true" fillMonitorName="false" waitSeconds="20" />
+         selectIfSingle = 比對不到但只有一列時直接選；
+         fillMonitorName = QUERY 前 Query 區的 MONITOR NAME（關鍵字篩選）要填什麼：keyword = 從規則取共同字串（例如 _DAILY_NOSCRB_PA_），
+         結果少、找得快；true = 原樣填規則；false = 不填（每次都會先清掉上一筆留下的關鍵字） -->
+    <query matchColumn="MONITOR NAME" selectIfSingle="true" fillMonitorName="keyword" waitSeconds="20" />
 
     <!-- 加測第二頁流程：ADD → beforeApply 欄位 → APPLY（等 applyWaitMs 讓右半邊載入）→ afterApply 欄位 → CONFIRM -->
     <subForm radio="ADD"
