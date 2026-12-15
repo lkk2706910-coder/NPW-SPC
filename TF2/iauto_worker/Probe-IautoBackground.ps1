@@ -331,8 +331,11 @@ function Wait-Until([scriptblock]$cond, [int]$seconds) {
 }
 function Invoke-Pattern($el) {
     $p = $null
-    if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return 'InvokePattern' }
-    if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select(); return 'SelectionItemPattern' }
+    try {
+        if (-not $el.Current.IsEnabled) { Log ("    按鈕「" + $el.Current.Name + "」目前是停用的（IsEnabled=False），不能 Invoke") 'Yellow'; return '' }
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return 'InvokePattern' }
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select(); return 'SelectionItemPattern' }
+    } catch { Log ("    Invoke 失敗：" + $_.Exception.Message.Split("`n")[0]) 'Yellow' }
     return ''
 }
 # 鍵盤要送到哪個 hwnd：元素自己有 hwnd（WinForms 控制項）就送它，否則送主視窗
@@ -473,6 +476,7 @@ if (-not $win) { Write-Host "找不到 iAUTO 視窗（$rx），請先開啟並�
 $script:MainHwnd = [IntPtr]$win.Current.NativeWindowHandle
 Log ("iAUTO 視窗：" + $win.Current.Name + "  hwnd=" + [NpwProbe]::Describe($script:MainHwnd) + "  pid=" + $win.Current.ProcessId) 'Cyan'
 Log ("參數：方式 A 用 EQPID=$Eqpid 關鍵字=$Keyword；方式 B 用 EQPID=$Eqpid2 關鍵字=$Keyword2；AllowAdd=" + $AllowAdd.IsPresent)
+trap { Log ("未預期錯誤：" + $_.Exception.Message + "  位置：" + $_.InvocationInfo.PositionMessage.Split("`n")[0]) 'Red'; [System.IO.File]::WriteAllText($Out, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false))); Write-Host "已輸出 $Out（中途出錯），請把內容貼給我" -ForegroundColor Yellow; break }
 $cur0 = Cursor-Pos
 $add0 = Find-Control $win 'BTN_ADD_ACTION'
 if (-not $add0) { Log '找不到 ADD ACTION 按鈕：請先把 iAUTO 開到「NPW Customization 延測」畫面再執行' 'Red'; [System.IO.File]::WriteAllText($Out, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false))); exit 1 }
@@ -917,6 +921,23 @@ if ($AllowAdd -and $qGrid -and $aGrid -and $rows -gt 0) {
     if (-not $qAdd) { Result 'T5 ADD 按鈕' $false '找不到 BTN_QADD' }
     else {
         $n0 = Get-GridRowCount $aGrid
+        # 第七次實驗：T4a 用 SelectionItemPattern 選列後 ADD 按鈕還是停用的（iAUTO 看的是真的點選）。
+        # 先把目標列捲進畫面，iAUTO 在背景時用 PostMessage 點一下（T1e2 證明背景時點得到），再 ADD
+        if (-not $qAdd.Current.IsEnabled) {
+            Log '  ADD 按鈕是停用的：先捲到目標列並用 PostMessage 點選'
+            try {
+                $gpQ = Get-GridPattern $qGrid; $tgt = [Math]::Min(1, $rows - 1); $tc = $gpQ.GetItem($tgt, 0)
+                $sp = $null; if ($tc.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$sp)) { $sp.ScrollIntoView(); Start-Sleep -Milliseconds 500 }
+                $tc = $gpQ.GetItem($tgt, 0); $tp2 = Get-Center $tc
+                [void](Ensure-Background)
+                if ($tp2) { $hc2 = [NpwProbe]::PostClick($script:MainHwnd, $tp2.X, $tp2.Y, $false); Start-Sleep -Milliseconds 700; Result 'T4c 捲進畫面後 PostMessage 點結果列（iAUTO 在背景）→ ADD 按鈕啟用' ($qAdd.Current.IsEnabled) ("選取狀態=" + (Test-RowSelected $qGrid $tc) + "，ADD IsEnabled=" + $qAdd.Current.IsEnabled) }
+                else { Log '  目標列還是不在畫面上' 'Yellow' }
+            } catch { Log ("  捲動 / 點選失敗：" + $_.Exception.Message) 'Yellow' }
+            if (-not $qAdd.Current.IsEnabled) {
+                # 再退一步：真的點一下結果列（對照組）
+                try { $tc = $gpQ.GetItem($tgt, 0); $tp3 = Get-Center $tc; if ($tp3) { [NpwProbe]::RealClick($tp3.X, $tp3.Y); Start-Sleep -Milliseconds 700; Result 'T4d 真的點結果列（對照組）→ ADD 按鈕啟用' ($qAdd.Current.IsEnabled) ("ADD IsEnabled=" + $qAdd.Current.IsEnabled) } } catch { }
+            }
+        }
         $how = Invoke-Pattern $qAdd
         $ok = Wait-Until { (Get-GridRowCount $aGrid) -gt $n0 } 15
         $n1 = Get-GridRowCount $aGrid
