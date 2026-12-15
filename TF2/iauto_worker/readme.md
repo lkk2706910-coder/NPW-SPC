@@ -21,6 +21,7 @@ NPW iAUTO 背景工具（個人版）1.1
 | `Start-NpwWorker.cmd` | 雙擊啟動（自動帶 `-STA`） |
 | `DryRun-NpwWorker.cmd` | 雙擊做 DryRun：只找控制項、不輸入不送出，處理一筆就結束 |
 | `Inspect-IautoUi.ps1` / `.cmd` | 把 iAUTO 畫面所有控制項列成清單，用來填對應設定 |
+| `Probe-IautoBackground.ps1` / `.cmd` | 背景輸入實驗：iAUTO 不在最前面時，哪些方式（UIA pattern / PostMessage 鍵盤 / PostMessage 滑鼠）還能填值、選列、開細項；結果在 `iauto_bg_probe.txt` |
 | `iauto.config.xml` | 佇列路徑、使用者名稱、逾時 / 重試 / 保留天數、功能表路徑、各欄位控制項對應 |
 
 第一次使用
