@@ -225,7 +225,43 @@ public partial class NPW_Alarm : Page
     //   POST     ?op=iautodelete  body JSON    { user, id }  (own finished job: record, image and log removed)
     //   GET      ?op=iautoportstatus&tool=        load-port states from GPTDB_EAS vw_eqstatus (XFER adhoc port choice)
     private const string IautoMapFile = "iauto_map.json";
-    private static readonly object _iautoLock = new object();
+    private static readonly object _iautoLock = new object();   // shared files (iauto_map.json, shared\*)
+    // One lock per user queue folder: users no longer wait on each other's file operations.
+    private static readonly Dictionary<string, object> _iautoUserLocks = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+    private static object IautoLock(string root)
+    {
+        lock (_iautoUserLocks)
+        {
+            object o; string k = root ?? "";
+            if (!_iautoUserLocks.TryGetValue(k, out o)) { o = new object(); _iautoUserLocks[k] = o; }
+            return o;
+        }
+    }
+    // Job list cache for ?op=iautojobs: every open page polls it; within IautoJobsCacheSeconds all callers share one
+    // scan of the job files. Any route that changes a job calls IautoJobsChanged() so the next poll rescans at once.
+    private const double IautoJobsCacheSeconds = 2;
+    private static long _iautoJobsGen = 0;
+    private sealed class IautoJobsCacheEntry { public long Gen; public DateTime At; public List<object> List; }
+    private static readonly Dictionary<string, IautoJobsCacheEntry> _iautoJobsCache = new Dictionary<string, IautoJobsCacheEntry>(StringComparer.OrdinalIgnoreCase);
+    private static void IautoJobsChanged() { System.Threading.Interlocked.Increment(ref _iautoJobsGen); }
+    // Version of the worker script in the tool folder ($ToolVersion = 'x.y'), so workers and the page can tell an old copy.
+    private static string _iautoToolVer = ""; private static DateTime _iautoToolVerStamp = DateTime.MinValue;
+    private string IautoLatestToolVersion()
+    {
+        try
+        {
+            string dir = ConfigurationManager.AppSettings["IautoToolDir"];
+            if (string.IsNullOrWhiteSpace(dir)) dir = Server.MapPath("iauto_worker"); else dir = dir.Trim();
+            string f = Path.Combine(dir, "NpwIautoWorker.ps1");
+            if (!File.Exists(f)) return "";
+            DateTime w = File.GetLastWriteTimeUtc(f);
+            if (w == _iautoToolVerStamp) return _iautoToolVer;
+            var m = Regex.Match(File.ReadAllText(f, Encoding.UTF8), @"\$ToolVersion\s*=\s*'([0-9.]+)'");
+            _iautoToolVer = m.Success ? m.Groups[1].Value : ""; _iautoToolVerStamp = w;
+            return _iautoToolVer;
+        }
+        catch { return ""; }
+    }
 
     private string IautoQueueRoot()
     {
@@ -397,7 +433,8 @@ public partial class NPW_Alarm : Page
         }
 
         string root = IautoUserRoot(user, true);
-        lock (_iautoLock)
+        IautoJobsChanged();
+        lock (IautoLock(root))
         {
             if (Directory.GetFiles(Path.Combine(root, "pending"), "*.ticket").Length >= 50)
             { Response.StatusCode = 409; Response.Write("{\"ok\":false,\"error\":\"too many queued jobs\"}"); return; }
@@ -440,7 +477,8 @@ public partial class NPW_Alarm : Page
         string id = Convert.ToString(job["id"]);
         try
         {
-            lock (_iautoLock)
+            IautoJobsChanged();
+            lock (IautoLock(root))
             {
                 if (!File.Exists(jobPath)) return false;
                 var doc = IautoLoadXml(jobPath); var r = doc.DocumentElement;
@@ -620,7 +658,7 @@ public partial class NPW_Alarm : Page
                 catch { }
             }
         }
-        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "workers", list }, { "serverUtc", DateTime.UtcNow.ToString("o") } }));
+        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "workers", list }, { "latestToolVersion", IautoLatestToolVersion() }, { "serverUtc", DateTime.UtcNow.ToString("o") } }));
     }
 
     // owner = whose queue holds the job. Badges are shared between users, so the page may look at another
@@ -664,6 +702,12 @@ public partial class NPW_Alarm : Page
         else roots.Add(IautoUserRoot(user, false));
         var list = new List<object>();
         DateTime since = DateTime.UtcNow.AddDays(-days);
+        string cacheKey = (all ? "*" : roots[0]) + "|" + days;
+        long genNow = System.Threading.Interlocked.Read(ref _iautoJobsGen);
+        IautoJobsCacheEntry hit = null;
+        lock (_iautoJobsCache) { _iautoJobsCache.TryGetValue(cacheKey, out hit); }
+        bool fresh = hit != null && hit.Gen == genNow && (DateTime.UtcNow - hit.At).TotalSeconds < IautoJobsCacheSeconds;
+        if (fresh) { list = hit.List; roots.Clear(); }
         foreach (string root in roots)
         {
             string jobsDir = Path.Combine(root, "jobs");
@@ -682,6 +726,15 @@ public partial class NPW_Alarm : Page
                     list.Add(j);
                 }
                 catch { }
+            }
+        }
+        if (!fresh)
+        {
+            // stored under the generation read before the scan: a change made during the scan forces a rescan
+            lock (_iautoJobsCache)
+            {
+                if (_iautoJobsCache.Count > 200) _iautoJobsCache.Clear();
+                _iautoJobsCache[cacheKey] = new IautoJobsCacheEntry { Gen = genNow, At = DateTime.UtcNow, List = list };
             }
         }
         bool online = user.Length > 0 && IautoWorkerOnline(IautoUserRoot(user, false));
@@ -833,7 +886,8 @@ public partial class NPW_Alarm : Page
         string user = IautoUserName(Str(req, "user", 60)); string id = Str(req, "id", 40);
         if (user.Length == 0 || !IautoValidId(id)) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"user and id required\"}"); return; }
         string root = IautoUserRoot(user, false);
-        lock (_iautoLock)
+        IautoJobsChanged();
+        lock (IautoLock(root))
         {
             string path = Path.Combine(Path.Combine(root, "jobs"), id + ".xml");
             string[] tickets = Directory.Exists(Path.Combine(root, "pending")) ? Directory.GetFiles(Path.Combine(root, "pending"), "*-" + id + ".ticket") : new string[0];
@@ -873,7 +927,8 @@ public partial class NPW_Alarm : Page
         string user = IautoUserName(Str(req, "user", 60)); string id = Str(req, "id", 40);
         if (user.Length == 0 || !IautoValidId(id)) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"user and id required\"}"); return; }
         string root = IautoUserRoot(user, false);
-        lock (_iautoLock)
+        IautoJobsChanged();
+        lock (IautoLock(root))
         {
             string path = Path.Combine(Path.Combine(root, "jobs"), id + ".xml");
             if (!File.Exists(path)) { Response.StatusCode = 404; Response.Write("{\"ok\":false,\"error\":\"job not found\"}"); return; }
@@ -970,7 +1025,8 @@ public partial class NPW_Alarm : Page
         string crashPhase = Str(req, "crashPhase", 200), crashError = Str(req, "crashError", 500);
         if (crashPhase.Length == 0) crashPhase = "interrupted";
         int failed = 0;
-        lock (_iautoLock)
+        IautoJobsChanged();
+        lock (IautoLock(root))
         {
             // a ticket still in running\ means the previous worker died mid-job; the job is not retried
             // (it may already have been submitted), the user resends it from the page
@@ -997,7 +1053,7 @@ public partial class NPW_Alarm : Page
             }
         }
         Response.Write(new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
-            { "ok", true }, { "user", user }, { "userRoot", root }, { "failedRunning", failed }, { "serverUtc", DateTime.UtcNow.ToString("o") } }));
+            { "ok", true }, { "user", user }, { "userRoot", root }, { "failedRunning", failed }, { "latestToolVersion", IautoLatestToolVersion() }, { "serverUtc", DateTime.UtcNow.ToString("o") } }));
     }
 
     // heartbeat.xml: what the page's "online" check and the workers overview read
@@ -1013,7 +1069,7 @@ public partial class NPW_Alarm : Page
         add("iautoHung", string.Equals(Str(req, "iautoHung", 5), "true", StringComparison.OrdinalIgnoreCase) ? "true" : "false");
         if (IautoValidId(jobId) && state != "idle" && state != "stopped")
         { add("jobId", jobId); add("jobDesc", Str(req, "jobDesc", 200)); add("jobSinceUtc", Str(req, "jobSinceUtc", 40)); }
-        lock (_iautoLock) { IautoSaveXml(doc, Path.Combine(root, "heartbeat.xml")); }
+        lock (IautoLock(root)) { IautoSaveXml(doc, Path.Combine(root, "heartbeat.xml")); }
     }
 
     private void HandleIautoClaim()
@@ -1027,7 +1083,7 @@ public partial class NPW_Alarm : Page
         string pending = Path.Combine(root, "pending"), running = Path.Combine(root, "running"), jobs = Path.Combine(root, "jobs");
         string nowStamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff");
         var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-        lock (_iautoLock)
+        lock (IautoLock(root))
         {
             var tickets = new List<string>(Directory.GetFiles(pending, "*.ticket"));
             tickets.Sort(StringComparer.Ordinal);   // same folder, so this is the ticket-name (time stamp) order
@@ -1046,6 +1102,7 @@ public partial class NPW_Alarm : Page
                 Dictionary<string, object> job;
                 try { job = IautoReadJob(jp); } catch { File.Delete(dest); continue; }
                 if (Convert.ToString(job["state"]) != "queued") { File.Delete(dest); continue; }
+                IautoJobsChanged();
                 Response.Write(ser.Serialize(new Dictionary<string, object> { { "ok", true }, { "job", job }, { "ticket", name } }));
                 return;
             }
@@ -1072,7 +1129,8 @@ public partial class NPW_Alarm : Page
         string state = Str(req, "state", 20);
         if (state != "queued" && state != "running" && state != "completed" && state != "failed") throw new ArgumentException("bad state");
         string jp = Path.Combine(Path.Combine(IautoUserRoot(user, false), "jobs"), id + ".xml");
-        lock (_iautoLock)
+        IautoJobsChanged();
+        lock (IautoLock(IautoUserRoot(user, false)))
         {
             if (!File.Exists(jp)) { Response.StatusCode = 404; Response.Write("{\"ok\":false,\"error\":\"job not found\"}"); return; }
             var doc = IautoLoadXml(jp); var r = doc.DocumentElement;
@@ -1095,7 +1153,8 @@ public partial class NPW_Alarm : Page
         int delay; if (!int.TryParse(Str(req, "delaySeconds", 6), out delay) || delay < 0 || delay > 86400) delay = 60;
         string root = IautoUserRoot(user, true);
         string jp = Path.Combine(Path.Combine(root, "jobs"), id + ".xml");
-        lock (_iautoLock)
+        IautoJobsChanged();
+        lock (IautoLock(root))
         {
             if (!File.Exists(jp)) { Response.StatusCode = 404; Response.Write("{\"ok\":false,\"error\":\"job not found\"}"); return; }
             var doc = IautoLoadXml(jp); var r = doc.DocumentElement;
@@ -1116,7 +1175,7 @@ public partial class NPW_Alarm : Page
         var req = ReadJsonBody();
         string user = IautoWorkerUser(req); string id = IautoRequireId(req);
         string root = IautoUserRoot(user, true);
-        lock (_iautoLock)
+        lock (IautoLock(root))
         {
             foreach (string t in Directory.GetFiles(Path.Combine(root, "running"), "*-" + id + ".ticket")) File.Delete(t);
             string cf = Path.Combine(Path.Combine(root, "cancel"), id + ".cancel");
@@ -1140,7 +1199,7 @@ public partial class NPW_Alarm : Page
         if (text.Length > 0)
         {
             string dir = Path.Combine(IautoUserRoot(user, true), "logs");
-            lock (_iautoLock) { File.AppendAllText(Path.Combine(dir, id + ".txt"), text, new UTF8Encoding(false)); }
+            lock (IautoLock(IautoUserRoot(user, true))) { File.AppendAllText(Path.Combine(dir, id + ".txt"), text, new UTF8Encoding(false)); }
         }
         Response.Write("{\"ok\":true}");
     }
@@ -1167,7 +1226,8 @@ public partial class NPW_Alarm : Page
         string dir = Path.Combine(root, "images"); Directory.CreateDirectory(dir);
         string path = Path.Combine(dir, id + ".png");
         string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        lock (_iautoLock)
+        IautoJobsChanged();
+        lock (IautoLock(root))
         {
             File.WriteAllBytes(tmp, data);
             if (File.Exists(path)) File.Delete(path);
@@ -1717,8 +1777,8 @@ public partial class NPW_Alarm : Page
         ConnectionStringSettings cs = ConfigurationManager.ConnectionStrings["EMST"];
         if (cs != null && !string.IsNullOrWhiteSpace(cs.ConnectionString))
             return cs.ConnectionString;
-        // Fallback if the app's web.config has no EMST entry.
-        return "Server=UMCESIDB02;Database=GPTPoCDB;User ID=GPTPoCDBUser;Password=DB02.2026;TrustServerCertificate=True;";
+        // No fallback: credentials live in web.config only.
+        throw new ConfigurationErrorsException("connection string 'EMST' is missing in web.config");
     }
 
     // Parameters map to @p0, @p1, ... in order.

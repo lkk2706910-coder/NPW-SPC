@@ -127,6 +127,8 @@
         .iauto-dot.on.hung { background: #dc2626; }   /* 背景工具在線，但 iAUTO 沒有回應 */
         .iauto-panel table.queue tr.hung td { color: #991b1b; background: #fef2f2; }
         .iauto-hung { color: #b91c1c; font-weight: 700; }
+        .iauto-old { color: #b91c1c; font-size: 11px; font-weight: 700; }
+        .iauto-namewarn { color: #b91c1c; margin-top: 3px; }
         .wrap { max-width: none; margin: 0 auto; padding: 24px 18px; }
         .card {
             background: var(--panel);
@@ -1084,7 +1086,7 @@
             try{
                 const r=await fetch(PAGE+'?op=iautoworkers',{cache:'no-store'});const d=await r.json();
                 if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
-                const ws=d.workers||[];
+                const ws=d.workers||[];const latest=String(d.latestToolVersion||'');
                 ws.sort((a,b)=>((b.online?1:0)-(a.online?1:0))||String(a.userName||'').localeCompare(String(b.userName||'')));
                 const on=ws.filter(w=>w.online).length;if(sum)sum.textContent=ws.length?('在線 '+on+' / '+ws.length):'';
                 if(!ws.length){box.innerHTML='<div class="hint">（還沒有任何背景工具啟動過）</div>';return;}
@@ -1099,7 +1101,7 @@
                     const stateTxt=w.online?(st[w.state]||w.state||''):('離線'+(w.state==='stopped'?'（已停止）':'（心跳逾時）'));
                     const hb=age==null?'—':(age<90?(age+' 秒前'):(iautoFmtT(w.updatedUtc)||''));
                     const job=(w.online&&w.state==='busy'&&w.jobDesc)?(w.jobDesc+(since?('　已 '+since):'')):'';
-                    h+='<tr class="'+(w.online?(hung?'hung':(w.state==='busy'?'running':'')):'offline')+'"><td>'+esc(w.userName)+(me?' <span class="hint">（你）</span>':'')+'</td><td>'+esc(w.machine)+'</td><td>'+esc(w.toolVersion)+'</td>'
+                    h+='<tr class="'+(w.online?(hung?'hung':(w.state==='busy'?'running':'')):'offline')+'"><td>'+esc(w.userName)+(me?' <span class="hint">（你）</span>':'')+'</td><td>'+esc(w.machine)+'</td><td>'+esc(w.toolVersion)+((latest&&w.toolVersion&&iautoVerCmp(w.toolVersion,latest)<0)?' <span class="iauto-old" title="網站上的背景工具是 '+esc(latest)+'，請重新下載換新版">舊版</span>':'')+'</td>'
                       +'<td><span class="iauto-dot'+(w.online?' on':'')+(hung?' hung':'')+'"></span>'+esc(stateTxt)+(hung?'<span class="iauto-hung" title="背景工具偵測到 iAUTO 視窗沒有回應（工作管理員會顯示「沒有回應」）。請到那台電腦確認 iAUTO，必要時重開">，iAUTO 沒有回應</span>':'')+'</td><td class="dur">'+esc(hb)+'</td><td class="prog">'+esc(job)+'</td><td class="dur">'+esc(w.pending==null||w.pending<0?'':w.pending)+'</td><td>'+(iautoFmtT(w.startedUtc)||'')+'</td></tr>';
                 });
                 box.innerHTML=h+'</table>';
@@ -1374,10 +1376,27 @@
             }
         }
         let _iautoShowFields=false;
+        // 版本比較（'2.4' vs '2.10'）：a<b 回 -1
+        function iautoVerCmp(a,b){const x=String(a).split('.'),y=String(b).split('.');for(let i=0;i<Math.max(x.length,y.length);i++){const p=parseInt(x[i]||'0',10)||0,q=parseInt(y[i]||'0',10)||0;if(p!==q)return p<q?-1:1;}return 0;}
+        // 未連線時多查一次：如果沒有任何背景工具用這個名字報到過，多半是網頁的使用者名字和工具的不一樣（例如 47829 / 00047829）
+        async function iautoNameHint(h){
+            const me=String(schedUser||'').trim().toUpperCase();if(!me)return;
+            try{const r=await fetch(PAGE+'?op=iautoworkers',{cache:'no-store'});const d=await r.json();if(!r.ok||!d.ok)return;
+                const names=(d.workers||[]).map(w=>String(w.userName||'')).filter(n=>n);
+                if(names.some(n=>n.toUpperCase()===me))return;   // 名字對得上，只是工具沒開
+                if(String(schedUser||'').trim().toUpperCase()!==me||h.querySelector('.iauto-namewarn'))return;
+                const esc=v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+                const near=names.filter(n=>{const u=n.toUpperCase();return u.indexOf(me)>=0||me.indexOf(u)>=0;});
+                const w=document.createElement('div');w.className='iauto-namewarn';
+                w.innerHTML='注意：沒有任何背景工具用「'+esc(schedUser)+'」這個名字報到過，送出的工作不會有人領。'+(near.length?('你是不是「'+near.map(esc).join('」或「')+'」？'):'')+'請確認網頁的使用者名字和工具啟動時顯示的使用者完全相同（網頁右上「更改」）。';
+                h.appendChild(w);
+            }catch(e){}
+        }
         async function iautoRefreshWorkerHint(){
             const h=document.getElementById('iautoWorkerHint');if(!h)return;
             try{const r=await fetch(PAGE+'?op=iautohealth&user='+encodeURIComponent(schedUser||''),{cache:'no-store'});const d=await r.json();
-                h.innerHTML=d.online?(d.iautoHung?('<span class="iauto-dot on hung"></span>你的 iAUTO 背景工具在線（'+(d.machine||'')+'），但<span class="iauto-hung">iAUTO 視窗沒有回應</span>：送出的工作會失敗，請先到電腦確認 / 重開 iAUTO。'):('<span class="iauto-dot on"></span>你的 iAUTO 背景工具在線（'+(d.machine||'')+'），送出後會自動執行。')):'<span class="iauto-dot"></span>你的 iAUTO 背景工具<b>未連線</b>：工作會先排隊，請在自己的電腦啟動背景工具（見安裝說明）。';}
+                h.innerHTML=d.online?(d.iautoHung?('<span class="iauto-dot on hung"></span>你的 iAUTO 背景工具在線（'+(d.machine||'')+'），但<span class="iauto-hung">iAUTO 視窗沒有回應</span>：送出的工作會失敗，請先到電腦確認 / 重開 iAUTO。'):('<span class="iauto-dot on"></span>你的 iAUTO 背景工具在線（'+(d.machine||'')+'），送出後會自動執行。')):'<span class="iauto-dot"></span>你的 iAUTO 背景工具<b>未連線</b>：工作會先排隊，請在自己的電腦啟動背景工具（見安裝說明）。';
+                if(!d.online)iautoNameHint(h);}
             catch(e){h.textContent='';}
         }
         function iautoCloseConfirm(){document.getElementById('iautoModal').hidden=true;_iautoCtx=null;}
@@ -1659,7 +1678,8 @@
             document.getElementById('iautoQueueCancelAll').addEventListener('click',iautoCancelAllQueued);
             document.getElementById('iautoWorkersRefresh').addEventListener('click',iautoLoadWorkers);
             document.getElementById('iautoWorkersBox').addEventListener('toggle',iautoWorkersAuto);
-            setInterval(()=>{if(_iautoJobList.some(j=>j.state==='running'||j.state==='queued'))iautoRenderQueue();},1000);
+            setInterval(()=>{const qb=document.getElementById('iautoQueueBox');if(qb&&!qb.open)return;if(_iautoJobList.some(j=>j.state==='running'||j.state==='queued'))iautoRenderQueue();},1000);   // 窗格收合時不用每秒重畫
+            (function(){const qb=document.getElementById('iautoQueueBox');if(qb)qb.addEventListener('toggle',()=>{if(qb.open)iautoRenderQueue();});})();
             document.getElementById('iautoMapSave').addEventListener('click',iautoSaveMap);
             document.getElementById('iautoMapExample').addEventListener('click',()=>{document.getElementById('iautoMapText').value=JSON.stringify(IAUTO_EXAMPLE,null,2);});
             iautoLoadMap();iautoLoadJobs();setInterval(iautoLoadJobs,15000);

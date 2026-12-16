@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.4'
+$ToolVersion = '2.5'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -2509,6 +2509,12 @@ function Run-Job($claim) {
         $result.Ok = $false
         $result.Message = ('SUBMIT 後等了 ' + [int]$App.result.waitSeconds + ' 秒沒有出現結果視窗，無法確認 NC 是否已建立。請到 iAUTO 查詢這筆 NC 有沒有建立（有就不用重送），並看截圖；若 iAUTO 畫面沒反應請重開')
     }
+    # 只按到確認框、之後沒有結果視窗：和「完全沒視窗」一樣無法確認有沒有建單，判失敗請使用者到 iAUTO 查
+    elseif ($result.Confirm) {
+        Start-Sleep -Milliseconds 400; Save-Screenshot $win $shot
+        $result.Ok = $false
+        $result.Message = ('SUBMIT 後只出現確認框（已按確定），之後沒有出現結果視窗，無法確認 NC 是否已建立。請到 iAUTO 查詢這筆 NC 有沒有建立（有就不用重送），並看截圖。確認框內容：' + $result.Message)
+    }
     # 結果視窗文字例如「NC No:NCE000478292612112255416,儲存成功!」→ 抽出單號放最前面
     if ($result.Message -match 'NC\s*No\s*[:：]\s*([A-Za-z0-9_-]+)') { $result.NcNo = $Matches[1]; $result.Message = ('NC No ' + $Matches[1] + '　' + $result.Message) }
     # 延測選到的測項名稱也記進結果（之後加測 XFER 要用同一個 PORT）
@@ -2532,6 +2538,11 @@ try {
     if ([string]$st.user -and [string]$st.user -ne $UserName) { Log "網站認定的使用者是「$($st.user)」（設定檔 / Windows 帳號是「$UserName」），工作以網站認定的為準" 'Yellow' }
     if ([int]$st.failedRunning -gt 0) { Log "上次中斷時還有 $($st.failedRunning) 筆執行中的工作，已標記失敗（請在網頁確認 iAUTO 後重送）" 'Yellow' }
     Log "已向網站報到（佇列 $($st.userRoot)）" 'Gray'
+    # 網站上的工具比這份新：提醒重新下載（比不出來就不提醒）
+    try {
+        $latest = [string]$st.latestToolVersion
+        if ($latest -and ([version]$latest) -gt ([version]$ToolVersion)) { Log "網站上的背景工具是 $latest，這份是 $ToolVersion：請到網頁「下載背景工具」換新版（至少換 NpwIautoWorker.ps1）" 'Yellow' }
+    } catch { }
 } catch {
     Log ('連不上網頁 API：' + (Web-ErrorText $_)) 'Red'
     Log "請確認設定檔 webUrl（$WebUrl）正確、瀏覽器開得了這個網址，且網站已更新到支援背景工具 2.0 的版本（NPW_Alarm.aspx.cs）" 'Red'

@@ -31,6 +31,49 @@ TF2 / T_EQ1 AMAT 機台的 **NPW alarm 日報 dashboard**：ASP.NET WebForms 單
 
 ---
 
+## 1A. `NPW_Alarm_control_system` 分支（目前開發線）
+
+```
+TF2/
+  NPW_Alarm.aspx        主頁（週報、作業區、iAUTO 確認視窗 / 徽章 / 排程工作窗格），4 段內嵌 script
+  NPW_Alarm.aspx.cs     code-behind：資料查詢 + 所有 ?op=iauto* 端點（佇列全是檔案，沒有 DB）
+  web.config            連線字串 EMST、AI 設定、IautoQueueRoot、IautoToolDir
+  iauto_worker/         使用者電腦上跑的背景工具（PowerShell 5.1 + UI Automation）
+    NpwIautoWorker.ps1  本體（UTF-8 **含 BOM**，`$ToolVersion` 每次改功能要加版號）
+    iauto.config.xml    工具設定（webUrl、逾時、控制項對應）
+    readme.md           工具說明 + 更新紀錄（改工具行為時一起更新）
+    archive/            已結束的背景輸入實驗（Probe-*），不在下載 zip 裡
+  refer/                eFDC 個人背景工具，僅供參考
+```
+
+**`?op=` 分派規則**：`Page_Load` 只把 **`iauto` 開頭**的 op 送進 JSON handler，其他名字會落到整頁 HTML
+（前端會看到 `Unexpected token '<'`）。新增端點一律命名 `iauto…`，並在分派區塊加一行。
+
+| op | 呼叫者 | 用途 |
+|---|---|---|
+| `iautomap` | 網頁 | 表單欄位對照設定（`iauto_map.json`）讀 / 寫 |
+| `iautocreate` | 網頁 | 建立工作（延測 / 加測），寫 `jobs\<id>.xml` + `pending\*.ticket` |
+| `iautostatus` / `iautojobs`（`&all=1` 所有人） | 網頁 | 單筆狀態 / 工作清單（清單有 2 秒快取，任何改動工作的端點要呼叫 `IautoJobsChanged()`） |
+| `iautohealth` / `iautoworkers` | 網頁 | 自己的 / 所有人的背景工具心跳（含 `iautoHung`、`latestToolVersion`） |
+| `iautolog` / `iautoimage` | 網頁 | 工作紀錄 / 截圖 |
+| `iautocancel` / `iautodelete` | 網頁 | 取消或中止 / 移除徽章（只能動自己的） |
+| `iautoportstatus` | 網頁、工具 | NISACVD port 機況（`GPTDB_EAS.dbo.vw_eqstatus`） |
+| `iautotool` | 網頁 | 下載背景工具 zip（由伺服器 `IautoToolDir` 的檔案打包，webUrl 自動填好） |
+| `iautostart` / `iautoclaim` / `iautoheartbeat` | 工具 | 報到 / 領工作（含閒置心跳）/ 執行中心跳 |
+| `iautoupdate` / `iautorequeue` / `iautorelease` / `iautocancelled` | 工具 | 進度與結果 / 重排 / 釋放 ticket / 查是否被中止 |
+| `iautologappend` / `iautoupload` / `iautoshared` / `iautoprune` | 工具 | 紀錄 / 截圖上傳 / 共用 json / 清舊檔 |
+
+注意事項：
+- 佇列 `<IautoQueueRoot>\users\<SHA256(upper(使用者名字))>\`；網頁的名字（localStorage `npw.user`）必須和工具的使用者**完全相同**。
+- 檔案操作用 `lock (IautoLock(root))`（每位使用者一把鎖）；只有共用檔（map、shared）用全域 `_iautoLock`。
+- 伺服器寫進工作的 phase / error 文字只能是 ASCII，中文由網頁 `IAUTO_TXT` / `iautoT` 翻譯。
+- 心跳等旗標一律送字串 `'true'`，伺服器用不分大小寫比對（JSON 布林經 `Convert.ToString` 會變 `True`）。
+- 這裡沒有 PowerShell：`.ps1` 改完只能做括號配對 + BOM 檢查，`.xml` 用 `xml.dom.minidom` 驗；要告訴使用者未實際執行。
+- 驗證：第 7 節的指令把檔名換成 `TF2/NPW_Alarm.aspx(.cs)`（4 段 script）。
+- 部署：`.aspx` / `.aspx.cs` 覆蓋到站台；工具有改時伺服器的 `iauto_worker\` 也要覆蓋（zip 由它打包），使用者再重新下載。
+
+---
+
 ## 2. `test` 分支檔案結構
 
 ```
