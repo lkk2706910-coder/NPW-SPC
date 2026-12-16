@@ -1646,8 +1646,10 @@ function Fill-QueryAdd($scope, $a) {
             }
         }
     }
-    if ($picks.Count -eq 0 -and $rows.Count -eq 1 -and $q.selectIfSingle -eq 'true') { $picks = @($rows[0]); Log '只有一列，直接選取' }
-    if ($picks.Count -eq 0) { throw "查詢結果沒有符合 MONITOR NAME「$mon」的列（請對照上面的查詢結果，調整網頁對照設定 items 的 MONITOR_NAME，可用 * 萬用字元、; 分隔多個）" }
+    # selectIfSingle 只在「沒有 MONITOR NAME 規則」時才用：有規則卻沒有一列符合，就是查詢結果裡沒有要的測項（例如關鍵字 _DAILY_ 只篩到 XFER），
+    # 不能拿唯一的那一列充數（會把 XFER 當 DAILY_PA 延測）
+    if ($picks.Count -eq 0 -and -not $mon -and $rows.Count -eq 1 -and $q.selectIfSingle -eq 'true') { $picks = @($rows[0]); Log '沒有規則且只有一列，直接選取' }
+    if ($picks.Count -eq 0) { throw "查詢結果沒有符合 MONITOR NAME「$mon」的列（iAUTO 目前沒有列出這個測項，可能還沒到期或已經延過；若測項名稱規則不對，請調整網頁對照設定 items 的 MONITOR_NAME，可用 * 萬用字元、; 分隔多個）" }
     Log ("符合 " + $picks.Count + " 列：" + (($picks | ForEach-Object { $_.Cells[[Math]::Max($col, 0)] }) -join ' / '))
     $script:PickedNames = @($picks | ForEach-Object { $_.Cells[[Math]::Max($col, 0)] })
     $added = 0
