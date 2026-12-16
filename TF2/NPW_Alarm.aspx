@@ -442,7 +442,7 @@
                         <label class="hint">顯示 <select id="iautoQueueRange"><option value="0">進行中 + 今天完成的</option><option value="3">最近 3 天</option><option value="21">全部（21 天內）</option></select></label>
                         <label class="hint">送出者 <select id="iautoQueueWho"><option value="all">所有人</option><option value="mine">只看我的</option></select></label>
                         <button type="button" id="iautoQueueRefresh" class="iauto-sbtn">重新整理</button>
-                        <span class="hint">所有人送的工作與徽章都看得到；格內徽章：延 = 延測、加 = 加測（後面是 chamber），✓ 完成、… 排隊、▶ 執行中、✗ 失敗，虛線框 = 別人送的（滑鼠移上去看送出者）。點一列可看詳細，自己的才能中止；時間是你電腦的本地時間，花費 = 背景工具開始到完成。</span>
+                        <span class="hint">所有人送的工作與徽章都看得到；格內徽章：延 = 延測、加 = 加測（後面是 chamber），✓ 完成、… 排隊、▶ 執行中、✗ 失敗，虛線框 = 別人送的（滑鼠移上去看送出者）。點一列可看詳細，自己的才能中止；自己已結束的工作可在詳細視窗「移除紀錄」（徽章跟著消失，iAUTO 的 NC 不受影響）；時間是你電腦的本地時間，花費 = 背景工具開始到完成。</span>
                     </div>
                     <div id="iautoQueue" style="margin-top:6px;overflow:auto;"></div>
                 </details>
@@ -503,6 +503,7 @@
             <div class="actions">
                 <button type="button" class="btn ghost" id="iautoJobCancel" hidden>取消此工作</button>
                 <button type="button" class="btn ghost" id="iautoJobRetry" hidden>重新送出</button>
+                <button type="button" class="btn ghost" id="iautoJobDelete" hidden title="刪掉這筆工作紀錄（徽章、清單、截圖、紀錄），不會動到 iAUTO 裡已建立的 NC">移除紀錄</button>
                 <button type="button" class="btn" id="iautoJobClose">關閉</button>
             </div>
         </div>
@@ -1546,6 +1547,8 @@
                 cbtn.hidden=!mine||!(j.state==='queued'||(j.state==='running'&&!j.stopRequested));   // 只能取消 / 中止自己送的
                 cbtn.textContent=(j.state==='running')?'中止執行中工作':'取消此工作';
                 document.getElementById('iautoJobRetry').hidden=!(j.state==='failed'||j.state==='completed');
+                // 移除紀錄：只有自己送的、而且已經結束的（完成 / 失敗 / 已中止）；排隊中或執行中要先取消 / 中止
+                document.getElementById('iautoJobDelete').hidden=!mine||!(j.state==='failed'||j.state==='completed');
                 body.querySelector('details').addEventListener('toggle',async function(){if(!this.open)return;try{const rr=await fetch(PAGE+'?op=iautolog'+q,{cache:'no-store'});const dd=await rr.json();document.getElementById('iautoLogPre').textContent=(dd&&dd.log)||'（尚無紀錄）';}catch(e){}});
                 m.dataset.jobData=JSON.stringify(j);
             }catch(e){body.innerHTML='<span class="err">讀取失敗：'+e.message+'</span>';}
@@ -1558,6 +1561,17 @@
             try{const r=await fetch(PAGE+'?op=iautocancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:schedUser,id})});const d=await r.json();
                 if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));await iautoLoadJobs();iautoOpenJob(id,true);if(d.stopping)iautoStartPolling();}
             catch(e){alert('取消失敗：'+e.message);}
+        }
+        // 移除紀錄：請網站刪掉自己佇列裡這筆的 jobs\<id>.xml、截圖、紀錄；徽章與清單立刻消失（別人那邊下次更新也會消失）。
+        // 不會動到 iAUTO 裡已建立的 NC（誤建的要到 iAUTO 處理）
+        async function iautoDeleteJob(){
+            const m=document.getElementById('iautoJobModal');const id=m.dataset.job;if(!id)return;
+            let j=null;try{j=JSON.parse(m.dataset.jobData||'null');}catch(e){}
+            const what=j?((j.action==='extend'?'延測':'加測')+' '+j.machine+' / '+j.item+' / '+j.date):id;
+            if(!confirm('要移除這筆工作紀錄嗎？\n'+what+'\n\n格子裡的徽章、排程工作清單、截圖與工具紀錄都會刪掉，無法復原。\niAUTO 裡已建立的 NC 不受影響，誤建的請到 iAUTO 處理。'))return;
+            try{const r=await fetch(PAGE+'?op=iautodelete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:schedUser,id})});const d=await r.json();
+                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));m.hidden=true;await iautoLoadJobs();}
+            catch(e){alert('移除失敗：'+e.message);}
         }
         function iautoRetryJob(){
             const m=document.getElementById('iautoJobModal');let j=null;try{j=JSON.parse(m.dataset.jobData||'null');}catch(e){}
@@ -1590,6 +1604,7 @@
             document.getElementById('iautoJobClose').addEventListener('click',()=>{document.getElementById('iautoJobModal').hidden=true;});
             document.getElementById('iautoJobCancel').addEventListener('click',iautoCancelJob);
             document.getElementById('iautoJobRetry').addEventListener('click',iautoRetryJob);
+            document.getElementById('iautoJobDelete').addEventListener('click',iautoDeleteJob);
             // 排程工作窗格：點列開詳細、切換範圍、重新整理；執行中 / 排隊中每秒重畫一次讓「花費 / 等待」會跳
             document.getElementById('iautoQueue').addEventListener('click',e=>{const tr=e.target.closest('tr[data-job]');if(tr)iautoOpenJob(tr.getAttribute('data-job'));});
             document.getElementById('iautoQueueRange').addEventListener('change',iautoRenderQueue);

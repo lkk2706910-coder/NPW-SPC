@@ -162,6 +162,7 @@ public partial class NPW_Alarm : Page
                     else if (string.Equals(opStr, "iautoworkers", StringComparison.OrdinalIgnoreCase)) HandleIautoWorkers();
                     else if (string.Equals(opStr, "iautolog", StringComparison.OrdinalIgnoreCase)) HandleIautoLog();
                     else if (string.Equals(opStr, "iautocancel", StringComparison.OrdinalIgnoreCase)) HandleIautoCancel();
+                    else if (string.Equals(opStr, "iautodelete", StringComparison.OrdinalIgnoreCase)) HandleIautoDelete();
                     // worker API (the tool on the user's PC, see "Worker API" below)
                     else if (string.Equals(opStr, "iautostart", StringComparison.OrdinalIgnoreCase)) HandleIautoStart();
                     else if (string.Equals(opStr, "iautoclaim", StringComparison.OrdinalIgnoreCase)) HandleIautoClaim();
@@ -220,6 +221,7 @@ public partial class NPW_Alarm : Page
     //   GET      ?op=iautolog&user=&id=[&owner=]    worker log text (JSON)
     //   GET      ?op=iautoimage&user=&id=[&owner=]  screenshot PNG
     //   POST     ?op=iautocancel  body JSON    { user, id }  (only while queued)
+    //   POST     ?op=iautodelete  body JSON    { user, id }  (own finished job: record, image and log removed)
     private const string IautoMapFile = "iauto_map.json";
     private static readonly object _iautoLock = new object();
 
@@ -761,6 +763,36 @@ public partial class NPW_Alarm : Page
             File.WriteAllText(Path.Combine(cdir, id + ".cancel"), DateTime.UtcNow.ToString("o"));
         }
         Response.Write("{\"ok\":true,\"stopping\":true}");
+    }
+
+    // POST ?op=iautodelete { user, id }: remove a finished job record (jobs\<id>.xml, image, log) from the
+    // caller's own queue so its badge disappears for everyone. Queued / running jobs are refused (cancel first);
+    // the NC already created in iAUTO is not touched.
+    private void HandleIautoDelete()
+    {
+        var req = ReadJsonBody();
+        string user = IautoUserName(Str(req, "user", 60)); string id = Str(req, "id", 40);
+        if (user.Length == 0 || !IautoValidId(id)) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"user and id required\"}"); return; }
+        string root = IautoUserRoot(user, false);
+        lock (_iautoLock)
+        {
+            string path = Path.Combine(Path.Combine(root, "jobs"), id + ".xml");
+            if (!File.Exists(path)) { Response.StatusCode = 404; Response.Write("{\"ok\":false,\"error\":\"job not found\"}"); return; }
+            string state = "";
+            try { var doc = IautoLoadXml(path); state = XmlText(doc.DocumentElement, "state"); } catch { }
+            bool ticket = false;
+            try
+            {
+                ticket = Directory.GetFiles(Path.Combine(root, "pending"), "*-" + id + ".ticket").Length > 0
+                      || Directory.GetFiles(Path.Combine(root, "running"), "*-" + id + ".ticket").Length > 0;
+            }
+            catch { }
+            if (ticket || state == "queued" || state == "running") { Response.StatusCode = 409; Response.Write("{\"ok\":false,\"error\":\"job still queued or running (" + JsonEscape(state) + "), cancel it first\"}"); return; }
+            File.Delete(path);
+            foreach (string extra in new[] { Path.Combine(Path.Combine(root, "images"), id + ".png"), Path.Combine(Path.Combine(root, "logs"), id + ".txt"), Path.Combine(Path.Combine(root, "cancel"), id + ".cancel") })
+            { try { if (File.Exists(extra)) File.Delete(extra); } catch { } }
+        }
+        Response.Write("{\"ok\":true}");
     }
 
     // ===== Worker API =====
