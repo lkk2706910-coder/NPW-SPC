@@ -650,6 +650,9 @@ public partial class NPW_Alarm : Page
             entries.Add(new ZipEntry { Name = "iauto_worker/" + fn, Data = raw, Time = File.GetLastWriteTime(p) });
         }
         byte[] zip = BuildZip(entries);
+        // always rebuilt from the folder on disk: tell browsers and proxies not to reuse an older download
+        Response.Cache.SetCacheability(HttpCacheability.NoCache);
+        Response.Cache.SetNoStore();
         Response.ContentType = "application/zip";
         Response.AddHeader("Content-Disposition", "attachment; filename=iauto_worker_" + DateTime.Now.ToString("yyyyMMdd") + ".zip");
         Response.AddHeader("Content-Length", zip.Length.ToString());
