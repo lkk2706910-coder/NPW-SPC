@@ -1049,7 +1049,7 @@
             let h='<table class="queue"><tr><th>#</th><th>狀態</th><th>送出者</th><th>動作</th><th>機台</th><th>測項</th><th>排程日</th><th>進度</th><th>送出</th><th>開始</th><th>完成</th><th>花費</th></tr>';
             rows.forEach((j,i)=>{
                 const t=iautoJobTimes(j);const sub=iautoSub(j.item);const act=(j.action==='extend'?'延測':'加測')+(sub?('('+sub+')'):'');
-                let prog=j.phase||'';if(j.state==='failed'&&j.error)prog+=(prog?'：':'')+j.error;if(prog.length>110)prog=prog.slice(0,110)+'…';
+                let prog=iautoT(j.phase);if(j.state==='failed'&&j.error)prog+=(prog?'：':'')+iautoT(j.error);if(prog.length>110)prog=prog.slice(0,110)+'…';
                 // 背景工具自動重排過：排隊中顯示幾秒後再做；執行中 / 已結束標示第幾次重試
                 const rc=parseInt(j.retryCount||'0',10)||0;
                 if(rc>0){if(j.state==='queued'&&j.notBeforeUtc){const nb=new Date(j.notBeforeUtc);const left=isNaN(nb)?0:Math.ceil((nb.getTime()-Date.now())/1000);prog=(left>0?('約 '+left+' 秒後自動重試（第 '+rc+' 次）'):('等待背景工具重試（第 '+rc+' 次）'))+(prog?('　'+prog):'');}
@@ -1489,6 +1489,12 @@
         }
         // 格內徽章（精簡版）：延測一顆「延✓」；加測把同狀態的 chamber 合併成一顆「加✓ABC」（狀態不同才拆開）。
         // 符號：✓ 完成、… 排隊、▶ 執行中、✗ 失敗；顏色同狀態。送出者只放滑鼠提示，別人送的用虛線框。點徽章開第一筆的詳細。
+        // 網站（.aspx.cs 必須純 ASCII）自己寫的 phase / error 是英文固定句，顯示時換成中文；背景工具送的本來就是中文，原樣顯示
+        const IAUTO_TXT={
+            'worker offline, job interrupted':'背景工具離線，工作中斷',
+            'worker stopped while running this job; not re-run because the NC may already be submitted - check iAUTO, then resend from the page':'背景工具在執行這筆時離線（程序被關閉、電腦關機或休眠），不自動重跑（不確定是否已 SUBMIT）；請到 iAUTO 確認 NC 有沒有建立，再視情況重送',
+            'cancelled by user':'已由使用者取消','cancelled before the worker picked it up':'在背景工具接手前取消','interrupted':'執行中斷'};
+        function iautoT(s){s=String(s==null?'':s);if(IAUTO_TXT[s])return IAUTO_TXT[s];const m=/^worker stopped while running this job \(heartbeat ([^)]*)\);/.exec(s);if(m)return '背景工具在執行這筆時離線（心跳 '+m[1].replace('stopped','已停止').replace('missing','不存在').replace(/(\d+)s old/,'$1 秒沒更新')+'；程序被關閉、電腦關機或休眠），不自動重跑（不確定是否已 SUBMIT）；請到 iAUTO 確認 NC 有沒有建立，再視情況重送';return s;}
         const IAUTO_SYM={queued:'…',running:'▶',completed:'✓',failed:'✗'};
         const IAUTO_LAB={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'};
         function iautoBadgeHtml(list){
@@ -1504,7 +1510,7 @@
                 chs.sort();
                 const text=(g.action==='extend'?'延':'加')+(IAUTO_SYM[g.state]||'?')+chs.join('');
                 const other=g.jobs.some(j=>!iautoMine(j));
-                const tip=g.jobs.map(j=>{const sub=iautoSub(j.item);return (j.action==='extend'?'延測':'加測')+(sub?('('+sub+')'):'')+'·'+(IAUTO_LAB[j.state]||j.state)+'：'+(j.phase||'')+(j.error?('\n　'+j.error):'')+'\n　送出者：'+(iautoOwner(j)||'—')+(iautoMine(j)?'（你）':'');}).join('\n');
+                const tip=g.jobs.map(j=>{const sub=iautoSub(j.item);return (j.action==='extend'?'延測':'加測')+(sub?('('+sub+')'):'')+'·'+(IAUTO_LAB[j.state]||j.state)+'：'+iautoT(j.phase)+(j.error?('\n　'+iautoT(j.error)):'')+'\n　送出者：'+(iautoOwner(j)||'—')+(iautoMine(j)?'（你）':'');}).join('\n');
                 return '<span class="iauto-badge '+esc(g.state)+(other?' other':'')+'" data-job="'+esc(g.jobs[0].id)+'" title="'+esc(tip)+'">'+esc(text)+'</span>';
             }).join('');
         }
@@ -1550,8 +1556,8 @@
                 const mine=iautoMine(j);
                 const act=j.action==='extend'?'延測':'加測備控片';
                 document.getElementById('iautoJobTitle').textContent='iAUTO '+act+'：'+j.machine+' / '+j.item+' / '+j.date;
-                let html='<div>狀態：<b>'+esc({queued:'排隊中',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state)+'</b>　'+esc(j.phase||'')+(j.stopRequested?'　<span class="err">已要求中止，等背景工具在目前步驟停下並清掉 iAUTO 畫面…</span>':'')+'</div>';
-                if(j.error)html+='<div class="err">'+esc(j.error)+'</div>';
+                let html='<div>狀態：<b>'+esc({queued:'排隊中',running:'執行中',completed:'完成',failed:'失敗'}[j.state]||j.state)+'</b>　'+esc(iautoT(j.phase))+(j.stopRequested?'　<span class="err">已要求中止，等背景工具在目前步驟停下並清掉 iAUTO 畫面…</span>':'')+'</div>';
+                if(j.error)html+='<div class="err">'+esc(iautoT(j.error))+'</div>';
                 const tt=iautoJobTimes(j);
                 html+='<div>送出 '+(iautoFmtT(j.createdUtc,true)||'—')+'　開始 '+(iautoFmtT(j.startedUtc,true)||'—')+'　完成 '+(tt.finished?iautoFmtT(tt.finished,true):'—')+'　花費 '+(iautoFmtDur(tt.elapsed)||'—')+'（本地時間）　工作編號 '+esc(j.id)+'</div>';
                 html+='<div>送出者：<b>'+esc(iautoOwner(j)||'—')+'</b>'+(mine?'（你）':'')+'　背景工具：'+(d.workerOnline?('在線'+(d.workerIautoHung?'<span class="iauto-hung">，iAUTO 沒有回應</span>':'')):'未連線')+(j.workerMachine?('　執行電腦 '+esc(j.workerMachine)):'')+((parseInt(j.retryCount||'0',10)||0)>0?('　自動重試 '+esc(j.retryCount)+' 次'):'')+'</div>';

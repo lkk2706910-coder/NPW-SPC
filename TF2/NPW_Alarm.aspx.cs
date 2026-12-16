@@ -411,6 +411,55 @@ public partial class NPW_Alarm : Page
         }
     }
 
+    // state / age of a user's heartbeat.xml (age < 0 = no heartbeat or unreadable)
+    private static void IautoReadHeartbeat(string root, out string state, out double age)
+    {
+        state = ""; age = -1;
+        try
+        {
+            string hb = Path.Combine(root, "heartbeat.xml");
+            if (!File.Exists(hb)) return;
+            var doc = new System.Xml.XmlDocument();
+            using (var fs = new FileStream(hb, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
+            state = XmlText(doc.DocumentElement, "state");
+            DateTime t = DateTime.Parse(XmlText(doc.DocumentElement, "updatedUtc"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
+            age = (DateTime.UtcNow - t.ToUniversalTime()).TotalSeconds;
+        }
+        catch { state = ""; age = -1; }
+    }
+
+    // A job left in "running" while its owner's worker is gone (stopped heartbeat, or none for IautoStaleRunningSeconds:
+    // process killed, PC off or asleep) is marked failed here, when the page lists the jobs, instead of waiting for the
+    // worker's next start. Never re-run: the NC may already have been submitted. Texts are ASCII; the page translates them.
+    private const int IautoStaleRunningSeconds = 120;
+    private static bool IautoFailIfOrphaned(string root, string jobPath, Dictionary<string, object> job, string hbState, double hbAge)
+    {
+        if (Convert.ToString(job["state"]) != "running") return false;
+        bool gone = hbState == "stopped" || hbAge < 0 || hbAge > IautoStaleRunningSeconds;
+        if (!gone) return false;
+        string id = Convert.ToString(job["id"]);
+        try
+        {
+            lock (_iautoLock)
+            {
+                if (!File.Exists(jobPath)) return false;
+                var doc = IautoLoadXml(jobPath); var r = doc.DocumentElement;
+                if (XmlText(r, "state") != "running") return false;
+                string now = DateTime.UtcNow.ToString("o");
+                IautoSetText(r, "state", "failed", true); IautoSetText(r, "phase", "worker offline, job interrupted", true);
+                IautoSetText(r, "error", "worker stopped while running this job (heartbeat " + (hbState == "stopped" ? "stopped" : (hbAge < 0 ? "missing" : Math.Round(hbAge) + "s old")) + "); not re-run because the NC may already be submitted - check iAUTO, then resend from the page", true);
+                IautoSetText(r, "updatedUtc", now, true); IautoSetText(r, "finishedUtc", now, true);
+                IautoSaveXml(doc, jobPath);
+                try { foreach (string t in Directory.GetFiles(Path.Combine(root, "running"), "*-" + id + ".ticket")) File.Delete(t); } catch { }
+                try { string cf = Path.Combine(Path.Combine(root, "cancel"), id + ".cancel"); if (File.Exists(cf)) File.Delete(cf); } catch { }
+            }
+            job["state"] = "failed"; job["phase"] = "worker offline, job interrupted";
+            job["error"] = "worker stopped while running this job; not re-run because the NC may already be submitted - check iAUTO, then resend from the page";
+            return true;
+        }
+        catch { return false; }
+    }
+
     private static bool IautoWorkerOnline(string root)
     {
         try
@@ -621,12 +670,14 @@ public partial class NPW_Alarm : Page
             if (!Directory.Exists(jobsDir)) continue;
             string[] files;
             try { files = Directory.GetFiles(jobsDir, "*.xml"); } catch { continue; }
+            string hbState; double hbAge; IautoReadHeartbeat(root, out hbState, out hbAge);
             foreach (string f in files)
             {
                 try
                 {
                     if (File.GetLastWriteTimeUtc(f) < since) continue;
                     var j = IautoReadJob(f); j.Remove("fields"); j.Remove("actions");
+                    IautoFailIfOrphaned(root, f, j, hbState, hbAge);
                     j["hasImage"] = File.Exists(Path.Combine(Path.Combine(root, "images"), Convert.ToString(j["id"]) + ".png"));
                     list.Add(j);
                 }

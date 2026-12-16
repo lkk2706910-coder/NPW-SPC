@@ -2597,6 +2597,17 @@ try {
         }
     }
 } finally {
+    # Ctrl+C / 關閉視窗時手上還有工作：先把那筆標失敗並釋放 ticket，網頁徽章立刻變 ✗（不自動重跑：不確定是否已 SUBMIT）
+    if ($script:CurrentJobId) {
+        $jid = $script:CurrentJobId; $script:CurrentJobId = ''
+        try {
+            Log "背景工具被手動停止，工作 $jid 標記失敗" 'Yellow'
+            Update-Job $jid 'failed' '背景工具被手動停止（Ctrl+C / 關閉視窗）' '工作做到一半被停止，不確定是否已 SUBMIT；請到 iAUTO 確認 NC 有沒有建立，再視情況在網頁重送（iAUTO 畫面若停在第二頁請手動 CANCEL / RESET）'
+            Release-Job $jid
+        } catch { Log ('回報失敗狀態時出錯（忽略）：' + $_.Exception.Message) 'Yellow' }
+        try { Flush-Log } catch { }
+        $script:LogJobId = ''; $script:HbJob = $null
+    }
     Write-Heartbeat 'stopped'
     Log '背景工具已停止' 'Yellow'
 }
