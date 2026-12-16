@@ -442,6 +442,7 @@
                         <label class="hint">顯示 <select id="iautoQueueRange"><option value="0">進行中 + 今天完成的</option><option value="3">最近 3 天</option><option value="21">全部（21 天內）</option></select></label>
                         <label class="hint">送出者 <select id="iautoQueueWho"><option value="all">所有人</option><option value="mine">只看我的</option></select></label>
                         <button type="button" id="iautoQueueRefresh" class="iauto-sbtn">重新整理</button>
+                        <button type="button" id="iautoQueueCancelAll" class="iauto-sbtn" hidden title="只取消你自己、還在排隊的工作；執行中的那筆不動（要停請到詳細視窗按中止）">取消我所有排隊中的工作</button>
                         <span class="hint">所有人送的工作與徽章都看得到；格內徽章：延 = 延測、加 = 加測（後面是 chamber），✓ 完成、… 排隊、▶ 執行中、✗ 失敗，虛線框 = 別人送的（滑鼠移上去看送出者）。點一列可看詳細，自己的才能中止；自己已結束的工作可在詳細視窗「移除紀錄」（徽章跟著消失，iAUTO 的 NC 不受影響）；時間是你電腦的本地時間，花費 = 背景工具開始到完成。</span>
                     </div>
                     <div id="iautoQueue" style="margin-top:6px;overflow:auto;"></div>
@@ -1029,7 +1030,24 @@
             if(done&&f&&(s||c))elapsed=f-(s||c);
             return {created:c,started:s,finished:f,elapsed,wait};
         }
+        // 取消自己所有排隊中的工作：逐筆呼叫原本的 iautocancel（排隊中 = 立即作廢，不經過背景工具）；執行中的不動
+        function iautoMyQueued(){return iautoAllJobs().filter(j=>j.state==='queued'&&iautoMine(j));}
+        async function iautoCancelAllQueued(){
+            const list=iautoMyQueued();if(!list.length)return;
+            if(!confirm('要取消你排隊中的 '+list.length+' 筆工作嗎？\n'+list.map(j=>(j.action==='extend'?'延測':'加測')+' '+j.machine+' / '+j.item+' / '+j.date).join('\n')+'\n\n執行中的那筆不會動；已取消的會標成「已由使用者取消」。'))return;
+            const btn=document.getElementById('iautoQueueCancelAll');if(btn)btn.disabled=true;
+            let okN=0,fail=[];
+            for(const j of list){
+                try{const r=await fetch(PAGE+'?op=iautocancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:schedUser,id:j.id})});const d=await r.json();
+                    if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));okN++;}
+                catch(e){fail.push(j.machine+' / '+j.item+' / '+j.date+'：'+e.message);}
+            }
+            if(btn)btn.disabled=false;
+            await iautoLoadJobs();
+            if(fail.length)alert('已取消 '+okN+' 筆，'+fail.length+' 筆失敗：\n'+fail.join('\n'));
+        }
         function iautoRenderQueue(){
+            const cab=document.getElementById('iautoQueueCancelAll');if(cab){const nq=iautoMyQueued().length;cab.hidden=nq===0;cab.textContent='取消我所有排隊中的工作（'+nq+'）';}
             const box=document.getElementById('iautoQueue');if(!box)return;
             const sel=document.getElementById('iautoQueueRange');const range=parseInt((sel&&sel.value)||'0',10);
             const t0=new Date();t0.setHours(0,0,0,0);const since=range?(Date.now()-range*86400000):t0.getTime();
@@ -1638,6 +1656,7 @@
             try{if(localStorage.getItem('npwIautoQueueWho')==='mine')whoSel.value='mine';}catch(e){}
             whoSel.addEventListener('change',iautoRenderQueue);
             document.getElementById('iautoQueueRefresh').addEventListener('click',iautoLoadJobs);
+            document.getElementById('iautoQueueCancelAll').addEventListener('click',iautoCancelAllQueued);
             document.getElementById('iautoWorkersRefresh').addEventListener('click',iautoLoadWorkers);
             document.getElementById('iautoWorkersBox').addEventListener('toggle',iautoWorkersAuto);
             setInterval(()=>{if(_iautoJobList.some(j=>j.state==='running'||j.state==='queued'))iautoRenderQueue();},1000);
