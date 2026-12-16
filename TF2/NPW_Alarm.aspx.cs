@@ -163,7 +163,7 @@ public partial class NPW_Alarm : Page
                     else if (string.Equals(opStr, "iautolog", StringComparison.OrdinalIgnoreCase)) HandleIautoLog();
                     else if (string.Equals(opStr, "iautocancel", StringComparison.OrdinalIgnoreCase)) HandleIautoCancel();
                     else if (string.Equals(opStr, "iautodelete", StringComparison.OrdinalIgnoreCase)) HandleIautoDelete();
-                    else if (string.Equals(opStr, "portstatus", StringComparison.OrdinalIgnoreCase)) HandlePortStatus();
+                    else if (string.Equals(opStr, "iautoportstatus", StringComparison.OrdinalIgnoreCase)) HandlePortStatus();
                     // worker API (the tool on the user's PC, see "Worker API" below)
                     else if (string.Equals(opStr, "iautostart", StringComparison.OrdinalIgnoreCase)) HandleIautoStart();
                     else if (string.Equals(opStr, "iautoclaim", StringComparison.OrdinalIgnoreCase)) HandleIautoClaim();
@@ -223,7 +223,7 @@ public partial class NPW_Alarm : Page
     //   GET      ?op=iautoimage&user=&id=[&owner=]  screenshot PNG
     //   POST     ?op=iautocancel  body JSON    { user, id }  (only while queued)
     //   POST     ?op=iautodelete  body JSON    { user, id }  (own finished job: record, image and log removed)
-    //   GET      ?op=portstatus&tool=          load-port states from GPTDB_EAS vw_eqstatus (XFER adhoc port choice)
+    //   GET      ?op=iautoportstatus&tool=        load-port states from GPTDB_EAS vw_eqstatus (XFER adhoc port choice)
     private const string IautoMapFile = "iauto_map.json";
     private static readonly object _iautoLock = new object();
 
@@ -441,7 +441,7 @@ public partial class NPW_Alarm : Page
         catch { return false; }
     }
 
-    // GET ?op=portstatus&tool=NISACVD-B14 : load-port states from the EQ status view (same data as the EQ_status page).
+    // GET ?op=iautoportstatus&tool=NISACVD-B14 : load-port states from the EQ status view (same data as the EQ_status page).
     // One row per port (latest UPDATETMST), port number = CHAMBER suffix after "<EQPID>-". The page shows them in the
     // confirm dialog and the worker uses them to keep an XFER adhoc off a DOWN port.
     private void HandlePortStatus()

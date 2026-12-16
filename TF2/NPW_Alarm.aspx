@@ -1228,7 +1228,7 @@
                     act:['EQPID','CHILD_EQPID','MONITOR_NAME','CHECK_EQP_STATUS','MONITOR_GRACE_PERIOD','SCH_MODIFY','SCH_TYPE','SCH_INTERVAL','SCH_SUBITEM','SCH_STARTDATE','SCH_STARTTIME','SAME_AS_NEXTRUN','NEW_MONITOR_NAME','COMMENT'] }
         };
         let _iautoCtx=null;   // {k, cb, machine, item, date}
-        // XFER（每個 load port 一個測項，…_XFER-PORTn）：確認視窗顯示 EQ 機況的 port 狀態（?op=portstatus，與 EQ_status 看板同一份資料）。
+        // XFER（每個 load port 一個測項，…_XFER-PORTn）：確認視窗顯示 EQ 機況的 port 狀態（?op=iautoportstatus，與 EQ_status 看板同一份資料）。
         // 控片只能上非 DOWN 的 port：背景工具建加測 NC 時依當時機況決定，延測選到的 port 是 DOWN 就改用 FREE 的 port
         async function iautoShowPortStatus(machine,item){
             let box=document.getElementById('iautoPortStatus');
@@ -1237,7 +1237,7 @@
             const {g}=iautoLookup(machine,item,'adhoc');
             if(!/_XFER-PORT/i.test(String(g('MONITOR_NAME')||'')))return;
             box.hidden=false;box.textContent='Port 機況（EQ status）：讀取中…';
-            try{const r=await fetch(PAGE+'?op=portstatus&tool='+encodeURIComponent(machine),{cache:'no-store'});const d=await r.json();
+            try{const r=await fetch(PAGE+'?op=iautoportstatus&tool='+encodeURIComponent(machine),{cache:'no-store'});const d=await r.json();
                 if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
                 if(!_iautoCtx||_iautoCtx.machine!==machine)return;
                 const ps=d.ports||[];

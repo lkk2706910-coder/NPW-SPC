@@ -2120,10 +2120,10 @@ function Fill-SubForm($scope, $a) {
 
 # ---------- XFER 加測的 PORT 依 EQ 機況挑選 ----------
 # NISACVD 的 XFER 測項是每個 load port 一個（…_DAILY_XFER-PORT1～4）。控片只能上非 DOWN 的 port，所以加測前向網站拿
-# EQ 機況（?op=portstatus，來源 GPTDB_EAS vw_eqstatus，和 EQ_status 看板同一份）：延測選到的 port 不是 DOWN 就照用；
+# EQ 機況（?op=iautoportstatus，來源 GPTDB_EAS vw_eqstatus，和 EQ_status 看板同一份）：延測選到的 port 不是 DOWN 就照用；
 # 是 DOWN 就改用 FREE 的（號碼小的優先），沒有 FREE 就用其他非 DOWN 的；全部 DOWN 就失敗。機況讀不到算暫時性失敗（會重排一次）
 function Get-PortStates([string]$eqp) {
-    $r = Web-Get 'portstatus' @{ tool = $eqp }
+    $r = Web-Get 'iautoportstatus' @{ tool = $eqp }
     if (-not $r -or -not $r.ok) { throw ('網站回應不正確' + $(if ($r -and $r.error) { '：' + $r.error } else { '' })) }
     $h = @{}   # 一般 hashtable（[ordered] 的 [int] 索引是位置不是 key）
     foreach ($p in @($r.ports)) { $h[[int]$p.port] = [string]$p.state }
