@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.2'
+$ToolVersion = '2.3'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -385,7 +385,8 @@ function Remove-OldFiles {
 function Claim-Job {
     $b = @{}
     $hb = (((Get-Date) - $script:LastHb).TotalSeconds -ge $HeartbeatSeconds)
-    if ($hb) { $b = @{ heartbeat = $true; machine = $env:COMPUTERNAME; toolVersion = $ToolVersion; pid = [string]$PID; startedUtc = $script:StartedUtc; iautoHung = (Get-HungFlag) } }
+    # heartbeat 送字串 'true'（不要送布林：舊版網站把 JSON 布林轉成 "True"，區分大小寫比對不到，閒置心跳就不會寫）
+    if ($hb) { $b = @{ heartbeat = 'true'; machine = $env:COMPUTERNAME; toolVersion = $ToolVersion; pid = [string]$PID; startedUtc = $script:StartedUtc; iautoHung = (Get-HungFlag) } }
     try { $r = Web-Post 'iautoclaim' $b; Note-WebOk; if ($hb) { $script:LastHb = Get-Date } } catch { Note-WebFail '向網頁領工作' $_; return $null }
     if (-not $r -or -not $r.job) { return $null }
     # 之後的程式用 $claim.Xml.job.xxx 讀工作（與 1.x 的 XML 寫法相同），所以包一層 job

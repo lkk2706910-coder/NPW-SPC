@@ -876,7 +876,7 @@ public partial class NPW_Alarm : Page
         add("updatedUtc", DateTime.UtcNow.ToString("o")); add("state", state); add("machine", Str(req, "machine", 80));
         add("ownerKey", IautoOwnerKey(user)); add("userName", user); add("toolVersion", Str(req, "toolVersion", 20));
         add("pid", Str(req, "pid", 20)); add("pendingCount", pendingN.ToString()); add("startedUtc", Str(req, "startedUtc", 40));
-        add("iautoHung", Str(req, "iautoHung", 5) == "true" ? "true" : "false");
+        add("iautoHung", string.Equals(Str(req, "iautoHung", 5), "true", StringComparison.OrdinalIgnoreCase) ? "true" : "false");
         if (IautoValidId(jobId) && state != "idle" && state != "stopped")
         { add("jobId", jobId); add("jobDesc", Str(req, "jobDesc", 200)); add("jobSinceUtc", Str(req, "jobSinceUtc", 40)); }
         lock (_iautoLock) { IautoSaveXml(doc, Path.Combine(root, "heartbeat.xml")); }
@@ -888,7 +888,8 @@ public partial class NPW_Alarm : Page
         string user = IautoWorkerUser(req);
         string root = IautoUserRoot(user, true);
         // idle worker: the heartbeat rides along with the poll (heartbeat = true), one request instead of two
-        if (Str(req, "heartbeat", 5) == "true") IautoWriteHeartbeat(root, user, req, "idle", "");
+        // the worker may send a JSON boolean (Convert.ToString gives "True") or the string "true"
+        if (string.Equals(Str(req, "heartbeat", 5), "true", StringComparison.OrdinalIgnoreCase)) IautoWriteHeartbeat(root, user, req, "idle", "");
         string pending = Path.Combine(root, "pending"), running = Path.Combine(root, "running"), jobs = Path.Combine(root, "jobs");
         string nowStamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff");
         var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
