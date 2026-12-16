@@ -114,6 +114,9 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
   SUBMIT 後不重排，請到 iAUTO 確認 NC 有沒有建立。閒置時也會偵測並在 log 提示；心跳帶 `iautoHung` 旗標，
   網頁狀態列、「所有背景工具」表格、工作詳細與確認視窗都會顯示紅字「iAUTO 沒有回應」（需同時更新 `NPW_Alarm.aspx.cs`）。
   另外 **SUBMIT 後等不到結果視窗**（預設 30 秒）現在一律判失敗（以前會依截圖當成功），訊息會請你到 iAUTO 查 NC 是否已建立，有就不用重送。
+- **XFER 加測依機況挑 port（2.4）**：NISACVD 的 XFER 是每個 load port 一個測項（`…_DAILY_XFER-PORTn`），控片只能上非 DOWN 的 port。
+  加測建單前向網站拿 EQ 機況（`?op=portstatus`，來源 `GPTDB_EAS.dbo.vw_eqstatus`，和 EQ_status 看板同一份）：延測選到的 port 不是 DOWN 就照用；
+  是 DOWN 就改用 FREE 的（號碼小的優先），沒有 FREE 就用其他非 DOWN 的；全部 DOWN 就失敗。結果會寫「PORT 機況：…」，網頁確認視窗也會先顯示 port 狀態。
 - **閒置心跳修正（2.3）**：2.0 把閒置心跳併進領工作請求後，旗標送的是 JSON 布林，網站比對不到、閒置時一直顯示未連線；2.3 改送字串，網站也改成不分大小寫。
 - **開工前清畫面**：每筆開始前若第二頁還留在畫面上（上一筆失敗 / 中止），先 CANCEL 回第一頁再開功能表；Create NC Action 有殘留列則 RESET。
 - **心跳**：執行工作中也每 `heartbeatSeconds` 寫一次（含目前工作與排隊數），網頁不會在長工作中誤判未連線；

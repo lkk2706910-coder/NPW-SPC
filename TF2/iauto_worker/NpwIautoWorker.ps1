@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.3'
+$ToolVersion = '2.4'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -226,7 +226,7 @@ function Test-TransientError([string]$msg) {
     if (-not $msg) { return $false }
     if ($msg -match '失敗：|Duplicate|格式錯誤|超過NC單有效時間|限制|不可為空|缺少必要欄位|沒有任何 action|找不到對應的延測|狀態為|無法決定|沒有符合|查詢結果沒有|下拉清單裡沒有|加錯列|設定檔沒有') { return $false }
     if ($msg -match '^工作逾時') { return $true }
-    if ($msg -match '找不到 iAUTO|沒有回應|還在排隊|找不到.*(按鈕|功能表|表格|儲存格|選項)|等不到|不在畫面上|無法點擊|無法點選|無法雙擊|無法用鍵盤|沒有回到第一頁|回不到第一頁|沒有開出|欄位無法設定為|勾不起來|無法在查詢結果選到|表格沒有新增列|RESET 之後') { return $true }
+    if ($msg -match '找不到 iAUTO|沒有回應|讀不到.*port 機況|還在排隊|找不到.*(按鈕|功能表|表格|儲存格|選項)|等不到|不在畫面上|無法點擊|無法點選|無法雙擊|無法用鍵盤|沒有回到第一頁|回不到第一頁|沒有開出|欄位無法設定為|勾不起來|無法在查詢結果選到|表格沒有新增列|RESET 之後') { return $true }
     return $false
 }
 # ---------- 所有使用者共用的檔案（網站 shared\ 資料夾，經由 ?op=iautoshared）----------
@@ -2118,6 +2118,38 @@ function Fill-SubForm($scope, $a) {
     Log '已回到第一頁'
 }
 
+# ---------- XFER 加測的 PORT 依 EQ 機況挑選 ----------
+# NISACVD 的 XFER 測項是每個 load port 一個（…_DAILY_XFER-PORT1～4）。控片只能上非 DOWN 的 port，所以加測前向網站拿
+# EQ 機況（?op=portstatus，來源 GPTDB_EAS vw_eqstatus，和 EQ_status 看板同一份）：延測選到的 port 不是 DOWN 就照用；
+# 是 DOWN 就改用 FREE 的（號碼小的優先），沒有 FREE 就用其他非 DOWN 的；全部 DOWN 就失敗。機況讀不到算暫時性失敗（會重排一次）
+function Get-PortStates([string]$eqp) {
+    $r = Web-Get 'portstatus' @{ tool = $eqp }
+    if (-not $r -or -not $r.ok) { throw ('網站回應不正確' + $(if ($r -and $r.error) { '：' + $r.error } else { '' })) }
+    $h = @{}   # 一般 hashtable（[ordered] 的 [int] 索引是位置不是 key）
+    foreach ($p in @($r.ports)) { $h[[int]$p.port] = [string]$p.state }
+    return $h
+}
+function Select-AdhocPort([string]$eqp, [string]$mon) {
+    # 回傳 @{ Name = 實際要用的 MONITOR NAME; Note = 寫進結果的說明 }
+    $m = [regex]::Match($mon, '^(.*_XFER-PORT)(\d+)$', 'IgnoreCase')
+    if (-not $m.Success) { return @{ Name = $mon; Note = '' } }
+    $cur = [int]$m.Groups[2].Value
+    $states = $null
+    try { $states = Get-PortStates $eqp } catch { throw "讀不到 $eqp 的 port 機況（EQ status），無法確認 PORT$cur 是否 DOWN：" + (Web-ErrorText $_) }
+    $desc = (($states.Keys | Sort-Object | ForEach-Object { "PORT$_ " + $states[$_] }) -join '、')
+    if ($states.Count -eq 0) { Log "機況裡沒有 $eqp 的 port 資料，照延測的 PORT$cur" 'Yellow'; return @{ Name = $mon; Note = "　PORT 機況：無資料，照用 PORT$cur" } }
+    Log "port 機況：$desc"
+    $curState = $(if ($states.ContainsKey($cur)) { [string]$states[$cur] } else { '' })
+    if ($curState -ne 'DOWN') { return @{ Name = $mon; Note = "　PORT 機況：PORT$cur $curState（$desc）" } }
+    $pick = 0
+    foreach ($k in ($states.Keys | Sort-Object)) { if ([string]$states[$k] -eq 'FREE') { $pick = [int]$k; break } }
+    if ($pick -eq 0) { foreach ($k in ($states.Keys | Sort-Object)) { if ([string]$states[$k] -ne 'DOWN') { $pick = [int]$k; break } } }
+    if ($pick -eq 0) { throw "$eqp 的 port 全部 DOWN（$desc），控片無法上機，這筆 XFER 加測不執行；port 恢復後請在網頁重送" }
+    $new = $m.Groups[1].Value + $pick
+    Log "延測的 PORT$cur 是 DOWN，加測改用 PORT$pick（$($states[$pick])）：$new" 'Yellow'
+    return @{ Name = $new; Note = "　PORT 機況：PORT$cur DOWN → 改用 PORT$pick $($states[$pick])（$desc）" }
+}
+
 # ---------- 執行一筆工作 ----------
 function Run-Job($claim) {
     $id = $claim.Id; $job = $claim.Xml.job
@@ -2192,6 +2224,22 @@ function Run-Job($claim) {
         # NEW MONITOR NAME 的 {after:測項} anchor 也還是萬用字元 → 換成實際名稱（例如 {after:%_DAILY_XFER-PORT%}A → {after:NISACVD-B02_DAILY_XFER-PORT1}A）
         $nm = [string]$a['NEW_MONITOR_NAME']
         if ($nm -and $nm.Contains('{after:' + $mon + '}')) { $a['NEW_MONITOR_NAME'] = $nm.Replace('{after:' + $mon + '}', '{after:' + $picked + '}'); Log "  NEW MONITOR NAME 規則改為 $($a['NEW_MONITOR_NAME'])" }
+    }
+    # XFER 加測（…_XFER-PORTn）：依 EQ 機況確認 port 不是 DOWN，是的話換 port（見 Select-AdhocPort）
+    $script:PortNote = ''
+    if ($action -eq 'adhoc' -and -not $DryRun) {
+        foreach ($a in $acts) {
+            $mon0 = [string]$a['MONITOR_NAME']
+            if ($mon0 -notmatch '_XFER-PORT\d+$') { continue }
+            Update-Job $id 'running' '讀取 port 機況（EQ status）' ''
+            $sel = Select-AdhocPort ([string]$a['EQPID']) $mon0
+            $script:PortNote = [string]$sel.Note
+            if ($sel.Name -ne $mon0) {
+                $a['MONITOR_NAME'] = [string]$sel.Name
+                $nm2 = [string]$a['NEW_MONITOR_NAME']
+                if ($nm2 -and $nm2.Contains('{after:' + $mon0 + '}')) { $a['NEW_MONITOR_NAME'] = $nm2.Replace('{after:' + $mon0 + '}', '{after:' + [string]$sel.Name + '}'); Log "  NEW MONITOR NAME 規則改為 $($a['NEW_MONITOR_NAME'])" }
+            }
+        }
     }
     Update-Job $id 'running' '背景工具已接手，尋找 iAUTO 視窗' ''
 
@@ -2465,6 +2513,7 @@ function Run-Job($claim) {
     if ($result.Message -match 'NC\s*No\s*[:：]\s*([A-Za-z0-9_-]+)') { $result.NcNo = $Matches[1]; $result.Message = ('NC No ' + $Matches[1] + '　' + $result.Message) }
     # 延測選到的測項名稱也記進結果（之後加測 XFER 要用同一個 PORT）
     if ($script:PickedNames -and $script:PickedNames.Count -gt 0) { $result.Message = $result.Message + '　延測項目：' + ($script:PickedNames -join ' / ') }
+    if ($script:PortNote) { $result.Message = $result.Message + $script:PortNote }
     if ($script:RetryNote) { $result.Message = $result.Message + $script:RetryNote }
     Log ("SUBMIT 結果：" + $(if ($result.Ok) { '成功' } else { '失敗' }) + ' ' + $result.Message) $(if ($result.Ok) { 'Green' } else { 'Red' })
     return $result

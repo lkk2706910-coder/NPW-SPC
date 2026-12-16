@@ -163,6 +163,7 @@ public partial class NPW_Alarm : Page
                     else if (string.Equals(opStr, "iautolog", StringComparison.OrdinalIgnoreCase)) HandleIautoLog();
                     else if (string.Equals(opStr, "iautocancel", StringComparison.OrdinalIgnoreCase)) HandleIautoCancel();
                     else if (string.Equals(opStr, "iautodelete", StringComparison.OrdinalIgnoreCase)) HandleIautoDelete();
+                    else if (string.Equals(opStr, "portstatus", StringComparison.OrdinalIgnoreCase)) HandlePortStatus();
                     // worker API (the tool on the user's PC, see "Worker API" below)
                     else if (string.Equals(opStr, "iautostart", StringComparison.OrdinalIgnoreCase)) HandleIautoStart();
                     else if (string.Equals(opStr, "iautoclaim", StringComparison.OrdinalIgnoreCase)) HandleIautoClaim();
@@ -222,6 +223,7 @@ public partial class NPW_Alarm : Page
     //   GET      ?op=iautoimage&user=&id=[&owner=]  screenshot PNG
     //   POST     ?op=iautocancel  body JSON    { user, id }  (only while queued)
     //   POST     ?op=iautodelete  body JSON    { user, id }  (own finished job: record, image and log removed)
+    //   GET      ?op=portstatus&tool=          load-port states from GPTDB_EAS vw_eqstatus (XFER adhoc port choice)
     private const string IautoMapFile = "iauto_map.json";
     private static readonly object _iautoLock = new object();
 
@@ -437,6 +439,52 @@ public partial class NPW_Alarm : Page
             return XmlText(doc.DocumentElement, "iautoHung") == "true";
         }
         catch { return false; }
+    }
+
+    // GET ?op=portstatus&tool=NISACVD-B14 : load-port states from the EQ status view (same data as the EQ_status page).
+    // One row per port (latest UPDATETMST), port number = CHAMBER suffix after "<EQPID>-". The page shows them in the
+    // confirm dialog and the worker uses them to keep an XFER adhoc off a DOWN port.
+    private void HandlePortStatus()
+    {
+        string tool = (Request.QueryString["tool"] ?? "").Trim();
+        if (tool.Length == 0 || tool.Length > 40 || !Regex.IsMatch(tool, "^[A-Za-z0-9_-]+$")) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"tool required\"}"); return; }
+        var ports = new List<object>();
+        try
+        {
+            var rows = QueryRows(
+                "SELECT [CHAMBER], [STATE], [UPDATETMST] FROM [GPTDB_EAS].[dbo].[vw_eqstatus] WITH (NOLOCK) " +
+                "WHERE [EQPID] = @p0 AND [EQPTYPE] = 'PORT'", tool);
+            var latest = new Dictionary<int, Dictionary<string, object>>();
+            var latestT = new Dictionary<int, DateTime>();
+            string prefix = tool + "-";
+            foreach (var r in rows)
+            {
+                string ch = Convert.ToString(r["CHAMBER"] ?? "").Trim();
+                if (!ch.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                int no; if (!int.TryParse(ch.Substring(prefix.Length), out no)) continue;
+                DateTime t = DateTime.MinValue;
+                object tv = r["UPDATETMST"];
+                if (tv is DateTime) t = (DateTime)tv; else DateTime.TryParse(Convert.ToString(tv ?? ""), out t);
+                if (latest.ContainsKey(no) && latestT[no] >= t) continue;
+                latest[no] = r; latestT[no] = t;
+            }
+            var keys = new List<int>(latest.Keys); keys.Sort();
+            foreach (int no in keys)
+            {
+                var r = latest[no];
+                ports.Add(new Dictionary<string, object> {
+                    { "port", no },
+                    { "state", Convert.ToString(r["STATE"] ?? "").Trim().ToUpperInvariant() },
+                    { "updated", latestT[no] == DateTime.MinValue ? "" : latestT[no].ToString("yyyy-MM-dd HH:mm:ss") } });
+            }
+        }
+        catch (Exception ex)
+        {
+            Response.StatusCode = 500;
+            Response.Write("{\"ok\":false,\"error\":\"" + JsonEscape(ex.Message) + "\"}");
+            return;
+        }
+        Response.Write(new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "ok", true }, { "tool", tool }, { "ports", ports }, { "fetchedUtc", DateTime.UtcNow.ToString("o") } }));
     }
 
     private void HandleIautoHealth()

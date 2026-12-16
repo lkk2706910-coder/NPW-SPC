@@ -1228,12 +1228,32 @@
                     act:['EQPID','CHILD_EQPID','MONITOR_NAME','CHECK_EQP_STATUS','MONITOR_GRACE_PERIOD','SCH_MODIFY','SCH_TYPE','SCH_INTERVAL','SCH_SUBITEM','SCH_STARTDATE','SCH_STARTTIME','SAME_AS_NEXTRUN','NEW_MONITOR_NAME','COMMENT'] }
         };
         let _iautoCtx=null;   // {k, cb, machine, item, date}
+        // XFER（每個 load port 一個測項，…_XFER-PORTn）：確認視窗顯示 EQ 機況的 port 狀態（?op=portstatus，與 EQ_status 看板同一份資料）。
+        // 控片只能上非 DOWN 的 port：背景工具建加測 NC 時依當時機況決定，延測選到的 port 是 DOWN 就改用 FREE 的 port
+        async function iautoShowPortStatus(machine,item){
+            let box=document.getElementById('iautoPortStatus');
+            if(!box){box=document.createElement('div');box.id='iautoPortStatus';box.className='row hint';document.getElementById('iautoInfo').parentNode.insertAdjacentElement('afterend',box);}
+            box.textContent='';box.hidden=true;
+            const {g}=iautoLookup(machine,item,'adhoc');
+            if(!/_XFER-PORT/i.test(String(g('MONITOR_NAME')||'')))return;
+            box.hidden=false;box.textContent='Port 機況（EQ status）：讀取中…';
+            try{const r=await fetch(PAGE+'?op=portstatus&tool='+encodeURIComponent(machine),{cache:'no-store'});const d=await r.json();
+                if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                if(!_iautoCtx||_iautoCtx.machine!==machine)return;
+                const ps=d.ports||[];
+                if(!ps.length){box.textContent='Port 機況（EQ status）：沒有 '+machine+' 的 port 資料，加測會照延測選到的 port。';return;}
+                const col=s=>s==='DOWN'?'#dc2626':(s==='FREE'?'#15803d':'#1976d2');
+                box.innerHTML='Port 機況（EQ status）：'+ps.map(p=>'<b style="color:'+col(p.state)+';margin-right:8px;">PORT'+p.port+' '+(p.state||'—')+'</b>').join('')
+                    +'<span class="hint">　加測只會上非 DOWN 的 port：延測選到的 port 若 DOWN，背景工具建單時改用 FREE 的 port（沒有 FREE 就用其他非 DOWN 的；全部 DOWN 會失敗）。</span>';
+            }catch(e){box.textContent='Port 機況（EQ status）：讀取失敗（'+e.message+'）；背景工具建單時會再讀一次，讀不到會先重排再失敗。';}
+        }
         function iautoOpenConfirm(k,cb){
             const parts=k.split('|');const machine=parts[0],date=parts[1],item=parts.slice(2).join('|');
             let shift='日';SCHEDULE.forEach(g=>g.rows.forEach(r=>{if(r.name===machine&&r.shift)shift=r.shift;}));
             _iautoCtx={k,cb,machine,item,date,shift};_iautoShowFields=false;
             document.getElementById('iautoInfo').textContent='機台 '+machine+'（'+shift+'）　測項 '+item+'　日期 '+date+'　（使用者：'+(schedUser||'未設定')+'）';
             document.getElementById('iautoErr').textContent='';
+            iautoShowPortStatus(machine,item);
             const act=document.querySelector('input[name=iautoAct][value=extend]');act.checked=true;
             iautoFillForm();
             const m=document.getElementById('iautoModal');m.hidden=false;
@@ -1273,7 +1293,7 @@
                     const exRule=hasCh?(iautoPlan(monRule,chs,groups,null).map(x=>x.name).join(';')||'（沒有勾選 chamber）'):(monRule||'（未設定：只有一列時自動選）');
                     let adNames;
                     if(hasCh){adNames=iautoPlan(A.act.MONITOR_NAME,chs,groups,_iautoCtx.machine).map(x=>x.name+(x.keep?('（只留 '+x.keep.split('').join('/')+'）'):'')).join(' / ')||'（沒有勾選 chamber）';}
-                    else{const full=String(A.act.MONITOR_NAME||'').replace(/^%/,_iautoCtx.machine);const sfxN=iautoSfx(A.g('NEW_MONITOR_SUFFIX_NOCH'),'',_iautoCtx.date);adNames=(/[%*]/.test(full)?(full+'（PORT 依延測實際選到的項目）'):full)+(sfxN?('、NEW MONITOR NAME 測項後加 '+sfxN):'');}
+                    else{const full=String(A.act.MONITOR_NAME||'').replace(/^%/,_iautoCtx.machine);const sfxN=iautoSfx(A.g('NEW_MONITOR_SUFFIX_NOCH'),'',_iautoCtx.date);adNames=(/[%*]/.test(full)?(full+'（PORT 依延測實際選到的項目；DOWN 的 port 改用 FREE 的）'):full)+(sfxN?('、NEW MONITOR NAME 測項後加 '+sfxN):'');}
                     const line=(t,arr)=>'<div><b>'+esc(t)+'</b>　'+arr.map(p=>'<span style="display:inline-block;margin-right:14px;"><span class="hint">'+esc(p[0])+'</span> <b>'+esc(p[1])+'</b></span>').join('')+'</div>';
                     document.getElementById('iautoBothSummary').innerHTML=
                         line('① 延測',[['Life Time',E.fields.START_DATE+' ~ '+E.fields.END_DATE],['NC Type',E.fields.NC_TYPE],['MONITOR NAME 規則',exRule]])
