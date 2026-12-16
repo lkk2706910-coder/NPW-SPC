@@ -171,7 +171,7 @@ $script:HbJob = $null
 $script:CancelSeen = $false
 function Write-Heartbeat([string]$state) {
     try {
-        $b = @{ state = $state; machine = $env:COMPUTERNAME; toolVersion = $ToolVersion; pid = [string]$PID; startedUtc = $script:StartedUtc }
+        $b = @{ state = $state; machine = $env:COMPUTERNAME; toolVersion = $ToolVersion; pid = [string]$PID; startedUtc = $script:StartedUtc; iautoHung = (Get-HungFlag) }
         if ($script:HbJob -and $state -ne 'idle' -and $state -ne 'stopped') { $b.jobId = [string]$script:HbJob.id; $b.jobDesc = [string]$script:HbJob.desc; $b.jobSinceUtc = [string]$script:HbJob.since }
         $r = Web-Post 'iautoheartbeat' $b
         Note-WebOk
@@ -316,13 +316,15 @@ function Check-Hung([string]$where = '') {
     }
     throw ($script:HungMsg + "（畫面卡住超過 $HungWait 秒" + $(if ($where) { "，$where" } else { '' }) + "），請到電腦上確認 iAUTO，必要時重開 iAUTO 後在網頁重送")
 }
-# 閒置時也看一下（每次領工作前），狀態改變才記 log，不洗版
+# 心跳帶給網頁的旗標（網頁「所有背景工具」與狀態列會顯示「iAUTO 沒有回應」）
+function Get-HungFlag { if ($HungWait -gt 0 -and (Test-IautoHung)) { return 'true' }; return 'false' }
+# 閒置時也看一下（每次領工作前），狀態改變才記 log、並立刻補一次心跳讓網頁跟著變，不洗版
 $script:IdleHungLogged = $false
 function Watch-IautoIdle {
     if ($HungWait -le 0) { return }
     $hung = Test-IautoHung
-    if ($hung -and -not $script:IdleHungLogged) { Log 'iAUTO 畫面沒有回應（閒置中偵測到）：領到工作時若還是沒回應會失敗，請到電腦上確認 iAUTO' 'Yellow'; $script:IdleHungLogged = $true }
-    elseif (-not $hung -and $script:IdleHungLogged) { Log 'iAUTO 恢復回應' 'Green'; $script:IdleHungLogged = $false }
+    if ($hung -and -not $script:IdleHungLogged) { Log 'iAUTO 畫面沒有回應（閒置中偵測到）：領到工作時若還是沒回應會失敗，請到電腦上確認 iAUTO' 'Yellow'; $script:IdleHungLogged = $true; $script:LastHb = (Get-Date).AddDays(-1) }
+    elseif (-not $hung -and $script:IdleHungLogged) { Log 'iAUTO 恢復回應' 'Green'; $script:IdleHungLogged = $false; $script:LastHb = (Get-Date).AddDays(-1) }
 }
 function Check-Cancel {
     Check-Timeout
@@ -361,7 +363,7 @@ function Remove-OldFiles {
 function Claim-Job {
     $b = @{}
     $hb = (((Get-Date) - $script:LastHb).TotalSeconds -ge $HeartbeatSeconds)
-    if ($hb) { $b = @{ heartbeat = $true; machine = $env:COMPUTERNAME; toolVersion = $ToolVersion; pid = [string]$PID; startedUtc = $script:StartedUtc } }
+    if ($hb) { $b = @{ heartbeat = $true; machine = $env:COMPUTERNAME; toolVersion = $ToolVersion; pid = [string]$PID; startedUtc = $script:StartedUtc; iautoHung = (Get-HungFlag) } }
     try { $r = Web-Post 'iautoclaim' $b; Note-WebOk; if ($hb) { $script:LastHb = Get-Date } } catch { Note-WebFail '向網頁領工作' $_; return $null }
     if (-not $r -or -not $r.job) { return $null }
     # 之後的程式用 $claim.Xml.job.xxx 讀工作（與 1.x 的 XML 寫法相同），所以包一層 job

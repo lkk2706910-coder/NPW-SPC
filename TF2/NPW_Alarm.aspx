@@ -124,6 +124,9 @@
         .iauto-panel table.queue tr.offline td { color: #9a3412; background: #fff7ed; }
         .iauto-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; margin-right: 5px; vertical-align: middle; }
         .iauto-dot.on { background: #16a34a; }
+        .iauto-dot.on.hung { background: #dc2626; }   /* 背景工具在線，但 iAUTO 沒有回應 */
+        .iauto-panel table.queue tr.hung td { color: #991b1b; background: #fef2f2; }
+        .iauto-hung { color: #b91c1c; font-weight: 700; }
         .wrap { max-width: none; margin: 0 auto; padding: 24px 18px; }
         .card {
             background: var(--panel);
@@ -1073,11 +1076,12 @@
                     const age=(w.ageSeconds!=null&&w.ageSeconds>=0)?Math.round(w.ageSeconds):null;
                     const me=!!schedUser&&String(w.userName||'').toUpperCase()===String(schedUser).toUpperCase();
                     let since='';if(w.jobSinceUtc){const t=new Date(w.jobSinceUtc);if(!isNaN(t))since=iautoFmtDur(Date.now()-t.getTime())||'';}
+                    const hung=!!w.online&&String(w.iautoHung)==='true';   // 背景工具在線，但它看到 iAUTO 視窗沒有回應
                     const stateTxt=w.online?(st[w.state]||w.state||''):('離線'+(w.state==='stopped'?'（已停止）':'（心跳逾時）'));
                     const hb=age==null?'—':(age<90?(age+' 秒前'):(iautoFmtT(w.updatedUtc)||''));
                     const job=(w.online&&w.state==='busy'&&w.jobDesc)?(w.jobDesc+(since?('　已 '+since):'')):'';
-                    h+='<tr class="'+(w.online?(w.state==='busy'?'running':''):'offline')+'"><td>'+esc(w.userName)+(me?' <span class="hint">（你）</span>':'')+'</td><td>'+esc(w.machine)+'</td><td>'+esc(w.toolVersion)+'</td>'
-                      +'<td><span class="iauto-dot'+(w.online?' on':'')+'"></span>'+esc(stateTxt)+'</td><td class="dur">'+esc(hb)+'</td><td class="prog">'+esc(job)+'</td><td class="dur">'+esc(w.pending==null||w.pending<0?'':w.pending)+'</td><td>'+(iautoFmtT(w.startedUtc)||'')+'</td></tr>';
+                    h+='<tr class="'+(w.online?(hung?'hung':(w.state==='busy'?'running':'')):'offline')+'"><td>'+esc(w.userName)+(me?' <span class="hint">（你）</span>':'')+'</td><td>'+esc(w.machine)+'</td><td>'+esc(w.toolVersion)+'</td>'
+                      +'<td><span class="iauto-dot'+(w.online?' on':'')+(hung?' hung':'')+'"></span>'+esc(stateTxt)+(hung?'<span class="iauto-hung" title="背景工具偵測到 iAUTO 視窗沒有回應（工作管理員會顯示「沒有回應」）。請到那台電腦確認 iAUTO，必要時重開">，iAUTO 沒有回應</span>':'')+'</td><td class="dur">'+esc(hb)+'</td><td class="prog">'+esc(job)+'</td><td class="dur">'+esc(w.pending==null||w.pending<0?'':w.pending)+'</td><td>'+(iautoFmtT(w.startedUtc)||'')+'</td></tr>';
                 });
                 box.innerHTML=h+'</table>';
             }catch(e){box.innerHTML='<span class="err">讀取失敗：'+e.message+'</span>';}
@@ -1334,7 +1338,7 @@
         async function iautoRefreshWorkerHint(){
             const h=document.getElementById('iautoWorkerHint');if(!h)return;
             try{const r=await fetch(PAGE+'?op=iautohealth&user='+encodeURIComponent(schedUser||''),{cache:'no-store'});const d=await r.json();
-                h.innerHTML=d.online?'<span class="iauto-dot on"></span>你的 iAUTO 背景工具在線（'+(d.machine||'')+'），送出後會自動執行。':'<span class="iauto-dot"></span>你的 iAUTO 背景工具<b>未連線</b>：工作會先排隊，請在自己的電腦啟動背景工具（見安裝說明）。';}
+                h.innerHTML=d.online?(d.iautoHung?('<span class="iauto-dot on hung"></span>你的 iAUTO 背景工具在線（'+(d.machine||'')+'），但<span class="iauto-hung">iAUTO 視窗沒有回應</span>：送出的工作會失敗，請先到電腦確認 / 重開 iAUTO。'):('<span class="iauto-dot on"></span>你的 iAUTO 背景工具在線（'+(d.machine||'')+'），送出後會自動執行。')):'<span class="iauto-dot"></span>你的 iAUTO 背景工具<b>未連線</b>：工作會先排隊，請在自己的電腦啟動背景工具（見安裝說明）。';}
             catch(e){h.textContent='';}
         }
         function iautoCloseConfirm(){document.getElementById('iautoModal').hidden=true;_iautoCtx=null;}
@@ -1345,9 +1349,9 @@
             try{
                 const r=await fetch(PAGE+'?op=iautohealth&user='+encodeURIComponent(schedUser||''),{cache:'no-store'});const d=await r.json();
                 if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
-                if(dot)dot.classList.toggle('on',!!d.online);
+                if(dot){dot.classList.toggle('on',!!d.online);dot.classList.toggle('hung',!!d.online&&!!d.iautoHung);}
                 let t;
-                if(d.online){t='在線（'+(d.machine||'')+(d.toolVersion?('，工具 '+d.toolVersion):'')+(d.state?('，'+d.state):'')+(d.ageSeconds!=null?('，心跳 '+Math.round(d.ageSeconds)+' 秒前'):'')+'）';}
+                if(d.online){t='在線（'+(d.machine||'')+(d.toolVersion?('，工具 '+d.toolVersion):'')+(d.state?('，'+d.state):'')+(d.ageSeconds!=null?('，心跳 '+Math.round(d.ageSeconds)+' 秒前'):'')+'）'+(d.iautoHung?'，iAUTO 沒有回應（請到電腦確認 / 重開 iAUTO）':'');}
                 else{
                     let why='';
                     if(!schedUser)why='尚未設定使用者';
@@ -1497,7 +1501,9 @@
                 if(!d||!d.ok)return;
                 _iautoJobs={};_iautoJobList=d.jobs||[];_iautoJobList.forEach(iautoPutJob);iautoApplyBadges();iautoRenderQueue();
                 const dot=document.getElementById('iautoDot'),h=document.getElementById('iautoHealth');
-                if(dot)dot.classList.toggle('on',!!d.workerOnline);if(h)h.textContent='iAUTO 背景工具：'+(d.workerOnline?'在線':'未連線');
+                const hung=!!d.workerOnline&&!!d.workerIautoHung;
+                if(dot){dot.classList.toggle('on',!!d.workerOnline);dot.classList.toggle('hung',hung);}
+                if(h)h.innerHTML='iAUTO 背景工具：'+(d.workerOnline?('在線'+(hung?'<span class="iauto-hung" title="你的背景工具偵測到 iAUTO 視窗沒有回應，送出的工作會失敗。請到電腦確認 iAUTO，必要時重開">，iAUTO 沒有回應</span>':'')):'未連線');
                 if(iautoAllJobs().some(j=>j.state==='queued'||j.state==='running'))iautoStartPolling();
             }catch(e){}
         }
@@ -1527,7 +1533,7 @@
                 if(j.error)html+='<div class="err">'+esc(j.error)+'</div>';
                 const tt=iautoJobTimes(j);
                 html+='<div>送出 '+(iautoFmtT(j.createdUtc,true)||'—')+'　開始 '+(iautoFmtT(j.startedUtc,true)||'—')+'　完成 '+(tt.finished?iautoFmtT(tt.finished,true):'—')+'　花費 '+(iautoFmtDur(tt.elapsed)||'—')+'（本地時間）　工作編號 '+esc(j.id)+'</div>';
-                html+='<div>送出者：<b>'+esc(iautoOwner(j)||'—')+'</b>'+(mine?'（你）':'')+'　背景工具：'+(d.workerOnline?'在線':'未連線')+(j.workerMachine?('　執行電腦 '+esc(j.workerMachine)):'')+((parseInt(j.retryCount||'0',10)||0)>0?('　自動重試 '+esc(j.retryCount)+' 次'):'')+'</div>';
+                html+='<div>送出者：<b>'+esc(iautoOwner(j)||'—')+'</b>'+(mine?'（你）':'')+'　背景工具：'+(d.workerOnline?('在線'+(d.workerIautoHung?'<span class="iauto-hung">，iAUTO 沒有回應</span>':'')):'未連線')+(j.workerMachine?('　執行電腦 '+esc(j.workerMachine)):'')+((parseInt(j.retryCount||'0',10)||0)>0?('　自動重試 '+esc(j.retryCount)+' 次'):'')+'</div>';
                 const f=j.fields||{},a=(j.actions||[])[0]||{};
                 // 欄位用可換行的小標籤顯示（只列有值的；空白欄位省略），不用表格以免欄位多時超出視窗
                 const kv=(title,o)=>{const ks=Object.keys(o).filter(k=>String(o[k]==null?'':o[k]).trim()!=='');if(!ks.length)return '';return '<div class="kv"><span class="t">'+esc(title)+'</span>'+ks.map(k=>'<span><b>'+esc(k)+'</b>'+esc(o[k])+'</span>').join('')+'</div>';};

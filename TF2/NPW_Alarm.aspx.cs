@@ -403,7 +403,7 @@ public partial class NPW_Alarm : Page
             using (new FileStream(Path.Combine(Path.Combine(root, "pending"), ticket), FileMode.CreateNew)) { }
             var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
             var job = IautoReadJob(Path.Combine(Path.Combine(root, "jobs"), id + ".xml"));
-            Response.Write(ser.Serialize(new Dictionary<string, object> { { "ok", true }, { "job", job }, { "workerOnline", IautoWorkerOnline(root) } }));
+            Response.Write(ser.Serialize(new Dictionary<string, object> { { "ok", true }, { "job", job }, { "workerOnline", IautoWorkerOnline(root) }, { "workerIautoHung", IautoWorkerHung(root) } }));
         }
     }
 
@@ -422,12 +422,27 @@ public partial class NPW_Alarm : Page
         catch { return false; }
     }
 
+    // The worker reports iautoHung = true in its heartbeat when the iAUTO window stops processing messages
+    // (IsHungAppWindow). Only meaningful while the worker is online.
+    private static bool IautoWorkerHung(string root)
+    {
+        try
+        {
+            if (!IautoWorkerOnline(root)) return false;
+            string hb = Path.Combine(root, "heartbeat.xml");
+            var doc = new System.Xml.XmlDocument();
+            using (var fs = new FileStream(hb, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
+            return XmlText(doc.DocumentElement, "iautoHung") == "true";
+        }
+        catch { return false; }
+    }
+
     private void HandleIautoHealth()
     {
         string user = IautoUserName(Request.QueryString["user"]);
         if (user.Length == 0) { Response.Write("{\"ok\":true,\"online\":false,\"error\":\"user required\"}"); return; }
         string root = IautoUserRoot(user, false);
-        var info = new Dictionary<string, object> { { "ok", true }, { "online", IautoWorkerOnline(root) }, { "user", user }, { "queueRoot", IautoQueueRoot() } };
+        var info = new Dictionary<string, object> { { "ok", true }, { "online", IautoWorkerOnline(root) }, { "iautoHung", IautoWorkerHung(root) }, { "user", user }, { "queueRoot", IautoQueueRoot() } };
         info["authenticated"] = Context != null && Context.User != null && Context.User.Identity != null && Context.User.Identity.IsAuthenticated;
         info["requestUser"] = Request.QueryString["user"] ?? "";
         info["userRoot"] = root;
@@ -457,6 +472,7 @@ public partial class NPW_Alarm : Page
                 using (var fs = new FileStream(hb, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
                 info["machine"] = XmlText(doc.DocumentElement, "machine"); info["toolVersion"] = XmlText(doc.DocumentElement, "toolVersion");
                 info["state"] = XmlText(doc.DocumentElement, "state"); info["updatedUtc"] = XmlText(doc.DocumentElement, "updatedUtc");
+                info["heartbeatIautoHung"] = XmlText(doc.DocumentElement, "iautoHung");
                 info["heartbeatUser"] = XmlText(doc.DocumentElement, "userName");
                 try
                 {
@@ -488,7 +504,7 @@ public partial class NPW_Alarm : Page
                     using (var fs = new FileStream(hb, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
                     var r = doc.DocumentElement;
                     var w = new Dictionary<string, object>();
-                    foreach (string k in new[] { "userName", "machine", "toolVersion", "state", "updatedUtc", "startedUtc", "jobId", "jobDesc", "jobSinceUtc", "pendingCount" }) w[k] = XmlText(r, k);
+                    foreach (string k in new[] { "userName", "machine", "toolVersion", "state", "updatedUtc", "startedUtc", "jobId", "jobDesc", "jobSinceUtc", "pendingCount", "iautoHung" }) w[k] = XmlText(r, k);
                     double age = -1;
                     try
                     {
@@ -529,7 +545,7 @@ public partial class NPW_Alarm : Page
         job["hasImage"] = File.Exists(Path.Combine(Path.Combine(root, "images"), Convert.ToString(job["id"]) + ".png"));
         // stop requested from the page but the worker has not acted on it yet (flag file still there)
         job["stopRequested"] = File.Exists(Path.Combine(Path.Combine(root, "cancel"), Convert.ToString(job["id"]) + ".cancel"));
-        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "job", job }, { "workerOnline", IautoWorkerOnline(root) } }));
+        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "job", job }, { "workerOnline", IautoWorkerOnline(root) }, { "workerIautoHung", IautoWorkerHung(root) } }));
     }
 
     // all=1: every user's jobs (the work area shows everyone's badges; each job carries ownerName).
@@ -568,7 +584,8 @@ public partial class NPW_Alarm : Page
             }
         }
         bool online = user.Length > 0 && IautoWorkerOnline(IautoUserRoot(user, false));
-        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "jobs", list }, { "workerOnline", online } }));
+        bool hung = online && IautoWorkerHung(IautoUserRoot(user, false));
+        Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "jobs", list }, { "workerOnline", online }, { "workerIautoHung", hung } }));
     }
 
     private void HandleIautoLog()
@@ -753,7 +770,7 @@ public partial class NPW_Alarm : Page
     //   POST ?op=iautoclaim       { user, heartbeat?, machine, toolVersion, pid, startedUtc }
     //                              oldest due ticket pending\ -> running\, returns the job (null = nothing to do);
     //                              heartbeat = true also writes an idle heartbeat (the idle poll is then a single request)
-    //   POST ?op=iautoheartbeat   { user, state, machine, toolVersion, pid, startedUtc, jobId, jobDesc, jobSinceUtc }
+    //   POST ?op=iautoheartbeat   { user, state, machine, toolVersion, pid, startedUtc, jobId, jobDesc, jobSinceUtc, iautoHung }
     //                              writes heartbeat.xml; returns cancel = true when the page asked to stop jobId
     //   POST ?op=iautoupdate      { user, id, state, phase, error, machine }   state / phase / error + startedUtc / finishedUtc stamps
     //   POST ?op=iautorequeue     { user, id, attempt, delaySeconds, phase }   transient failure: back to queued, ticket due later
@@ -859,6 +876,7 @@ public partial class NPW_Alarm : Page
         add("updatedUtc", DateTime.UtcNow.ToString("o")); add("state", state); add("machine", Str(req, "machine", 80));
         add("ownerKey", IautoOwnerKey(user)); add("userName", user); add("toolVersion", Str(req, "toolVersion", 20));
         add("pid", Str(req, "pid", 20)); add("pendingCount", pendingN.ToString()); add("startedUtc", Str(req, "startedUtc", 40));
+        add("iautoHung", Str(req, "iautoHung", 5) == "true" ? "true" : "false");
         if (IautoValidId(jobId) && state != "idle" && state != "stopped")
         { add("jobId", jobId); add("jobDesc", Str(req, "jobDesc", 200)); add("jobSinceUtc", Str(req, "jobSinceUtc", 40)); }
         lock (_iautoLock) { IautoSaveXml(doc, Path.Combine(root, "heartbeat.xml")); }
