@@ -108,7 +108,8 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
   `retry delaySeconds`（預設 60 秒）後再做，同一筆最多 `maxAttempts` 次（預設 2 = 重試 1 次）。網頁排程工作窗格會顯示「約 N 秒後自動重試（第 1 次）」。
   iAUTO 明確拒絕的（Duplicate、格式錯誤、超過NC單有效時間、查無資料、對照設定不對…）不會重試。
   「延測 + 加測」一起送而延測被重排時，加測也會跟著重排，等延測重試完再做。
-- **iAUTO 沒有回應（2.1）**：用 Windows 的 `IsHungAppWindow`（工作管理員顯示「沒有回應」的同一個判斷）在每個檢查點看 iAUTO 視窗有沒有卡住，
+- **iAUTO 沒有回應（2.1，2.2 修正）**：用 Windows 的 `IsHungAppWindow`（工作管理員顯示「沒有回應」的同一個判斷）在每個檢查點看 iAUTO 視窗有沒有卡住，
+  視窗只用 Win32 找（2.1 經 UI Automation 找，iAUTO 卡住時工具自己也跟著卡住、不送心跳）；
   卡住先等最多 `hungSeconds`（預設 30 秒），恢復就繼續；還是不動就判失敗「iAUTO 沒有回應…」。SUBMIT 前當暫時性失敗（清得掉畫面才重排）；
   SUBMIT 後不重排，請到 iAUTO 確認 NC 有沒有建立。閒置時也會偵測並在 log 提示；心跳帶 `iautoHung` 旗標，
   網頁狀態列、「所有背景工具」表格、工作詳細與確認視窗都會顯示紅字「iAUTO 沒有回應」（需同時更新 `NPW_Alarm.aspx.cs`）。

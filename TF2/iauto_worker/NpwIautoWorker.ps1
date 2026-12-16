@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.1'
+$ToolVersion = '2.2'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -45,6 +45,25 @@ public static class NpwNative {
     [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
     [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hWnd, System.Text.StringBuilder sb, int max);
+    // Top-level window whose caption matches the regex, found with plain Win32 calls only.
+    // GetWindowText on another process's window reads the cached caption and never waits for that process,
+    // so this works even when the app is hung (UI Automation would block there).
+    public static IntPtr FindTopWindow(string pattern) {
+        IntPtr found = IntPtr.Zero;
+        var rx = new System.Text.RegularExpressions.Regex(pattern);
+        EnumWindows(delegate(IntPtr h, IntPtr l) {
+            if (!IsWindowVisible(h)) return true;
+            var sb = new System.Text.StringBuilder(512);
+            GetWindowTextW(h, sb, 512);
+            if (sb.Length > 0 && rx.IsMatch(sb.ToString())) { found = h; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
 }
 "@
 # 切換 Caps Lock：SendKeys 的 {CAPSLOCK} 在 iAUTO 視窗上有時沒效（關了還是打出小寫），改用 keybd_event 直接按一下 Caps Lock 鍵，之後讀回狀態確認
@@ -296,14 +315,17 @@ function Check-Timeout {
 # IsHungAppWindow：視窗超過 5 秒沒處理訊息就算「沒有回應」（工作管理員顯示「沒有回應」用的是同一個判斷）。
 # 工作中每個檢查點（Check-Cancel）都看一次：沒有回應就先等最多 hungSeconds 秒，期間恢復就繼續；還是不動就丟出失敗。
 # SUBMIT 前算暫時性失敗（會自動重排一次，重排前要清畫面；畫面清不掉就直接失敗）；SUBMIT 後不重排，請使用者到 iAUTO 確認 NC
+# 注意：這裡只能用 Win32（EnumWindows / GetWindowText / IsHungAppWindow），不能經過 UI Automation：
+# UIA 讀一個沒有回應的視窗時自己也會卡住，2.1 閒置迴圈就是這樣停住、不送心跳的
 $script:HungMsg = 'iAUTO 沒有回應'
+$script:HungHwnd = [IntPtr]::Zero
 function Test-IautoHung {
     try {
-        $h = Get-MainHwnd
+        $h = $script:HungHwnd
+        if ($h -eq [IntPtr]::Zero -or -not [NpwNative]::IsWindow($h)) { $h = [NpwNative]::FindTopWindow([string]$App.windowTitleRegex); $script:HungHwnd = $h }
         if ($h -eq [IntPtr]::Zero) { return $false }
-        if (-not [NpwNative]::IsWindow($h)) { $script:MainWin = $null; return $false }
         return [bool][NpwNative]::IsHungAppWindow($h)
-    } catch { $script:MainWin = $null; return $false }
+    } catch { return $false }
 }
 function Check-Hung([string]$where = '') {
     if ($HungWait -le 0) { return }
