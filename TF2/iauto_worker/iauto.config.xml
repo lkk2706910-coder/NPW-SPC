@@ -7,7 +7,7 @@
               從網頁「下載背景工具」拿到的設定檔會自動填好；自己複製的請填瀏覽器開得了的那個網址。
   userName  : 網頁上輸入的「使用者名字」（作業區勾選用的 npw.user）。留空 = Windows 登入帳號。
               兩邊必須一致，工具只處理自己名字的佇列（網站有 Windows 驗證時以登入帳號為準）。
-  jobTimeoutSeconds / retry / keepDays : 逾時、暫時性失敗自動重排、舊檔保留天數（見下方各項說明）。
+  jobTimeoutSeconds / hungSeconds / retry / keepDays : 逾時、iAUTO 沒有回應等待秒數、暫時性失敗自動重排、舊檔保留天數（見下方各項說明）。
               欄位填法記憶 strategy.json 與測項排程時刻 sched_cache.json 由網站放在佇列的 shared\，所有使用者共用。
   windowTitleRegex : iAUTO 主視窗標題（Regex）。
   menu      : 功能表路徑，用 | 分隔（Full Auto → NPW Customization 延測 / 加測）。
@@ -44,6 +44,9 @@
   <heartbeatSeconds>5</heartbeatSeconds>
   <!-- 一筆工作做到 SUBMIT 之前最多幾秒；超過就清畫面、當暫時性失敗重排（0 = 不限制） -->
   <jobTimeoutSeconds>300</jobTimeoutSeconds>
+  <!-- iAUTO 畫面沒有回應（工作管理員顯示「沒有回應」的那種卡住）時最多等幾秒：期間恢復就繼續；還是不動就把工作判失敗
+       （SUBMIT 前會自動重排一次、SUBMIT 後不重排，請到 iAUTO 確認 NC 有沒有建立）。0 = 不偵測 -->
+  <hungSeconds>30</hungSeconds>
   <!-- 暫時性失敗（找不到視窗 / 按鈕、等不到畫面、逾時）自動重排：同一筆最多做 maxAttempts 次（含第一次），delaySeconds 秒後再做；
        iAUTO 明確拒絕（Duplicate、格式錯誤、超過有效時間…）不會重試。按過 SUBMIT 之後也不會重試 -->
   <retry maxAttempts="2" delaySeconds="60" />

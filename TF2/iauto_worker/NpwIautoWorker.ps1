@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.0'
+$ToolVersion = '2.1'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -43,6 +43,8 @@ public static class NpwNative {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
 }
 "@
 # 切換 Caps Lock：SendKeys 的 {CAPSLOCK} 在 iAUTO 視窗上有時沒效（關了還是打出小寫），改用 keybd_event 直接按一下 Caps Lock 鍵，之後讀回狀態確認
@@ -50,7 +52,7 @@ function Set-CapsLock([bool]$on) {
     for ($try = 0; $try -lt 2; $try++) {
         if ([System.Console]::CapsLock -eq $on) { return $true }
         [NpwNative]::keybd_event(0x14, 0x45, 0x1, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40
-        [NpwNative]::keybd_event(0x14, 0x45, 0x3, [UIntPtr]::Zero); Start-Sleep -Milliseconds 150
+        [NpwNative]::keybd_event(0x14, 0x45, 0x3, [UIntPtr]::Zero); Note-Synthetic; Start-Sleep -Milliseconds 150
     }
     return ([System.Console]::CapsLock -eq $on)
 }
@@ -76,6 +78,9 @@ if ($HeartbeatSeconds -le 0) { $HeartbeatSeconds = 5 }
 # 一筆工作做到 SUBMIT 之前最多幾秒（0 = 不限制）；超過就當失敗（暫時性失敗會自動重排）並把 iAUTO 畫面清回第一頁
 $JobTimeout = 300
 if ($null -ne $Cfg.config.jobTimeoutSeconds -and [string]$Cfg.config.jobTimeoutSeconds -ne '') { $JobTimeout = [int]$Cfg.config.jobTimeoutSeconds }
+# iAUTO 畫面沒有回應（視窗超過 5 秒沒處理訊息，工作管理員會顯示「沒有回應」）時最多等幾秒；還是不動就把工作判失敗（0 = 不偵測）
+$HungWait = 30
+if ($null -ne $Cfg.config.hungSeconds -and [string]$Cfg.config.hungSeconds -ne '') { $HungWait = [int]$Cfg.config.hungSeconds }
 # 暫時性失敗（找不到視窗 / 按鈕、等不到畫面、逾時…）自動重排：maxAttempts = 同一筆最多做幾次（含第一次），delaySeconds = 重排後多久再做
 $RetryMax = 2; $RetryDelay = 60
 $retryNode = $Cfg.config.retry
@@ -202,7 +207,7 @@ function Test-TransientError([string]$msg) {
     if (-not $msg) { return $false }
     if ($msg -match '失敗：|Duplicate|格式錯誤|超過NC單有效時間|限制|不可為空|缺少必要欄位|沒有任何 action|找不到對應的延測|狀態為|無法決定|沒有符合|查詢結果沒有|下拉清單裡沒有|加錯列|設定檔沒有') { return $false }
     if ($msg -match '^工作逾時') { return $true }
-    if ($msg -match '找不到 iAUTO|還在排隊|找不到.*(按鈕|功能表|表格|儲存格|選項)|等不到|不在畫面上|無法點擊|無法點選|無法雙擊|無法用鍵盤|沒有回到第一頁|回不到第一頁|沒有開出|欄位無法設定為|勾不起來|無法在查詢結果選到|表格沒有新增列|RESET 之後') { return $true }
+    if ($msg -match '找不到 iAUTO|沒有回應|還在排隊|找不到.*(按鈕|功能表|表格|儲存格|選項)|等不到|不在畫面上|無法點擊|無法點選|無法雙擊|無法用鍵盤|沒有回到第一頁|回不到第一頁|沒有開出|欄位無法設定為|勾不起來|無法在查詢結果選到|表格沒有新增列|RESET 之後') { return $true }
     return $false
 }
 # ---------- 所有使用者共用的檔案（網站 shared\ 資料夾，經由 ?op=iautoshared）----------
@@ -287,8 +292,41 @@ function Check-Timeout {
         if (((Get-Date) - $script:JobStart).TotalSeconds -gt $JobTimeout) { throw $script:TimeoutMsg }
     }
 }
+# ---------- iAUTO 沒有回應（畫面不動）偵測 ----------
+# IsHungAppWindow：視窗超過 5 秒沒處理訊息就算「沒有回應」（工作管理員顯示「沒有回應」用的是同一個判斷）。
+# 工作中每個檢查點（Check-Cancel）都看一次：沒有回應就先等最多 hungSeconds 秒，期間恢復就繼續；還是不動就丟出失敗。
+# SUBMIT 前算暫時性失敗（會自動重排一次，重排前要清畫面；畫面清不掉就直接失敗）；SUBMIT 後不重排，請使用者到 iAUTO 確認 NC
+$script:HungMsg = 'iAUTO 沒有回應'
+function Test-IautoHung {
+    try {
+        $h = Get-MainHwnd
+        if ($h -eq [IntPtr]::Zero) { return $false }
+        if (-not [NpwNative]::IsWindow($h)) { $script:MainWin = $null; return $false }
+        return [bool][NpwNative]::IsHungAppWindow($h)
+    } catch { $script:MainWin = $null; return $false }
+}
+function Check-Hung([string]$where = '') {
+    if ($HungWait -le 0) { return }
+    if (-not (Test-IautoHung)) { return }
+    $t0 = Get-Date
+    Log ("iAUTO 畫面沒有回應，最多等 $HungWait 秒看會不會恢復…" + $(if ($where) { "（$where）" } else { '' })) 'Yellow'
+    while (((Get-Date) - $t0).TotalSeconds -lt $HungWait) {
+        Start-Sleep -Milliseconds 1000
+        if (-not (Test-IautoHung)) { Log ('  iAUTO 恢復回應（等了 ' + [int]((Get-Date) - $t0).TotalSeconds + ' 秒）') 'Green'; return }
+    }
+    throw ($script:HungMsg + "（畫面卡住超過 $HungWait 秒" + $(if ($where) { "，$where" } else { '' }) + "），請到電腦上確認 iAUTO，必要時重開 iAUTO 後在網頁重送")
+}
+# 閒置時也看一下（每次領工作前），狀態改變才記 log，不洗版
+$script:IdleHungLogged = $false
+function Watch-IautoIdle {
+    if ($HungWait -le 0) { return }
+    $hung = Test-IautoHung
+    if ($hung -and -not $script:IdleHungLogged) { Log 'iAUTO 畫面沒有回應（閒置中偵測到）：領到工作時若還是沒回應會失敗，請到電腦上確認 iAUTO' 'Yellow'; $script:IdleHungLogged = $true }
+    elseif (-not $hung -and $script:IdleHungLogged) { Log 'iAUTO 恢復回應' 'Green'; $script:IdleHungLogged = $false }
+}
 function Check-Cancel {
     Check-Timeout
+    Check-Hung
     Touch-Heartbeat 'busy'
     if (Test-CancelRequested $script:CurrentJobId) { throw $script:CancelMsg }
 }
@@ -1326,7 +1364,17 @@ function Wait-ResultDialog($win, [int]$seconds = -1) {
     $until = (Get-Date).AddSeconds($seconds)
     $seen = @{}
     $last = $null
+    $hungSince = $null
     while ((Get-Date) -lt $until) {
+        # iAUTO 卡住（沒有回應）連續超過 hungSeconds 秒：不用再等結果視窗，直接回報
+        if ($HungWait -gt 0 -and (Test-IautoHung)) {
+            if (-not $hungSince) { $hungSince = Get-Date; Log 'iAUTO 畫面沒有回應，等它恢復…' 'Yellow' }
+            elseif (((Get-Date) - $hungSince).TotalSeconds -ge $HungWait) {
+                if ($script:ShotPath) { try { Save-Screenshot $win $script:ShotPath } catch { } }
+                return @{ Ok = $false; Hung = $true; Message = ($script:HungMsg + "：SUBMIT 後畫面卡住超過 $HungWait 秒，無法確認 NC 是否已建立。請到電腦上確認 iAUTO（必要時重開），再到 iAUTO 查詢這筆 NC 有沒有建立；沒有才在網頁重送") }
+            }
+            Start-Sleep -Milliseconds 1000; continue
+        } elseif ($hungSince) { Log '  iAUTO 恢復回應，繼續等結果視窗' 'Green'; $hungSince = $null }
         foreach ($d in (Find-Dialogs $win)) {
             try {
                 $btnNames = @($d.Buttons | ForEach-Object { [string]$_.Current.Name })
@@ -2380,7 +2428,12 @@ function Run-Job($claim) {
     Start-Sleep -Milliseconds 800
     $result = Wait-ResultDialog $win
     $script:ShotPath = $null
-    if ($result.None) { $result.Message = '（SUBMIT 後沒有出現訊息視窗，依畫面截圖判斷）'; Start-Sleep -Milliseconds 400; Save-Screenshot $win $shot }
+    # SUBMIT 後等不到結果視窗：以前當成功（依截圖判斷），結果 iAUTO 當掉時也被報成「完成」。改判失敗，請使用者到 iAUTO 確認
+    if ($result.None) {
+        Start-Sleep -Milliseconds 400; Save-Screenshot $win $shot
+        $result.Ok = $false
+        $result.Message = ('SUBMIT 後等了 ' + [int]$App.result.waitSeconds + ' 秒沒有出現結果視窗，無法確認 NC 是否已建立。請到 iAUTO 查詢這筆 NC 有沒有建立（有就不用重送），並看截圖；若 iAUTO 畫面沒反應請重開')
+    }
     # 結果視窗文字例如「NC No:NCE000478292612112255416,儲存成功!」→ 抽出單號放最前面
     if ($result.Message -match 'NC\s*No\s*[:：]\s*([A-Za-z0-9_-]+)') { $result.NcNo = $Matches[1]; $result.Message = ('NC No ' + $Matches[1] + '　' + $result.Message) }
     # 延測選到的測項名稱也記進結果（之後加測 XFER 要用同一個 PORT）
@@ -2392,7 +2445,7 @@ function Run-Job($claim) {
 
 # ---------- 主迴圈 ----------
 Log "NPW iAUTO 背景工具 $ToolVersion 啟動：使用者 $UserName；網頁 $WebUrl" 'Green'
-Log ("逾時 " + $(if ($JobTimeout -gt 0) { "$JobTimeout 秒" } else { '不限' }) + "；暫時性失敗最多做 $RetryMax 次（間隔 $RetryDelay 秒）；保留 $KeepDays 天") 'Gray'
+Log ("逾時 " + $(if ($JobTimeout -gt 0) { "$JobTimeout 秒" } else { '不限' }) + "；暫時性失敗最多做 $RetryMax 次（間隔 $RetryDelay 秒）；iAUTO 沒有回應" + $(if ($HungWait -gt 0) { "最多等 $HungWait 秒" } else { '不偵測' }) + "；保留 $KeepDays 天") 'Gray'
 Log ("輸入方式：" + $(if ($Background) { 'background（視窗訊息，不搶前景、不動滑鼠鍵盤）' } else { 'foreground（真實滑鼠鍵盤，執行中請勿操作電腦）' })) $(if ($Background) { 'Green' } else { 'Yellow' })
 if ($DryRun) { Log 'DryRun 模式：只找控制項與填表，不按 SUBMIT' 'Yellow' }
 # 向網站報到：建自己的佇列資料夾；上次中斷留下的 running ticket 由網站標記失敗
@@ -2462,6 +2515,7 @@ try {
             Write-Heartbeat 'idle'
             if ($Once) { break }
         } else {
+            Watch-IautoIdle
             Remove-OldFiles
             Start-Sleep -Seconds $PollSeconds
         }
