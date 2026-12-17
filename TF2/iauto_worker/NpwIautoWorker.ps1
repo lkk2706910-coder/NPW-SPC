@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.5'
+$ToolVersion = '2.6'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -100,6 +100,7 @@ if ($null -ne $Cfg.config.jobTimeoutSeconds -and [string]$Cfg.config.jobTimeoutS
 # iAUTO 畫面沒有回應（視窗超過 5 秒沒處理訊息，工作管理員會顯示「沒有回應」）時最多等幾秒；還是不動就把工作判失敗（0 = 不偵測）
 $HungWait = 30
 if ($null -ne $Cfg.config.hungSeconds -and [string]$Cfg.config.hungSeconds -ne '') { $HungWait = [int]$Cfg.config.hungSeconds }
+$AskQueued = ([string]$Cfg.config.askQueuedOnStart).Trim() -ne 'false'   # 啟動時佇列有排隊中的工作先問（預設問）
 # 暫時性失敗（找不到視窗 / 按鈕、等不到畫面、逾時…）自動重排：maxAttempts = 同一筆最多做幾次（含第一次），delaySeconds = 重排後多久再做
 $RetryMax = 2; $RetryDelay = 60
 $retryNode = $Cfg.config.retry
@@ -2538,6 +2539,24 @@ try {
     if ([string]$st.user -and [string]$st.user -ne $UserName) { Log "網站認定的使用者是「$($st.user)」（設定檔 / Windows 帳號是「$UserName」），工作以網站認定的為準" 'Yellow' }
     if ([int]$st.failedRunning -gt 0) { Log "上次中斷時還有 $($st.failedRunning) 筆執行中的工作，已標記失敗（請在網頁確認 iAUTO 後重送）" 'Yellow' }
     Log "已向網站報到（佇列 $($st.userRoot)）" 'Gray'
+    # 佇列裡還有排隊中的工作（上次 Ctrl+C / 關掉工具時留下的，或工具沒開時送的）：先問要不要做，不要一啟動就自己動 iAUTO
+    # DryRun / -Once 是刻意來跑一筆的，不問；設定檔 <askQueuedOnStart>false</askQueuedOnStart> 可關掉
+    $queued = @($st.queued | Where-Object { $_ })
+    if ($queued.Count -gt 0 -and $AskQueued -and -not $DryRun -and -not $Once) {
+        Log "佇列裡有 $($queued.Count) 筆排隊中的工作：" 'Yellow'
+        $qi = 0
+        foreach ($q in $queued) {
+            $qi++
+            $qa = if ([string]$q.action -eq 'extend') { '延測' } elseif ([string]$q.action) { '加測' } else { '' }
+            Log ("  $qi. $qa $($q.machine) / $($q.item) / $($q.date)") 'Yellow'
+        }
+        $ans = ''
+        while ($ans -notmatch '^[YyNn]$') { $ans = ([string](Read-Host '要繼續執行這些工作嗎？輸入 Y = 繼續執行，N = 全部取消')).Trim() }
+        if ($ans -match '^[Nn]$') {
+            $cq = Web-Post 'iautocancelqueued' @{}
+            Log "已取消 $([int]$cq.cancelled) 筆排隊中的工作（網頁徽章會顯示失敗「已由使用者取消」，需要的請在網頁重送）" 'Yellow'
+        } else { Log '繼續執行排隊中的工作' 'Gray' }
+    }
     # 網站上的工具比這份新：提醒重新下載（比不出來就不提醒）
     try {
         $latest = [string]$st.latestToolVersion

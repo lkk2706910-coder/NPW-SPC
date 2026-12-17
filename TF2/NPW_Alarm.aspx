@@ -1530,7 +1530,7 @@
         const IAUTO_TXT={
             'worker offline, job interrupted':'背景工具離線，工作中斷',
             'worker stopped while running this job; not re-run because the NC may already be submitted - check iAUTO, then resend from the page':'背景工具在執行這筆時離線（程序被關閉、電腦關機或休眠），不自動重跑（不確定是否已 SUBMIT）；請到 iAUTO 確認 NC 有沒有建立，再視情況重送',
-            'cancelled by user':'已由使用者取消','cancelled before the worker picked it up':'在背景工具接手前取消','interrupted':'執行中斷'};
+            'cancelled by user':'已由使用者取消','cancelled before the worker picked it up':'在背景工具接手前取消','cancelled when the worker started':'背景工具啟動時選擇全部取消','interrupted':'執行中斷'};
         function iautoT(s){s=String(s==null?'':s);if(IAUTO_TXT[s])return IAUTO_TXT[s];const m=/^worker stopped while running this job \(heartbeat ([^)]*)\);/.exec(s);if(m)return '背景工具在執行這筆時離線（心跳 '+m[1].replace('stopped','已停止').replace('missing','不存在').replace(/(\d+)s old/,'$1 秒沒更新')+'；程序被關閉、電腦關機或休眠），不自動重跑（不確定是否已 SUBMIT）；請到 iAUTO 確認 NC 有沒有建立，再視情況重送';return s;}
         const IAUTO_SYM={queued:'…',running:'▶',completed:'✓',failed:'✗'};
         const IAUTO_LAB={queued:'排隊',running:'執行中',completed:'完成',failed:'失敗'};

@@ -166,6 +166,7 @@ public partial class NPW_Alarm : Page
                     else if (string.Equals(opStr, "iautoportstatus", StringComparison.OrdinalIgnoreCase)) HandlePortStatus();
                     // worker API (the tool on the user's PC, see "Worker API" below)
                     else if (string.Equals(opStr, "iautostart", StringComparison.OrdinalIgnoreCase)) HandleIautoStart();
+                    else if (string.Equals(opStr, "iautocancelqueued", StringComparison.OrdinalIgnoreCase)) HandleIautoCancelQueued();
                     else if (string.Equals(opStr, "iautoclaim", StringComparison.OrdinalIgnoreCase)) HandleIautoClaim();
                     else if (string.Equals(opStr, "iautoheartbeat", StringComparison.OrdinalIgnoreCase)) HandleIautoHeartbeat();
                     else if (string.Equals(opStr, "iautoupdate", StringComparison.OrdinalIgnoreCase)) HandleIautoUpdate();
@@ -1016,6 +1017,44 @@ public partial class NPW_Alarm : Page
         return s.Length > max ? s.Substring(0, max) : s;
     }
 
+    // Worker startup, the user chose "cancel all": every job still waiting in pending\ is failed as cancelled.
+    private void HandleIautoCancelQueued()
+    {
+        var req = ReadJsonBody();
+        string user = IautoWorkerUser(req);
+        string root = IautoUserRoot(user, false);
+        int n = 0;
+        IautoJobsChanged();
+        lock (IautoLock(root))
+        {
+            string pd = Path.Combine(root, "pending");
+            if (Directory.Exists(pd))
+                foreach (string t in Directory.GetFiles(pd, "*.ticket"))
+                {
+                    var m = IautoTicketRx.Match(Path.GetFileName(t));
+                    if (m.Success)
+                    {
+                        string jp = Path.Combine(Path.Combine(root, "jobs"), m.Groups[2].Value + ".xml");
+                        if (File.Exists(jp))
+                        {
+                            try
+                            {
+                                var doc = IautoLoadXml(jp); var r = doc.DocumentElement;
+                                string now = DateTime.UtcNow.ToString("o");
+                                IautoSetText(r, "state", "failed", true); IautoSetText(r, "phase", "cancelled by user", true);
+                                IautoSetText(r, "error", "cancelled when the worker started", true);
+                                IautoSetText(r, "updatedUtc", now, true); IautoSetText(r, "finishedUtc", now, true);
+                                IautoSaveXml(doc, jp);
+                            }
+                            catch { }
+                        }
+                    }
+                    try { File.Delete(t); n++; } catch { }
+                }
+        }
+        Response.Write("{\"ok\":true,\"cancelled\":" + n.ToString() + "}");
+    }
+
     private void HandleIautoStart()
     {
         var req = ReadJsonBody();
@@ -1052,8 +1091,27 @@ public partial class NPW_Alarm : Page
                 File.Delete(t);
             }
         }
+        // jobs still waiting in pending\: the worker lists them and asks the user whether to run or cancel them
+        var queued = new List<object>();
+        try
+        {
+            var pend = new List<string>(Directory.GetFiles(Path.Combine(root, "pending"), "*.ticket")); pend.Sort(StringComparer.Ordinal);
+            foreach (string t in pend)
+            {
+                var m = IautoTicketRx.Match(Path.GetFileName(t)); if (!m.Success) continue;
+                var q = new Dictionary<string, object> { { "id", m.Groups[2].Value } };
+                try
+                {
+                    string jp = Path.Combine(Path.Combine(root, "jobs"), m.Groups[2].Value + ".xml");
+                    if (File.Exists(jp)) { var j = IautoReadJob(jp); foreach (string k in new[] { "action", "machine", "item", "date" }) q[k] = j.ContainsKey(k) ? j[k] : ""; }
+                }
+                catch { }
+                queued.Add(q);
+            }
+        }
+        catch { }
         Response.Write(new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
-            { "ok", true }, { "user", user }, { "userRoot", root }, { "failedRunning", failed }, { "latestToolVersion", IautoLatestToolVersion() }, { "serverUtc", DateTime.UtcNow.ToString("o") } }));
+            { "ok", true }, { "user", user }, { "userRoot", root }, { "failedRunning", failed }, { "queued", queued }, { "latestToolVersion", IautoLatestToolVersion() }, { "serverUtc", DateTime.UtcNow.ToString("o") } }));
     }
 
     // heartbeat.xml: what the page's "online" check and the workers overview read

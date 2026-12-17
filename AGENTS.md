@@ -59,7 +59,7 @@ TF2/
 | `iautocancel` / `iautodelete` | 網頁 | 取消或中止 / 移除徽章（只能動自己的） |
 | `iautoportstatus` | 網頁、工具 | NISACVD port 機況（`GPTDB_EAS.dbo.vw_eqstatus`） |
 | `iautotool` | 網頁 | 下載背景工具 zip（由伺服器 `IautoToolDir` 的檔案打包，webUrl 自動填好） |
-| `iautostart` / `iautoclaim` / `iautoheartbeat` | 工具 | 報到 / 領工作（含閒置心跳）/ 執行中心跳 |
+| `iautostart` / `iautocancelqueued` / `iautoclaim` / `iautoheartbeat` | 工具 | 報到（回傳排隊中的工作）/ 啟動時全部取消排隊 / 領工作（含閒置心跳）/ 執行中心跳 |
 | `iautoupdate` / `iautorequeue` / `iautorelease` / `iautocancelled` | 工具 | 進度與結果 / 重排 / 釋放 ticket / 查是否被中止 |
 | `iautologappend` / `iautoupload` / `iautoshared` / `iautoprune` | 工具 | 紀錄 / 截圖上傳 / 共用 json / 清舊檔 |
 
