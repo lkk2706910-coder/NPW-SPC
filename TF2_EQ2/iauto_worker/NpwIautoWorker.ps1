@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.8'   # EQ2（ULKCVD）版，從 TF2 CVD 版 2.7 分出來，之後各自編號
+$ToolVersion = '2.9'   # EQ2（ULKCVD）版，從 TF2 CVD 版 2.7 分出來，之後各自編號
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -754,6 +754,28 @@ function Set-FieldValue($scope, [string]$fld, [string]$v) {
     if (-not $el) { Log "找不到欄位 $fld 的控制項（值 $v）" 'Yellow'; return }
     Log "設定 $fld = $v"
     if ($DryRun) { Log ("  [DryRun] 找到控制項 " + $el.Current.ControlType.ProgrammaticName + " id=" + $el.Current.AutomationId + "，目前值=" + (Get-ElementValue $el)); return }
+    # {clear} = 把欄位清成空白（例如第二頁的 Extra Grace Period：測項帶出來的值不在下拉清單裡，CONFIRM 會被擋，刪掉留白就能過）：
+    # 滑鼠點欄位 → Ctrl+A → Delete → Tab；讀回還有字才退回 SetValue('')
+    if ($v -eq '{clear}') {
+        $old = [string](Get-ElementValue $el)
+        if (-not $old.Trim()) { Log '  本來就是空白'; return }
+        Click-At $el; Start-Sleep -Milliseconds 150
+        Send-Keys('^a'); Start-Sleep -Milliseconds 80
+        Send-Keys('{DEL}'); Start-Sleep -Milliseconds 150
+        Send-Keys('{TAB}'); Start-Sleep -Milliseconds 400
+        try { $fresh = Find-Control $scope $fld; if ($fresh) { $el = $fresh } } catch { }
+        $now = [string](Get-ElementValue $el)
+        if ($now.Trim()) {
+            Log "  Delete 之後畫面值還是「$now」，改用 SetValue 清空再 Tab 離開" 'Yellow'
+            $p = $null
+            try { if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p) -and -not $p.Current.IsReadOnly) { $p.SetValue(''); Start-Sleep -Milliseconds 120 } } catch { }
+            Focus-Element $el
+            Send-Keys('{TAB}'); Start-Sleep -Milliseconds 300
+            $now = [string](Get-ElementValue $el)
+        }
+        if ($now.Trim()) { Log "  畫面值 = $now（沒有清掉，請確認）" 'Yellow' } else { Log "  原本「$old」→ 已清成空白" }
+        return
+    }
     # 值的特殊寫法：{after:文字}尾巴 = 讀畫面目前的文字，在「文字」後面插入「尾巴」（例如 NEW MONITOR NAME 在測項名稱後加 chamber）
     #               {append}尾巴    = 在畫面目前的文字最後面加「尾巴」
     if ($v -match '^\{after:(.*?)\}(.*)$') {
@@ -2103,6 +2125,7 @@ function Fill-SubForm($scope, $a) {
     foreach ($fld in $sf.afterApply.Split(',')) {
         $fld = $fld.Trim(); if (-not $fld) { continue }
         $v = [string]$a[$fld]
+        if ($v -eq '{clear}') { continue }
         if ($v -match '^\{(after|append)') { $v = [string]$script:ResolvedValues[$fld] }   # {after:…} 展開後的實際文字（Set-FieldValue 記下來的）
         $def = Get-ControlDef $fld; if (-not $def -or $def.type -in @('combo', 'date', 'time', 'check', 'button', 'radio') -or $def.by -eq 'radio') { continue }
         $el = Find-Control $scope $fld; if (-not $el) { continue }
@@ -2132,7 +2155,7 @@ function Fill-SubForm($scope, $a) {
         Log ("iAUTO 拒絕 CONFIRM → 把 " + $fx.field + " 改成 " + $fx.value + " 再 CONFIRM 一次") 'Yellow'
         Set-FieldValue $scope ([string]$fx.field) ([string]$fx.value)
         $el = Find-Control $scope ([string]$fx.field)
-        if ($el) { $now = [string](Get-ElementValue $el); if ($now.Trim() -ne ([string]$fx.value).Trim()) { Log "  $($fx.field) 畫面值仍是「$now」，改用清單方式重填" 'Yellow'; $script:ForceStrategy = 'list'; Set-FieldValue $scope ([string]$fx.field) ([string]$fx.value) } }
+        if ($el -and [string]$fx.value -ne '{clear}') { $now = [string](Get-ElementValue $el); if ($now.Trim() -ne ([string]$fx.value).Trim()) { Log "  $($fx.field) 畫面值仍是「$now」，改用清單方式重填" 'Yellow'; $script:ForceStrategy = 'list'; Set-FieldValue $scope ([string]$fx.field) ([string]$fx.value) } }
     }
     $back = Wait-Control $scope 'BTN_ADD_ACTION' $wait
     if (-not $back) { throw 'CONFIRM 之後沒有回到第一頁（找不到 ADD ACTION 按鈕）' }

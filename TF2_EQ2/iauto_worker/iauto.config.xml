@@ -129,6 +129,9 @@
       <control field="COMMENT"          by="automationId" value="txtComment"        type="edit"  by2="labelBelow" value2="COMMENT" />
       <!-- 第二頁右側 NPW MONITOR NAME INFO 的「Monitor Grace Period (mins)」下拉（沒有 Id，用標籤找）；CONFIRM 被擋時由 confirmFix 改值 -->
       <control field="MONITOR_GRACE_PERIOD" by="labelNext" value="Monitor Grace Period (mins)" type="combo" />
+      <!-- 同一區的「Extra Grace Period」：測項帶出來的值（例如 180）不在下拉清單裡時 CONFIRM 會被擋（設定必須為下拉資料!!），APPLY 之後一律清成空白。
+           標籤文字是照 Monitor Grace Period 推的，找不到控制項時請用 Inspect-IautoUi 看實際的標籤再改 value / value2 -->
+      <control field="EXTRA_GRACE_PERIOD" by="labelNext" value="Extra Grace Period (mins)" type="combo" by2="labelNext" value2="Extra Grace Period" />
       <!-- 第二頁 APPLY 之後右側「NPW MONITOR ITEM INFO」表格（GridNPWMonitorItemInfo：第 0 欄是隱藏的 SYSID、第 1 欄 REMOVE 勾選框、SUBEQPID 在第 21 欄）
            與它的 DEL 按鈕（cmdNewDel）。automationId 找不到時改用標題含 SUBEQPID + REMOVE 的表格 / 名稱 DEL 的按鈕。
            只在網頁送 KEEP_CHAMBERS（組合測項只留部分 chamber）時用到 -->
@@ -150,13 +153,16 @@
     <!-- 加測第二頁流程：ADD → beforeApply 欄位 → APPLY（等 applyWaitMs 讓右半邊載入）→ afterApply 欄位 → CONFIRM -->
     <subForm radio="ADD"
              beforeApply="EQPID,CHILD_EQPID,MONITOR_NAME,CHECK_EQP_STATUS"
-             afterApply="MONITOR_GRACE_PERIOD,SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
+             afterApply="MONITOR_GRACE_PERIOD,EXTRA_GRACE_PERIOD,SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
              applyWaitMs="1500" waitSeconds="15" probeSeconds="45"
              lifeTimeErrorRegex="超過NC單有效時間">
       <!-- APPLY 之後固定要填的值（網頁有送同名欄位時以網頁為準）：Monitor Grace Period (mins) 一律 120 -->
       <set field="MONITOR_GRACE_PERIOD" value="120" />
+      <!-- Extra Grace Period 一律清成空白（{clear} = 刪掉欄位裡的值） -->
+      <set field="EXTRA_GRACE_PERIOD" value="{clear}" />
       <!-- CONFIRM 被 iAUTO 擋下、訊息符合 regex 時：把 field 改成 value 再 CONFIRM 一次（每個 fix 只做一次）；上面固定設了 120，這是保險 -->
       <confirmFix regex="Monitor Grace Period" field="MONITOR_GRACE_PERIOD" value="120" />
+      <confirmFix regex="Extra Grace Period" field="EXTRA_GRACE_PERIOD" value="{clear}" />
     </subForm>
     <!-- lifeTimeErrorRegex：第二頁 CONFIRM 後 iAUTO 跳出符合這個字樣的錯誤（超過NC單有效時間,設定Schedule Task無效!）時，
          工具會按 OK → 第二頁 CANCEL → 第一頁 RESET（YES）→ 把 Life Time 改成網頁給的備用日期（排程日前一天 ~ 排程日）再整個重做一次 -->

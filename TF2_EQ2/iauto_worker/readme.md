@@ -1,4 +1,4 @@
-NPW iAUTO 背景工具（EQ2 / ULKCVD 版）2.8
+NPW iAUTO 背景工具（EQ2 / ULKCVD 版）2.9
 ========================================
 
 這份是 **EQ2 站台（`TF2_EQ2 NPW.aspx`）專用**的背景工具，和 TF2 CVD 站台（`TF2/iauto_worker`）的工具是各自獨立的兩份：
@@ -152,6 +152,8 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
 
 更新紀錄
 --------
+- **2.9**：加測第二頁 APPLY 之後把「Extra Grace Period」清成空白（測項帶出來的 180 不在下拉清單，CONFIRM 會被擋：`Extra Grace Period=180,設定必須為下拉資料!!`）。
+  設定檔新增欄位 `EXTRA_GRACE_PERIOD` 與值的寫法 `{clear}`（刪掉欄位裡的值）；CONFIRM 仍被同一個訊息擋下時會再清一次重按。
 - **2.8（EQ2 版第一版）**：從 TF2 CVD 版 2.7 分出來。依機況挑 port 改成測項名稱結尾是 `-PORTn` / `_PORTn` 都適用（ULKCVD 的 `…_WEEKLY_XFERX5-PA-PORTn`）。以下是分出來之前的紀錄。
 - **2.7**：iAUTO 反應慢時文字欄位會被填壞（按鍵還沒進完就改用 SetValue，剩下的按鍵插進新值，例如關鍵字變成 `Y__DAILY_`、QUERY 查不到資料）。
   改成先等畫面值穩定最多 4 秒才退回 SetValue；按 QUERY 前再確認關鍵字，不對就重填，仍不對當暫時性失敗自動重排。「沒有資料」的訊息會附上當時的關鍵字。
