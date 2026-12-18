@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.10'   # EQ2（ULKCVD）版，從 TF2 CVD 版 2.7 分出來，之後各自編號
+$ToolVersion = '2.11'   # EQ2（ULKCVD）版，從 TF2 CVD 版 2.7 分出來，之後各自編號
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -35,6 +35,20 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+# 關掉主控台的「快速編輯模式」：滑鼠在黑視窗裡點一下就會進入選取狀態（標題出現「選取」），整個程式會停住不動直到按 Enter / Esc，
+# 看起來像卡住。關掉之後點視窗不會暫停；要複製文字改用標題列右鍵 → 編輯 → 標記
+try {
+    Add-Type -Namespace NpwCon -Name Mode -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int nStdHandle);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint mode);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint mode);
+'@
+    $conIn = [NpwCon.Mode]::GetStdHandle(-10); $conMode = [uint32]0
+    if ([NpwCon.Mode]::GetConsoleMode($conIn, [ref]$conMode)) {
+        $newMode = ($conMode -band (-bnot [uint32]0x40)) -bor [uint32]0x80   # 清掉 ENABLE_QUICK_EDIT_MODE，設 ENABLE_EXTENDED_FLAGS
+        [void][NpwCon.Mode]::SetConsoleMode($conIn, [uint32]$newMode)
+    }
+} catch { }
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
