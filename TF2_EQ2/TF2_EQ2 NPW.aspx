@@ -294,8 +294,9 @@
         .iauto-sbtn:hover { background: #eef4ff; }
         .dc-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0 14px; }
         .dc-toolbar button { padding: 6px 14px; border: 0; border-radius: 6px; background: #1976d2; color: #fff; cursor: pointer; }
-        .dc-alarm-sum { max-width: 900px; margin: 0 0 10px; }
-        .dc-alarm-sum .calendar-alarm-summary { margin-bottom: 2px; }
+        .dc-alarm-sum { max-width: 1100px; margin: 0 0 10px; }
+        .dc-alarm-sum table.report { margin-bottom: 2px; }
+        .dc-alarm-sum td.entity-cell { cursor: default; }
         .dc-alarm-note { font-size: 12px; color: #666; }
         .dc-toolbar input[type="date"] { padding: 6px 8px; border: 1px solid #999; border-radius: 4px; background: #fff; color: #111; font-size: 14px; }
         .sched-title { font-weight: 700; color: #c00; margin: 12px 0 4px; }
@@ -622,8 +623,8 @@
                 <button id="dcNext" type="button">下週 ▶</button>
                 <span id="dcWeek" class="npw-week-hint"></span>
             </div>
-            <!-- 當週 ADDER alarm 數 vs target：和「月曆整理」上方同一張表，週別跟頁面最上方的日期 -->
-            <div class="dc-alarm-sum"><div id="dcAlarmSummary"></div><div class="dc-alarm-note">Alarm Counts 的週別依頁面最上方的日期（和 Alarm 表相同），不跟下方排程的週別切換。</div></div>
+            <!-- Alarm 表的 ADDER 表格整張複製過來（dcSyncAlarmTable），週別跟頁面最上方的日期 -->
+            <div class="dc-alarm-sum"><div id="dcAlarmSummary"></div><div class="dc-alarm-note">此表與「Alarm 表」的 ADDER 表相同，週別依頁面最上方的日期，不跟下方排程的週別切換。</div></div>
             <!-- iAUTO 自動執行：背景工具狀態 + 機台/測項 → 表單欄位對照設定 -->
             <div class="iauto-panel">
                 <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
@@ -730,7 +731,7 @@
 
   function renderTestMachineTable(picked){const start=startTuesdayFor(picked),days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(start.getDate()+i);return d;}),labels=['週二','週三','週四','週五','週六','週日','週一'],entityFilter=document.getElementById('testEntityFilter')?.value||'',recipeFilter=document.getElementById('testRecipeFilter')?.value||'',shiftFilter=document.getElementById('testShiftFilter')?.value||'',dateFilter=document.getElementById('testDateFilter')?.value||'';const dateSelect=document.getElementById('testDateFilter');if(dateSelect){const old=dateSelect.value;dateSelect.innerHTML='<option value="">全部日期</option>'+days.map((d,i)=>`<option value="${i}">${labels[i]} ${fmtYMD(d)}</option>`).join('');if([...dateSelect.options].some(o=>o.value===old))dateSelect.value=old;}let h='<table class="report test-machine"><colgroup><col style="width:7%"><col style="width:14%"><col style="width:9%"><col style="width:4%"><col style="width:22%"><col style="width:5%">'+days.map(()=>'<col style="width:5.6%">').join('')+'</colgroup><thead><tr><th class="section-title" colspan="13">測機表</th></tr><tr>';['Entity','Recipe','JOB','班別','MONITOR NAME','CH'].forEach(x=>h+=`<th class="h-green">${x}</th>`);days.forEach((d,i)=>h+=`<th class="h-green test-date-head">${labels[i]}<br>${fmtYMD(d)}</th>`);h+='</tr></thead><tbody>';TEST_MACHINE_RULES.forEach(r=>{const displayEntity=getTestDisplayEntity(r),shift=getTestShift(r),shortMonitor=String(r[4]).replace(/^[^-]+-[^_]+_/,'').replace(/-PORT#$/,'');if(entityFilter&&displayEntity!==entityFilter||recipeFilter&&r[1]!==recipeFilter||shiftFilter&&shift!==shiftFilter)return;if(dateFilter){const d=days[Number(dateFilter)],parts=getTestStart(r).split('-').map(Number),anchor=new Date(parts[0],parts[1]-1,parts[2]),diff=Math.round((d-anchor)/86400000);if(!(diff>=0&&diff%r[7]===0))return;}h+='<tr>'+[displayEntity,r[1],r[2],shift,shortMonitor,r[5]].map(x=>`<td class="test-meta" title="${escapeHtml(x)}">${escapeHtml(x)}</td>`).join('');days.forEach(d=>{const parts=getTestStart(r).split('-').map(Number),anchor=new Date(parts[0],parts[1]-1,parts[2]),diff=Math.round((d-anchor)/86400000),due=diff>=0&&diff%r[7]===0;h+=`<td class="${due?'test-yes':''}">${due?'✓':''}</td>`});h+='</tr>'});document.getElementById('testMachineTable').innerHTML=h+'</tbody></table>';document.getElementById('testMachineWeekHint').textContent=`顯示週期：${fmtYMD(start)}（週二）～${fmtYMD(days[6])}（週一）；測機規則已直接寫入頁面。`;}
 
-    function renderTestCalendar(picked){const summaryEntities=['APF','BLOKCVD','TEOSPE','ULKCVD','OXSE'],alarmStats=rawData&&rawData.length?buildStats(picked).stats:{},summaryTarget={APF:1,BLOKCVD:5,TEOSPE:10,ULKCVD:6,OXSE:1};let summary='<table class="calendar-alarm-summary"><tr><th>Entity</th>'+summaryEntities.map(x=>`<th>${x}</th>`).join('')+'</tr><tr><th>Target</th>'+summaryEntities.map(x=>`<td>${summaryTarget[x]}</td>`).join('')+'</tr><tr><th>Alarm Counts</th>'+summaryEntities.map(x=>{const s=alarmStats[x]&&alarmStats[x].sum?alarmStats[x].sum:({}),count=s.alarmAdder||0,alert=count>0&&Math.abs(count-summaryTarget[x])<=1;return `<td class="${alert?'summary-alert':''}">${count}</td>`}).join('')+'</tr></table>';document.getElementById('calendarAlarmSummary').innerHTML=summary;{const dcSum=document.getElementById('dcAlarmSummary');if(dcSum)dcSum.innerHTML=summary;}const entityFilter=document.getElementById('calendarEntityFilter')?.value||'',recipeFilter=document.getElementById('calendarRecipeFilter')?.value||'',shiftFilter=document.getElementById('calendarShiftFilter')?.value||'',year=picked.getFullYear(),month=picked.getMonth(),first=new Date(year,month,1),last=new Date(year,month+1,0),start=new Date(year,month,1-first.getDay()),days=[];for(let i=0;i<42;i++){const d=new Date(start);d.setDate(start.getDate()+i);days.push(d);}let h=`<div class="calendar-title">${year}/${String(month+1).padStart(2,'0')} 測機月曆</div><div class="calendar-grid">`;['日','一','二','三','四','五','六'].forEach(x=>h+=`<div class="calendar-weekday">${x}</div>`);days.forEach(d=>{const inMonth=d.getMonth()===month,entries=[];TEST_MACHINE_RULES.forEach(r=>{const displayEntity=getTestDisplayEntity(r),shift=getTestShift(r),parts=getTestStart(r).split('-').map(Number),anchor=new Date(parts[0],parts[1]-1,parts[2]),diff=Math.round((d-anchor)/86400000);if(!inMonth||diff<0||diff%r[7]!==0)return;if(entityFilter&&displayEntity!==entityFilter||recipeFilter&&r[1]!==recipeFilter||shiftFilter&&shift!==shiftFilter)return;const machineId=(String(r[4]).match(/^[^-]+-([^_]+)_/)||[])[1]||r[5],machine=displayEntity.charAt(0)+'-'+machineId;const shortMonitor=String(r[4]).replace(/^[^-]+-[^_]+_/,'').replace(/-PORT#$/,'');entries.push({shift,machine,text:shortMonitor});});h+=`<div class="calendar-day ${inMonth?'':'other-month'}"><div class="calendar-day-num">${d.getDate()}</div>`;entries.forEach(e=>h+=`<span class="calendar-entry ${e.shift==='夜班'?'night':''}">[${e.shift==='日班'?'日':'夜'}] ${escapeHtml(e.machine)} ${escapeHtml(e.text)}</span>`);h+='</div>';});document.getElementById('testCalendarTable').innerHTML=h+'</div>';}
+    function renderTestCalendar(picked){const summaryEntities=['APF','BLOKCVD','TEOSPE','ULKCVD','OXSE'],alarmStats=rawData&&rawData.length?buildStats(picked).stats:{},summaryTarget={APF:1,BLOKCVD:5,TEOSPE:10,ULKCVD:6,OXSE:1};let summary='<table class="calendar-alarm-summary"><tr><th>Entity</th>'+summaryEntities.map(x=>`<th>${x}</th>`).join('')+'</tr><tr><th>Target</th>'+summaryEntities.map(x=>`<td>${summaryTarget[x]}</td>`).join('')+'</tr><tr><th>Alarm Counts</th>'+summaryEntities.map(x=>{const s=alarmStats[x]&&alarmStats[x].sum?alarmStats[x].sum:({}),count=s.alarmAdder||0,alert=count>0&&Math.abs(count-summaryTarget[x])<=1;return `<td class="${alert?'summary-alert':''}">${count}</td>`}).join('')+'</tr></table>';document.getElementById('calendarAlarmSummary').innerHTML=summary;const entityFilter=document.getElementById('calendarEntityFilter')?.value||'',recipeFilter=document.getElementById('calendarRecipeFilter')?.value||'',shiftFilter=document.getElementById('calendarShiftFilter')?.value||'',year=picked.getFullYear(),month=picked.getMonth(),first=new Date(year,month,1),last=new Date(year,month+1,0),start=new Date(year,month,1-first.getDay()),days=[];for(let i=0;i<42;i++){const d=new Date(start);d.setDate(start.getDate()+i);days.push(d);}let h=`<div class="calendar-title">${year}/${String(month+1).padStart(2,'0')} 測機月曆</div><div class="calendar-grid">`;['日','一','二','三','四','五','六'].forEach(x=>h+=`<div class="calendar-weekday">${x}</div>`);days.forEach(d=>{const inMonth=d.getMonth()===month,entries=[];TEST_MACHINE_RULES.forEach(r=>{const displayEntity=getTestDisplayEntity(r),shift=getTestShift(r),parts=getTestStart(r).split('-').map(Number),anchor=new Date(parts[0],parts[1]-1,parts[2]),diff=Math.round((d-anchor)/86400000);if(!inMonth||diff<0||diff%r[7]!==0)return;if(entityFilter&&displayEntity!==entityFilter||recipeFilter&&r[1]!==recipeFilter||shiftFilter&&shift!==shiftFilter)return;const machineId=(String(r[4]).match(/^[^-]+-([^_]+)_/)||[])[1]||r[5],machine=displayEntity.charAt(0)+'-'+machineId;const shortMonitor=String(r[4]).replace(/^[^-]+-[^_]+_/,'').replace(/-PORT#$/,'');entries.push({shift,machine,text:shortMonitor});});h+=`<div class="calendar-day ${inMonth?'':'other-month'}"><div class="calendar-day-num">${d.getDate()}</div>`;entries.forEach(e=>h+=`<span class="calendar-entry ${e.shift==='夜班'?'night':''}">[${e.shift==='日班'?'日':'夜'}] ${escapeHtml(e.machine)} ${escapeHtml(e.text)}</span>`);h+='</div>';});document.getElementById('testCalendarTable').innerHTML=h+'</div>';}
 
     function initCalendarFilters(){const e=document.getElementById('calendarEntityFilter'),r=document.getElementById('calendarRecipeFilter');if(!e||!r)return;[...new Set(TEST_MACHINE_RULES.map(x=>getTestDisplayEntity(x)))].sort().forEach(x=>e.insertAdjacentHTML('beforeend',`<option>${escapeHtml(x)}</option>`));[...new Set(TEST_MACHINE_RULES.map(x=>x[1]))].sort().forEach(x=>r.insertAdjacentHTML('beforeend',`<option>${escapeHtml(x)}</option>`));[e,r,document.getElementById('calendarShiftFilter')].forEach(x=>x&&x.addEventListener('change',()=>{const i=document.getElementById('pickDate');renderTestCalendar(new Date(i.value+'T00:00:00'));}));}
 
@@ -793,6 +794,16 @@
   }
 
   // 修正版：針對兩張表的 date-head 分別設定 (避免 heads[i+7])
+  // down chart 作業區上方：把 Alarm 表的 ADDER 表格整張複製過去（表頭日期或內容更新後呼叫）
+  function dcSyncAlarmTable(){
+    const src = document.getElementById('tblAdder'), box = document.getElementById('dcAlarmSummary');
+    if(!src || !box) return;
+    const copy = src.cloneNode(true);
+    copy.removeAttribute('id');
+    box.innerHTML = '';
+    box.appendChild(copy);
+  }
+
   function setHeadersByPickedDate(picked){
     const start = startTuesdayFor(picked);
 
@@ -807,6 +818,7 @@
       if(adderHeads[i]) adderHeads[i].textContent = text;
       if(nonAdderHeads[i]) nonAdderHeads[i].textContent = text;
     }
+    dcSyncAlarmTable();
   }
 
   // ============ Weekly Target Count 設定 ============
@@ -1368,6 +1380,7 @@
     const {stats, days} = buildStats(picked);
     updateTableByStats('tblAdder', stats, days, true, picked);
     updateTableByStats('tblNonAdder', stats, days, false, picked);
+    dcSyncAlarmTable();
 
     // 直接顯示 chart detail 在圖表下方
     renderInlineChartDetails(picked);
