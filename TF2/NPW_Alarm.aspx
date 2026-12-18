@@ -1159,7 +1159,9 @@
                 'NISACVD-B01|PEOX50A':{MONITOR_NAME:'%_DAILY_{GRP}_PA_PEOX',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
                 // SACVD-B07 的 D2 / D4 PA 只有 chamber A（2026-12-15 iAUTO 查詢只有 SACVD-B07_D2_PA_A / _D4_PA_A）
                 'SACVD-B07|D2_PA':{CHAMBERS:'A'},
-                'SACVD-B07|D4_PA':{CHAMBERS:'A'}
+                'SACVD-B07|D4_PA':{CHAMBERS:'A'},
+                // SACVD-B11 的 XFER 是 DAILY3（2026-12-18 iAUTO 畫面：SACVD-B11_DAILY3_XFER），其他 SACVD 是 _DAILY_XFER
+                'SACVD-B11|XFER':{MONITOR_NAME:'%_DAILY3_XFER'}
             }
         };
         // NISA_SIN4D4C（B02/B04/B05/B09/B10/B11）的週 PA 和 FSPA 一樣是 AC / BC 兩個測項：NISACVD-B04_WEEKLY_4DC_AC_PA / _BC_PA
