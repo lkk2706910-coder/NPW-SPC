@@ -72,6 +72,17 @@ TF2/
 - 驗證：第 7 節的指令把檔名換成 `TF2/NPW_Alarm.aspx(.cs)`（4 段 script）。
 - 部署：`.aspx` / `.aspx.cs` 覆蓋到站台；工具有改時伺服器的 `iauto_worker\` 也要覆蓋（zip 由它打包），使用者再重新下載。
 
+### TF2_EQ2（ULKCVD，2026-12-18 起）
+
+`TF2_EQ2/TF2_EQ2 NPW.aspx(.cs)` 是 EQ2 section 自己的週報頁（使用者自己上傳），第四個分頁「down chart 作業區」與 iAUTO 是從 `TF2/NPW_Alarm.aspx(.cs)` 移植的：
+
+- `.aspx.cs` 的 `getchecks` / `savecheck` / `iauto*` 端點與 TF2 **逐字相同**（多一個 `IautoToolDirDefault()`：沒設 `IautoToolDir` 時先找頁面旁的 `iauto_worker`，沒有就用 `../TF2/iauto_worker`）。TF2 的 iAUTO 後端有改時，這邊要一起改。
+- `.aspx` 最後一段 `(function(){ … })()` 是作業區 + iAUTO 的前端，和 TF2 的差別只有：`PAGE=''`、`SCHEDULE`、`IAUTO_BUILTIN` / `IAUTO_EXAMPLE`、`{ALL}` 記號、port 機況的判斷式、`dcInit`。
+- `{ALL}`：一個測項包全部 chamber、名稱裡沒有 chamber 字母（`ULKCVD-B01_DAILY_DM_PA`）。延測整個測項一起延；加測只勾部分 chamber 時帶 `KEEP_CHAMBERS`，背景工具在第二頁把其他 chamber 的列 DEL 掉。
+- 排程與規則的來源是 `TF2_EQ2/ULKCVD down chart作業區.txt`（需求公版，空白公版在 `TF2/iauto_worker/iAUTO_需求公版.txt`）。
+- 佇列是 EQ2 站台自己的（預設頁面旁的 `iauto_queue\`），背景工具和 TF2 是同一份，只差設定檔的 `webUrl`。
+- 檔名有空白：前端一律用相對查詢字串 `?op=…`，不要自己組檔名。
+
 ---
 
 ## 2. `test` 分支檔案結構
