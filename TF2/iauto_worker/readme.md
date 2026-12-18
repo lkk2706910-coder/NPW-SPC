@@ -1,4 +1,4 @@
-NPW iAUTO 背景工具（個人版）2.8
+NPW iAUTO 背景工具（個人版）2.7
 ================================
 
 本文件描述目前的行為；各版本改了什麼見最後的「更新紀錄」。
@@ -154,8 +154,6 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
 
 更新紀錄
 --------
-- **2.8**：依機況挑 port 不再限定 `_XFER-PORTn`，測項名稱結尾是 `-PORTn` / `_PORTn` 都適用（ULKCVD 的 `…_WEEKLY_XFERX5-PA-PORTn`）。
-  同一份工具可以給不同站台用（TF2 CVD 的 `NPW_Alarm.aspx`、EQ2 的 `TF2_EQ2 NPW.aspx`），差別只在設定檔的 `webUrl`。
 - **2.7**：iAUTO 反應慢時文字欄位會被填壞（按鍵還沒進完就改用 SetValue，剩下的按鍵插進新值，例如關鍵字變成 `Y__DAILY_`、QUERY 查不到資料）。
   改成先等畫面值穩定最多 4 秒才退回 SetValue；按 QUERY 前再確認關鍵字，不對就重填，仍不對當暫時性失敗自動重排。「沒有資料」的訊息會附上當時的關鍵字。
 - **2.6**：啟動時佇列有排隊中的工作先問「繼續執行 / 全部取消」（`askQueuedOnStart`，網站新增 `iautocancelqueued`）。

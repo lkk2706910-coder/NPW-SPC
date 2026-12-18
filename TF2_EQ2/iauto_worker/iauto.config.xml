@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  NPW iAUTO 背景工具設定（每台使用者電腦一份，放在 NpwIautoWorker.ps1 同資料夾）
+
+  webUrl    : 網頁 TF2_EQ2 NPW.aspx 的網址（例 http://主機/TF2_EQ2/TF2_EQ2%20NPW.aspx）。2.0 起工具的所有讀寫（領工作、回報、心跳、
+              截圖、紀錄、共用資料）都經由這個網頁的 ?op=iauto… 端點，工具不碰共用資料夾，使用者不需要任何資料夾權限。
+              從網頁「下載背景工具」拿到的設定檔會自動填好；自己複製的請填瀏覽器開得了的那個網址。
+  userName  : 網頁上輸入的「使用者名字」（作業區勾選用的 npw.user）。留空 = Windows 登入帳號。
+              兩邊必須一致，工具只處理自己名字的佇列（網站有 Windows 驗證時以登入帳號為準）。
+  jobTimeoutSeconds / hungSeconds / retry / keepDays : 逾時、iAUTO 沒有回應等待秒數、暫時性失敗自動重排、舊檔保留天數（見下方各項說明）。
+              欄位填法記憶 strategy.json 與測項排程時刻 sched_cache.json 由網站放在佇列的 shared\，所有使用者共用。
+  windowTitleRegex : iAUTO 主視窗標題（Regex）。
+  menu      : 功能表路徑，用 | 分隔（Full Auto → NPW Customization 延測 / 加測）。
+  controls  : 每個表單欄位怎麼找到控制項。先用 Inspect-IautoUi.ps1 把 iAUTO 的控制項清單印出來，
+              再把 automationId 或 name 填進來。
+                by="automationId"  value=控制項 AutomationId（最穩）
+                by="name"          value=控制項 Name
+                by="labelNext"     value=畫面上的標籤文字（例如 AREA），工具會找標籤「右邊」最近的輸入框
+                by="labelBelow"    value=標籤文字，工具會找標籤「正下方」最近的輸入框（第二頁的 SCH_STARTDATE、COMMENT 這種）
+                by="radio"         值本身就是 RadioButton 的文字（NC Type）
+                by2/value2         備用找法，主要找法找不到時才用
+              type：edit / combo / radio / date / time / check / button / grid
+                    check  值 Y/N 打勾/取消；button 值 Y 才會按
+  stage     : firstPage = 只做第一頁（填欄位 + NEW）就回報完成；noSubmit = 加好 action 不送出；full = 完整流程。
+              可整體一個值，或 extend / adhoc 分開設（<stage extend="full" adhoc="noSubmit" />）。
+  newButton : 什麼時候按 NEW：afterHead = 填完 AREA/EQPTYPE/PURPOSE/Life Time/NC Type 之後再按（加測畫面是這個順序）；
+              first = 開表單就先按；none = 不按
+  actionMode: ADD ACTION 之後怎麼填。grid = 直接在 Create NC Action 表格新增一列（延測）；
+              subForm = 會開第二頁（加測備控片：ADD → EQPID / MONITOR NAME → APPLY → ScheduleTask → CONFIRM）
+  actionGrid: grid 模式用。mode="typeTab" = 點第一格後依 columns 順序用 Tab 逐格輸入；
+              mode="cells" = 以 UI Automation 逐格找 (需要 grid 支援 GridPattern)。
+  欄位值特殊寫法：{after:文字}尾巴 = 在畫面目前文字的「文字」後面插入「尾巴」（NEW MONITOR NAME 在測項名稱後加 chamber）；
+                  {append}尾巴 = 加在畫面目前文字最後面
+  subForm   : subForm 模式用。radio = 第二頁上方要選的選項（ADD）；beforeApply = 按 APPLY 前要填的欄位；
+              afterApply = 按 APPLY 後要填的欄位（依順序）；值為空的欄位一律略過。
+  result    : SUBMIT 後跳出的訊息視窗，成功判定的 Regex；waitSeconds 等待上限。
+-->
+<config>
+  <!-- 留空的話，網頁「下載背景工具」打包時會自動填成你開網頁用的網址 -->
+  <webUrl></webUrl>
+  <userName></userName>
+  <!-- 閒置時每幾秒向網頁領一次工作（心跳併在同一個請求裡）；人多時可調大，工作最多晚這麼多秒才開始 -->
+  <pollSeconds>3</pollSeconds>
+  <heartbeatSeconds>5</heartbeatSeconds>
+  <!-- 一筆工作做到 SUBMIT 之前最多幾秒；超過就清畫面、當暫時性失敗重排（0 = 不限制） -->
+  <jobTimeoutSeconds>300</jobTimeoutSeconds>
+  <!-- iAUTO 畫面沒有回應（工作管理員顯示「沒有回應」的那種卡住）時最多等幾秒：期間恢復就繼續；還是不動就把工作判失敗
+       （SUBMIT 前會自動重排一次、SUBMIT 後不重排，請到 iAUTO 確認 NC 有沒有建立）。0 = 不偵測 -->
+  <hungSeconds>30</hungSeconds>
+  <!-- 啟動時佇列裡還有排隊中的工作：true = 先列出來問「繼續執行 / 全部取消」；false = 不問、直接開始做 -->
+  <askQueuedOnStart>true</askQueuedOnStart>
+  <!-- 暫時性失敗（找不到視窗 / 按鈕、等不到畫面、逾時）自動重排：同一筆最多做 maxAttempts 次（含第一次），delaySeconds 秒後再做；
+       iAUTO 明確拒絕（Duplicate、格式錯誤、超過有效時間…）不會重試。按過 SUBMIT 之後也不會重試 -->
+  <retry maxAttempts="2" delaySeconds="60" />
+  <!-- logs\ images\ jobs\ 保留天數，閒置時自動清理（0 = 不清理） -->
+  <keepDays>30</keepDays>
+  <!-- 輸入方式：foreground = 真實滑鼠鍵盤（iAUTO 要在最前面、執行中不能動電腦）。
+       background = 實驗性，2026-12-15 的實驗確認 iAUTO 的下拉清單（EQPID 等）用視窗訊息開不出來、細項頁只能真的雙擊，
+       所以目前不能用；結論見 readme「背景輸入實驗結論」。請維持 foreground -->
+  <inputMode>foreground</inputMode>
+  <screenshotFull>false</screenshotFull>
+
+  <app>
+    <windowTitleRegex>^iAUTO User Interface</windowTitleRegex>
+    <!-- 可選：iAUTO 未開啟時自動啟動（留空則不啟動，直接回報失敗） -->
+    <exePath></exePath>
+    <menu>
+      <extend>Full Auto|NPW Customization 延測</extend>
+      <adhoc>Full Auto|NPW Customization 加測</adhoc>
+    </menu>
+    <formTitleRegex>
+      <extend>NPW CUSTOMIZATION 延測</extend>
+      <adhoc>NPW CUSTOMIZATION 加測</adhoc>
+    </formTitleRegex>
+    <!-- 做到哪一步：firstPage = 只填第一頁並按 NEW 就停；noSubmit = 連 action 都加好但不按 SUBMIT（截圖確認用）；
+         full = 完整流程（含 SUBMIT）。可以延測 / 加測分開設（也可以寫成 <stage>full</stage> 兩者相同） -->
+    <stage extend="full" adhoc="full" />
+    <!-- 什麼時候按 NEW（見上方說明）。加測：填完 AREA / EQPTYPE / PURPOSE / Life Time 後按 NEW，再按 ADD ACTION。 -->
+    <newButton extend="afterHead" adhoc="afterHead" />
+    <!-- 延測：query = 下方 Query NPW Monitor 區填 EQPID → QUERY → 選測項列 → ADD；grid = ADD ACTION 直接在表格打字；
+         加測：subForm = ADD ACTION 開第二頁 -->
+    <actionMode extend="query" adhoc="subForm" />
+
+    <controls>
+      <!-- 第一頁（依 2026-12-11 延測 / 加測畫面的 Inspect 結果，兩頁的 AutomationId 相同；by2/value2 = 主要找法找不到時的備用找法）
+           延測 NC Type：一次性延遲測機 / 時間性延遲測機 / 多次性延遲測機；加測 NC Type：一次性測機 / 多次性測機 -->
+      <control field="BTN_NEW"        by="automationId" value="cmdNew"       type="button" by2="name" value2="NEW" />
+      <control field="BTN_RESET"      by="automationId" value="cmdReset"     type="button" by2="name" value2="RESET" />
+      <control field="BTN_SUBMIT"     by="automationId" value="cmdSubmit"    type="button" by2="name" value2="SUBMIT" />
+      <control field="BTN_ADD_ACTION" by="automationId" value="cmdAddAction" type="button" by2="name" value2="ADD ACTION" />
+      <control field="START_DATE"     by="automationId" value="dpStart"      type="date"   by2="labelNext" value2="Start Date:" />
+      <control field="END_DATE"       by="automationId" value="dpEnd"        type="date"   by2="labelNext" value2="End Date:" />
+      <control field="NC_TYPE"        by="radio"        value=""             type="radio" />
+      <control field="PURPOSE"        by="automationId" value="txtPurpose"   type="edit"   by2="labelNext" value2="PURPOSE" />
+      <!-- ADHOC TYPE / AREA / EQPTYPE 是可編輯下拉，UI Automation 只露出標籤右邊的文字框 + 下拉鈕，所以用標籤找 -->
+      <control field="AREA"           by="labelNext" value="AREA"        type="combo" />
+      <control field="EQPTYPE"        by="labelNext" value="EQPTYPE"     type="combo" />
+      <!-- 第一頁加測專用 -->
+      <control field="ADHOC_TYPE"     by="labelNext"    value="ADHOC TYPE"       type="combo" />
+      <control field="OPERATION_MODE" by="automationId" value="cboOperationMode" type="combo" by2="labelNext" value2="OPERATION MODE" />
+      <!-- 延測：Create NC Action 表格（gridCreateNc 支援 GridPattern） -->
+      <control field="ACTION_GRID"    by="automationId" value="gridCreateNc"  type="grid" />
+      <!-- 延測：Query NPW Monitor 區（scope = 容器 frmQueryNpwMonitor，避免抓到表格標題的 EQPID） -->
+      <!-- probe="Y"：NEW 之後 Query 區的 EQPID 也一樣要先開清單再打字（見第二頁 EQPID 的說明） -->
+      <control field="Q_EQPID"        by="labelNext"    value="EQPID"              type="combo" scope="frmQueryNpwMonitor" probe="Y" />
+      <control field="Q_MONITOR_NAME" by="automationId" value="txtMainMonitorName" type="edit"  scope="frmQueryNpwMonitor" />
+      <control field="BTN_QUERY"      by="automationId" value="cmdQuery"           type="button" by2="name" value2="QUERY" />
+      <control field="BTN_QADD"       by="automationId" value="cmdADD"             type="button" scope="frmQueryNpwMonitor" by2="name" value2="ADD" />
+      <control field="QUERY_GRID"     by="automationId" value="sprNCQueryList"     type="grid" />
+      <!-- 加測第二頁（2026-12-14 Inspect：AutomationId 為主、標籤為備用；EQPID / CHILD EQPID / MONITOR NAME 三個下拉沒有 Id，只能用標籤） -->
+      <control field="BTN_APPLY"        by="automationId" value="cmdApply"          type="button" by2="name" value2="APPLY" />
+      <control field="BTN_CONFIRM"      by="automationId" value="cmdConfirm"        type="button" by2="name" value2="CONFIRM" />
+      <control field="BTN_SF_CANCEL"    by="automationId" value="cmdCancel"         type="button" by2="name" value2="CANCEL" />
+      <!-- probe="Y"：這三個下拉要先把清單打開再打字，打的字才會留住（直接打字 + Tab 一離開焦點就被清掉）；
+           清單 UIA 看不到、不知道開著沒，所以「點下拉鈕再打字」和「直接打字」交替試，Tab 之後留住才算完成
+           （subForm 的 probeSeconds 是上限，之後改用打字 + 方向鍵選項目） -->
+      <control field="EQPID"            by="labelNext"    value="EQPID"             type="combo" probe="Y" />
+      <control field="CHILD_EQPID"      by="labelNext"    value="CHILD EQPID"       type="combo" probe="Y" />
+      <control field="MONITOR_NAME"     by="labelNext"    value="MONITOR NAME"      type="combo" probe="Y" />
+      <control field="CHECK_EQP_STATUS" by="automationId" value="chkCheckEqpStatus" type="check" by2="labelNext" value2="CHECK EQP STATUS" />
+      <control field="SCH_MODIFY"       by="automationId" value="cboSchModify"      type="combo" by2="labelNext" value2="SCH_MODIFY" />
+      <control field="SCH_TYPE"         by="automationId" value="cboSchType"        type="combo" by2="labelNext" value2="SCH_TYPE" />
+      <control field="SCH_INTERVAL"     by="automationId" value="cboSchInterval"    type="combo" by2="labelNext" value2="SCH_INTERVAL" />
+      <control field="SCH_SUBITEM"      by="automationId" value="txtSchSubItem"     type="edit"  by2="labelNext" value2="SCH_SUBITEM" />
+      <control field="SCH_STARTDATE"    by="automationId" value="dpSchStart"        type="date"  by2="labelBelow" value2="SCH_STARTDATE" />
+      <control field="SCH_STARTTIME"    by="labelBelow"   value="SCH_STARTTIME"     type="time" />
+      <control field="SAME_AS_NEXTRUN"  by="automationId" value="cmdSamewithStart"  type="button" by2="name" value2="起始時間與NextRunTime相同" />
+      <control field="NEW_MONITOR_NAME" by="automationId" value="txtNewMonitorName" type="edit"  by2="labelBelow" value2="NEW MONITOR NAME" />
+      <control field="COMMENT"          by="automationId" value="txtComment"        type="edit"  by2="labelBelow" value2="COMMENT" />
+      <!-- 第二頁右側 NPW MONITOR NAME INFO 的「Monitor Grace Period (mins)」下拉（沒有 Id，用標籤找）；CONFIRM 被擋時由 confirmFix 改值 -->
+      <control field="MONITOR_GRACE_PERIOD" by="labelNext" value="Monitor Grace Period (mins)" type="combo" />
+      <!-- 第二頁 APPLY 之後右側「NPW MONITOR ITEM INFO」表格（GridNPWMonitorItemInfo：第 0 欄是隱藏的 SYSID、第 1 欄 REMOVE 勾選框、SUBEQPID 在第 21 欄）
+           與它的 DEL 按鈕（cmdNewDel）。automationId 找不到時改用標題含 SUBEQPID + REMOVE 的表格 / 名稱 DEL 的按鈕。
+           只在網頁送 KEEP_CHAMBERS（組合測項只留部分 chamber）時用到 -->
+      <control field="ITEM_GRID"        by="automationId" value="GridNPWMonitorItemInfo" type="grid" />
+      <control field="BTN_ITEM_DEL"     by="automationId" value="cmdNewDel"              type="button" by2="name" value2="DEL" />
+    </controls>
+
+    <actionGrid mode="cells">
+      <extend>EQPID,SUBEQPID,ISBYEQP,MONITOR_NAME,COMMENT,SCH_STARTDATE,SCH_STARTTIME</extend>
+      <adhoc>EQPID,SUBEQPID,MONITOR_NAME,NEW_MONITOR_NAME,COMMENT,SCH_STARTDATE,SCH_STARTTIME</adhoc>
+    </actionGrid>
+
+    <!-- 延測 query 模式：matchColumn = 結果表格裡用來比對網頁測項（MONITOR_NAME）的欄位標題；
+         selectIfSingle = 比對不到但只有一列時直接選；
+         fillMonitorName = QUERY 前 Query 區的 MONITOR NAME（關鍵字篩選）要填什麼：keyword = 從規則取共同字串（例如 _DAILY_NOSCRB_PA_），
+         結果少、找得快；true = 原樣填規則；false = 不填（每次都會先清掉上一筆留下的關鍵字） -->
+    <query matchColumn="MONITOR NAME" selectIfSingle="true" fillMonitorName="keyword" waitSeconds="20" />
+
+    <!-- 加測第二頁流程：ADD → beforeApply 欄位 → APPLY（等 applyWaitMs 讓右半邊載入）→ afterApply 欄位 → CONFIRM -->
+    <subForm radio="ADD"
+             beforeApply="EQPID,CHILD_EQPID,MONITOR_NAME,CHECK_EQP_STATUS"
+             afterApply="MONITOR_GRACE_PERIOD,SCH_MODIFY,SCH_TYPE,SCH_INTERVAL,SCH_SUBITEM,SCH_STARTDATE,SCH_STARTTIME,SAME_AS_NEXTRUN,NEW_MONITOR_NAME,COMMENT"
+             applyWaitMs="1500" waitSeconds="15" probeSeconds="45"
+             lifeTimeErrorRegex="超過NC單有效時間">
+      <!-- APPLY 之後固定要填的值（網頁有送同名欄位時以網頁為準）：Monitor Grace Period (mins) 一律 120 -->
+      <set field="MONITOR_GRACE_PERIOD" value="120" />
+      <!-- CONFIRM 被 iAUTO 擋下、訊息符合 regex 時：把 field 改成 value 再 CONFIRM 一次（每個 fix 只做一次）；上面固定設了 120，這是保險 -->
+      <confirmFix regex="Monitor Grace Period" field="MONITOR_GRACE_PERIOD" value="120" />
+    </subForm>
+    <!-- lifeTimeErrorRegex：第二頁 CONFIRM 後 iAUTO 跳出符合這個字樣的錯誤（超過NC單有效時間,設定Schedule Task無效!）時，
+         工具會按 OK → 第二頁 CANCEL → 第一頁 RESET（YES）→ 把 Life Time 改成網頁給的備用日期（排程日前一天 ~ 排程日）再整個重做一次 -->
+    <!-- NPW MONITOR ITEM INFO 表格：subEqpColumn = 看 chamber 的欄位標題（NISACVD-B03A → A）；removeColumn = 要打勾的欄位標題；
+         waitSeconds = APPLY 後等表格出現 / DEL 後等列數變少的上限 -->
+    <!-- nameColumn：網頁送 REMOVE_ITEMS（延測細項頁 REMOVE 打勾後 CONFIRM）/ DEL_ITEMS（加測第二頁 REMOVE 打勾後 DEL）時，比對 MONITOR ITEM 名稱的欄位標題
+         （例如 USG50 的 PARTICLE / THICKNESS）-->
+    <itemGrid subEqpColumn="SUBEQPID" removeColumn="REMOVE" nameColumn="MONITOR ITEM NAME" waitSeconds="10" />
+
+    <result titleRegex="DIALOGUE|Dialog|訊息|Message|提示|警告|Warning|Confirm|確認" successRegex="成功|Success|SUCCESS|OK|完成" failRegex="失敗|Fail|FAIL|Error|錯誤" waitSeconds="30" closeButtonNames="確定,OK,YES,是" />
+  </app>
+</config>

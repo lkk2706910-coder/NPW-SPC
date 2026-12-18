@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.8'
+$ToolVersion = '2.7'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -2152,7 +2152,7 @@ function Get-PortStates([string]$eqp) {
 }
 function Select-AdhocPort([string]$eqp, [string]$mon) {
     # 回傳 @{ Name = 實際要用的 MONITOR NAME; Note = 寫進結果的說明 }
-    $m = [regex]::Match($mon, '^(.*[-_]PORT)(\d+)$', 'IgnoreCase')   # NISACVD …_DAILY_XFER-PORT1、ULKCVD …_WEEKLY_XFERX5-PA-PORT1
+    $m = [regex]::Match($mon, '^(.*_XFER-PORT)(\d+)$', 'IgnoreCase')
     if (-not $m.Success) { return @{ Name = $mon; Note = '' } }
     $cur = [int]$m.Groups[2].Value
     $states = $null
@@ -2251,7 +2251,7 @@ function Run-Job($claim) {
     if ($action -eq 'adhoc' -and -not $DryRun) {
         foreach ($a in $acts) {
             $mon0 = [string]$a['MONITOR_NAME']
-            if ($mon0 -notmatch '[-_]PORT\d+$') { continue }
+            if ($mon0 -notmatch '_XFER-PORT\d+$') { continue }
             Update-Job $id 'running' '讀取 port 機況（EQ status）' ''
             $sel = Select-AdhocPort ([string]$a['EQPID']) $mon0
             $script:PortNote = [string]$sel.Note

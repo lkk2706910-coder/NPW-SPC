@@ -54,7 +54,7 @@ public partial class TF2_EQ2_NPW : Page
             Response.End();
             return;
         }
-        // ----- down chart work area + iAUTO (ported from TF2/NPW_Alarm.aspx.cs; keep the two in sync) -----
+        // ----- down chart work area + iAUTO (EQ2 own copy; the tool lives in TF2_EQ2/iauto_worker) -----
         if (string.Equals(opStr, "getchecks", StringComparison.OrdinalIgnoreCase))
         {
             Response.ContentType = "application/json; charset=utf-8";
@@ -359,7 +359,7 @@ WHERE (EQPID LIKE 'APF-%' OR EQPID LIKE 'BLOKCVD-%' OR EQPID LIKE 'TEOSPE-%' OR 
         try
         {
             string dir = ConfigurationManager.AppSettings["IautoToolDir"];
-            if (string.IsNullOrWhiteSpace(dir)) dir = IautoToolDirDefault(); else dir = dir.Trim();
+            if (string.IsNullOrWhiteSpace(dir)) dir = Server.MapPath("iauto_worker"); else dir = dir.Trim();
             string f = Path.Combine(dir, "NpwIautoWorker.ps1");
             if (!File.Exists(f)) return "";
             DateTime w = File.GetLastWriteTimeUtc(f);
@@ -369,16 +369,6 @@ WHERE (EQPID LIKE 'APF-%' OR EQPID LIKE 'BLOKCVD-%' OR EQPID LIKE 'TEOSPE-%' OR 
             return _iautoToolVer;
         }
         catch { return ""; }
-    }
-
-    // Tool folder when IautoToolDir is not configured: iauto_worker next to this page, else the TF2 site's copy
-    // (the worker is the same tool for every section).
-    private string IautoToolDirDefault()
-    {
-        string local = Server.MapPath("iauto_worker");
-        if (Directory.Exists(local)) return local;
-        try { string tf2 = Server.MapPath("../TF2/iauto_worker"); if (Directory.Exists(tf2)) return tf2; } catch { }
-        return local;
     }
 
     private string IautoQueueRoot()
@@ -894,7 +884,7 @@ WHERE (EQPID LIKE 'APF-%' OR EQPID LIKE 'BLOKCVD-%' OR EQPID LIKE 'TEOSPE-%' OR 
     private void HandleIautoTool()
     {
         string dir = ConfigurationManager.AppSettings["IautoToolDir"];
-        if (string.IsNullOrWhiteSpace(dir)) dir = IautoToolDirDefault(); else dir = dir.Trim();
+        if (string.IsNullOrWhiteSpace(dir)) dir = Server.MapPath("iauto_worker"); else dir = dir.Trim();
         var found = new List<string>();
         foreach (string f in IautoToolFiles) { string p = Path.Combine(dir, f); if (File.Exists(p)) found.Add(p); }
         if (found.Count == 0)
