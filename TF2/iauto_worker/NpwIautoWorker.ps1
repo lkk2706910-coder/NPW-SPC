@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.6'
+$ToolVersion = '2.7'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -1018,7 +1018,14 @@ function Set-EditValue($el, [string]$value) {
     Send-Keys('^a'); Start-Sleep -Milliseconds 80
     Send-Text $value
     Send-Keys('{TAB}'); Start-Sleep -Milliseconds 300
-    $now = [string](Get-ElementValue $el)
+    # iAUTO 忙的時候按鍵會慢慢才進欄位：太早讀回會只看到前幾個字（例如「_DA」），這時改用 SetValue 的話，
+    # 還沒處理完的按鍵之後會插進新值裡（「Y__DAILY_」）。所以先等畫面值對了、或停止變化 1 秒以上，最多等 4 秒
+    $now = [string](Get-ElementValue $el); $same = 0
+    for ($w = 0; $w -lt 20 -and $now.Trim() -ne $value.Trim() -and $same -lt 5; $w++) {
+        Start-Sleep -Milliseconds 200
+        $n2 = [string](Get-ElementValue $el)
+        if ($n2 -eq $now) { $same++ } else { $same = 0; $now = $n2 }
+    }
     if ($now.Trim() -eq $value.Trim()) { return }
     Log "  鍵盤輸入後畫面值是「$now」，改用 SetValue 寫入再 Tab 離開" 'Yellow'
     $p = $null
@@ -1609,6 +1616,16 @@ function Fill-QueryAdd($scope, $a) {
         $cur = [string](Get-ElementValue $qm)
         if ($kw) {
             if ($cur.Trim() -eq $kw) { Log "Query MONITOR NAME 關鍵字已是「$kw」" } else { Log "Query MONITOR NAME 關鍵字 = 「$kw」（由規則 $mon 取出）"; Set-EditValue $qm $kw }
+            # 按 QUERY 前確認關鍵字真的填對：填錯會查不到資料，卻被當成「沒有資料」；不對就再填一次，還是不對當暫時性失敗（會自動重排）
+            $chk = ([string](Get-ElementValue $qm)).Trim()
+            if ($chk -ne $kw) {
+                Log "  Query MONITOR NAME 畫面值是「$chk」（應為「$kw」），重填一次" 'Yellow'
+                Start-Sleep -Milliseconds 1000
+                Set-EditValue $qm $kw
+                Start-Sleep -Milliseconds 500
+                $chk = ([string](Get-ElementValue $qm)).Trim()
+                if ($chk -ne $kw) { throw "無法用鍵盤填入 Query MONITOR NAME 關鍵字（畫面值「$chk」，應為「$kw」）" }
+            }
         } elseif ($cur.Trim()) {
             Log "清掉 Query MONITOR NAME 的舊值「$cur」"
             Click-At $qm; Start-Sleep -Milliseconds 150; Send-Keys('^a'); Send-Keys('{DEL}'); Send-Keys('{TAB}'); Start-Sleep -Milliseconds 300
@@ -1620,7 +1637,10 @@ function Fill-QueryAdd($scope, $a) {
     $dlg = Wait-ResultDialog $scope 1
     if (-not $dlg.None) { Log "QUERY 後訊息：$($dlg.Message)"; if (-not $dlg.Ok) { throw "QUERY 失敗：$($dlg.Message)" } }
     $n = Wait-GridRows $resGrid 1 $wait
-    if ($n -le 0) { throw "QUERY 之後結果表格沒有資料（EQPID=$eqp）" }
+    if ($n -le 0) {
+        $kwNow = ''; if ($qm) { try { $kwNow = ([string](Get-ElementValue $qm)).Trim() } catch { } }
+        throw ("QUERY 之後結果表格沒有資料（EQPID=$eqp" + $(if ($kwNow) { "，MONITOR NAME 關鍵字「$kwNow」" } else { '' }) + "）。若該測項前一次的延測還沒結束，iAUTO 不會列出下一次，請到 iAUTO 確認")
+    }
     $headers = Get-GridHeaders $resGrid
     $rows = Get-GridRows $resGrid
     $col = -1
