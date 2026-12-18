@@ -2729,7 +2729,7 @@
                 const upd=()=>{
                     if(hasCh)_iautoCtx.chambers=Array.from(fieldsBox.querySelectorAll('#iautoChambers input[data-ch]:checked')).map(i=>i.getAttribute('data-ch'));
                     const chs=_iautoCtx.chambers||[];
-                    const exRule=hasCh?(iautoPlan(monRule,chs,groups,null).map(x=>x.name).join(';')||'（沒有勾選 chamber）'):(monRule||'（未設定：只有一列時自動選）');
+                    const exRule=hasCh?(iautoPlan(monRule,chs,groups,null).map(x=>x.name+(x.keep?('（只留 '+x.keep.split('').join('/')+'）'):'')).join(';')||'（沒有勾選 chamber）'):(monRule||'（未設定：只有一列時自動選）');
                     let adNames;
                     if(hasCh){adNames=iautoPlan(A.act.MONITOR_NAME,chs,groups,_iautoCtx.machine).map(x=>x.name+(x.keep?('（只留 '+x.keep.split('').join('/')+'）'):'')).join(' / ')||'（沒有勾選 chamber）';}
                     else{const full=String(A.act.MONITOR_NAME||'').replace(/^%/,_iautoCtx.machine);const sfxN=iautoSfx(A.g('NEW_MONITOR_SUFFIX_NOCH'),'',_iautoCtx.date);adNames=(/[%*]/.test(full)?(full+'（PORT 依延測實際選到的項目；DOWN 的 port 改用 FREE 的）'):full)+(sfxN?('、NEW MONITOR NAME 測項後加 '+sfxN):'');}
@@ -2767,9 +2767,10 @@
             fieldsBox.innerHTML=html;
             // Chamber：MONITOR NAME 規則含 {CH} 時可以勾選要延測的 chamber（預設全選）
             const monRule=actVal('MONITOR_NAME');
-            // 延測只能延整列：有 GROUPS（DAILY_PA 的 AB / C）時延測顯示組合勾選；加測仍顯示單一 chamber
+            // {GRP}（名稱裡有組合字母）延測只能延整列 → 顯示組合勾選；{ALL}（一個測項包全部 chamber）延測可以只勾部分 chamber：
+            // ADD 後開細項頁把其他 chamber 的列 REMOVE 打勾再 CONFIRM（KEEP_CHAMBERS）。加測一律顯示單一 chamber
             const grpAll=iautoGroups(g);
-            const chAll=(action==='extend'&&grpAll.length&&/\{GRP\}|\{ALL\}/.test(monRule))?grpAll:String(g('CHAMBERS')||'A,B,C').split(',').map(s=>s.trim()).filter(Boolean);
+            const chAll=(action==='extend'&&grpAll.length&&/\{GRP\}/.test(monRule))?grpAll:String(g('CHAMBERS')||'A,B,C').split(',').map(s=>s.trim()).filter(Boolean);
             if(!_iautoCtx.chambers||_iautoCtx.chambersFor!==action){_iautoCtx.chambers=chAll.slice();_iautoCtx.chambersFor=action;}
             const hasCh=iautoHasCh(monRule);
             if(hasCh){
@@ -2782,7 +2783,7 @@
                         const noChild=(g('CHILD_EQPID')==='-'),sfx=String(g('NEW_MONITOR_SUFFIX')||'');const sfxShow=iautoSfx(sfx,'{CH}',_iautoCtx.date);
                         const delI=String(g('ADHOC_DEL_ITEMS')||'');
                         r.textContent='→ 每張 NC：'+(names.join(' / ')||'（沒有勾選 chamber）')+'（CHILD EQPID '+(noChild?'不填':'= 機台+chamber')+'、NEW MONITOR NAME '+(sfx?('測項後加 '+sfxShow.split('{CH}').join('chamber')):'不改')+'、COMMENT = '+(g('COMMENT')||'')+(delI?('、第二頁 DEL 掉 MONITOR ITEM '+delI):'')+'）';}
-                    else{const rmv=String(g('EXTEND_REMOVE_ITEMS')||'');r.textContent='→ '+(iautoPlan(monRule,_iautoCtx.chambers,groups,null).map(x=>x.name).join(';')||'（沒有勾選 chamber）')+(rmv?('（ADD 後開細項頁 REMOVE '+rmv+' 再 CONFIRM）'):'');}};
+                    else{const rmv=String(g('EXTEND_REMOVE_ITEMS')||'');r.textContent='→ '+(iautoPlan(monRule,_iautoCtx.chambers,groups,null).map(x=>x.name+(x.keep?('（只留 '+x.keep.split('').join('/')+'：ADD 後開細項頁把其他 chamber 的列 REMOVE 再 CONFIRM）'):'')).join(';')||'（沒有勾選 chamber）')+(rmv?('（ADD 後開細項頁 REMOVE '+rmv+' 再 CONFIRM）'):'');}};
                 fieldsBox.querySelectorAll('#iautoChambers input[data-ch]').forEach(i=>i.addEventListener('change',upd));upd();
             }
             // 欄位固定（延測 / 加測都一樣），預設只顯示摘要；要改例外再展開
@@ -2899,7 +2900,11 @@
             if(hasCh&&!chs.length)return {error:'請至少勾選一個 chamber'};
             if(action==='extend'){
                 // 延測：{CH} → 勾選的 chamber 展開成多個規則（以 ; 分隔），Query 之後逐列 ADD
-                if(hasCh)act.MONITOR_NAME=iautoPlan(act.MONITOR_NAME,chs,groups,null).map(x=>x.name).join(';');
+                if(hasCh){const ep=iautoPlan(act.MONITOR_NAME,chs,groups,null);
+                    if(!ep.length)return {error:'勾選的 chamber 沒有對應的測項'};
+                    act.MONITOR_NAME=ep.map(x=>x.name).join(';');
+                    // {ALL} 測項只勾部分 chamber：背景工具 ADD 後開細項頁，把其他 chamber 的 MONITOR ITEM 列 REMOVE 打勾再 CONFIRM
+                    if(ep.length===1&&ep[0].keep)act.KEEP_CHAMBERS=ep[0].keep;}
                 // EXTEND_REMOVE_ITEMS（USG50 的 PARTICLE）：ADD 後雙擊該列開細項頁，把這些 MONITOR ITEM 的 REMOVE 打勾再 CONFIRM
                 const rmv=String(gl('EXTEND_REMOVE_ITEMS')||'');if(rmv&&!act.REMOVE_ITEMS)act.REMOVE_ITEMS=rmv;
             }else{

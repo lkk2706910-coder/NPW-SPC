@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.11'   # EQ2（ULKCVD）版，從 TF2 CVD 版 2.7 分出來，之後各自編號
+$ToolVersion = '2.12'   # EQ2（ULKCVD）版，從 TF2 CVD 版 2.7 分出來，之後各自編號
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -1758,7 +1758,8 @@ function Fill-QueryAdd($scope, $a) {
                 $done = $true; $added++
                 if ($last) { Log ("  已加入 → Create NC Action 第 " + ($last.Index + 1) + " 列：" + $lastText) }
                 # REMOVE_ITEMS（例如 USG50 延測要把 PARTICLE 拿掉）：雙擊這一列開細項頁，把那些 MONITOR ITEM 的 REMOVE 打勾後 CONFIRM
-                if ($last -and [string]$a['REMOVE_ITEMS']) { Edit-ActionRowItems $scope $tgtGrid $last 0 $key ([string]$a['REMOVE_ITEMS']) }
+                # KEEP_CHAMBERS（一個測項包全部 chamber、只延其中幾個）：同一個細項頁，把其他 chamber 的列 REMOVE 打勾
+                if ($last -and ([string]$a['REMOVE_ITEMS'] -or [string]$a['KEEP_CHAMBERS'])) { Edit-ActionRowItems $scope $tgtGrid $last 0 $key ([string]$a['REMOVE_ITEMS']) $a }
                 continue
             }
             # 列數沒變：先看是不是其實已經在表格裡
@@ -1863,7 +1864,7 @@ function Tick-RemoveCell($cell) {
     return $null
 }
 # KEEP_CHAMBERS（例如 'A'）：APPLY 之後把 NPW MONITOR ITEM INFO 表格裡 chamber 不在名單的列 REMOVE 打勾 → DEL，再核對剩下的列
-function Remove-UnwantedItems($scope, $a) {
+function Remove-UnwantedItems($scope, $a, [string]$mode = 'del') {
     $keep = ([string]$a['KEEP_CHAMBERS']).Trim().ToUpper()
     if (-not $keep) { return }
     $keepList = @($keep.ToCharArray() | ForEach-Object { [string]$_ })
@@ -1872,7 +1873,7 @@ function Remove-UnwantedItems($scope, $a) {
     $subCol = $(if ($ig -and $ig.subEqpColumn) { [string]$ig.subEqpColumn } else { 'SUBEQPID' })
     $rmCol = $(if ($ig -and $ig.removeColumn) { [string]$ig.removeColumn } else { 'REMOVE' })
     $waitSec = $(if ($ig -and $ig.waitSeconds) { [int]$ig.waitSeconds } else { 10 })
-    Log ("只保留 chamber " + ($keepList -join '/') + "：在 NPW MONITOR ITEM INFO 把其他 chamber 的列 DEL 掉")
+    Log ("只保留 chamber " + ($keepList -join '/') + "：在 NPW MONITOR ITEM INFO 把其他 chamber 的列" + $(if ($mode -eq 'tick') { ' REMOVE 打勾（延測細項頁，不按 DEL）' } else { ' DEL 掉' }))
     $grid = $null
     $until = (Get-Date).AddSeconds($waitSec)
     while (-not $grid -and (Get-Date) -lt $until) { $grid = Find-ItemGrid $scope; if (-not $grid) { Start-Sleep -Milliseconds 500 } }
@@ -1920,8 +1921,8 @@ function Remove-UnwantedItems($scope, $a) {
     if ($drop.Count -eq 0) { Log '沒有要移除的列' 'Yellow'; return }
     if ($stay.Count -eq 0) { throw "表格裡沒有任何 chamber $keep 的列（全部都會被移除），停止；請確認測項名稱 / SUBEQPID" }
     if ($DryRun) { Log ("[DryRun] 會移除 " + $drop.Count + " 列：" + (($drop | ForEach-Object { $_.Cells[$si] }) -join ' / ')) 'Yellow'; return }
-    $del = Find-ItemDelButton $scope
-    if (-not $del) { throw '找不到 NPW MONITOR ITEM INFO 的 DEL 按鈕' }
+    $del = $null
+    if ($mode -ne 'tick') { $del = Find-ItemDelButton $scope; if (-not $del) { throw '找不到 NPW MONITOR ITEM INFO 的 DEL 按鈕' } }
     $gp = Get-GridPattern $grid
     foreach ($r in $drop) {
         $cell = $null
@@ -1929,8 +1930,9 @@ function Remove-UnwantedItems($scope, $a) {
         if (-not $cell) { $cell = $r.First }
         $ok = Tick-RemoveCell $cell
         $msg = "  REMOVE 第 " + ($r.Index + 1) + " 列（" + $r.Cells[$si] + "）"
-        if ($ok -eq $true) { Log ($msg + ' 已勾') } elseif ($ok -eq $false) { throw ($msg + ' 勾不起來（REMOVE 格不在畫面上或不接受點選）') } else { Log ($msg + ' 已點，讀不到勾選狀態，DEL 後核對列數') 'Yellow' }
+        if ($ok -eq $true) { Log ($msg + ' 已勾') } elseif ($ok -eq $false) { throw ($msg + ' 勾不起來（REMOVE 格不在畫面上或不接受點選）') } else { Log ($msg + ' 已點，讀不到勾選狀態' + $(if ($mode -eq 'tick') { '' } else { '，DEL 後核對列數' })) 'Yellow' }
     }
+    if ($mode -eq 'tick') { Log ("  已把 " + $drop.Count + " 列 REMOVE 打勾，留下 " + $stay.Count + " 列（由 CONFIRM 生效）"); return }   # 延測細項頁：只打勾，呼叫端按 CONFIRM
     $before = $rows.Count
     Log "DEL（目前 $before 列，預計移除 $($drop.Count) 列）"
     Invoke-Element $del
@@ -2030,7 +2032,7 @@ function Remove-ItemsByName($scope, [string]$names, [string]$mode) {
     if ($bad.Count -gt 0) { throw ("DEL 之後仍有該移除的列：" + ($bad -join ' / ') + "，停止；請在 iAUTO 取消這一頁並把畫面截圖給我") }
 }
 # 延測：在 Create NC Action 表格雙擊剛加入的那一列開細項頁（和加測第二頁同一個畫面），把 REMOVE_ITEMS 的 MONITOR ITEM 列 REMOVE 打勾，再 CONFIRM 回第一頁
-function Edit-ActionRowItems($scope, $grid, $row, [int]$col, [string]$key, [string]$names) {
+function Edit-ActionRowItems($scope, $grid, $row, [int]$col, [string]$key, [string]$names, $a = $null) {
     $wait = [int]$App.subForm.waitSeconds; if ($wait -le 0) { $wait = 15 }
     Log "雙擊 Create NC Action 第 $($row.Index + 1) 列（$key）開細項頁"
     $opened = $false
@@ -2048,7 +2050,8 @@ function Edit-ActionRowItems($scope, $grid, $row, [int]$col, [string]$key, [stri
     if (-not $opened) { throw '雙擊 Create NC Action 的列之後沒有開出細項頁（找不到 CONFIRM 按鈕）' }
     Log '細項頁已開啟'
     try {
-        Remove-ItemsByName $scope $names 'tick'
+        if ($names) { Remove-ItemsByName $scope $names 'tick' }
+        if ($a -and [string]$a['KEEP_CHAMBERS']) { Remove-UnwantedItems $scope $a 'tick' }
         $confirm = Find-Control $scope 'BTN_CONFIRM'
         if (-not $confirm) { throw '找不到細項頁 CONFIRM 按鈕' }
         Check-Cancel
