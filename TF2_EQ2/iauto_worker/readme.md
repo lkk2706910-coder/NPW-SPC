@@ -1,4 +1,4 @@
-NPW iAUTO 背景工具（EQ2 / ULKCVD 版）2.9
+NPW iAUTO 背景工具（EQ2 / ULKCVD 版）2.10
 ========================================
 
 這份是 **EQ2 站台（`TF2_EQ2 NPW.aspx`）專用**的背景工具，和 TF2 CVD 站台（`TF2/iauto_worker`）的工具是各自獨立的兩份：
@@ -152,6 +152,7 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
 
 更新紀錄
 --------
+- **2.10**：測試階段（noSubmit）的延測結果也帶「延測項目：…」，同一格接著的 XFER 加測才取得到 PORT（原本失敗：已完成，但結果裡沒有「延測項目」）。
 - **2.9**：加測第二頁 APPLY 之後把「Extra Grace Period」清成空白（測項帶出來的 180 不在下拉清單，CONFIRM 會被擋：`Extra Grace Period=180,設定必須為下拉資料!!`）。
   設定檔新增欄位 `EXTRA_GRACE_PERIOD` 與值的寫法 `{clear}`（刪掉欄位裡的值）；CONFIRM 仍被同一個訊息擋下時會再清一次重按。
 - **2.8（EQ2 版第一版）**：從 TF2 CVD 版 2.7 分出來。依機況挑 port 改成測項名稱結尾是 `-PORTn` / `_PORTn` 都適用（ULKCVD 的 `…_WEEKLY_XFERX5-PA-PORTn`）。以下是分出來之前的紀錄。

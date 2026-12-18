@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.9'   # EQ2（ULKCVD）版，從 TF2 CVD 版 2.7 分出來，之後各自編號
+$ToolVersion = '2.10'   # EQ2（ULKCVD）版，從 TF2 CVD 版 2.7 分出來，之後各自編號
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -2532,7 +2532,10 @@ function Run-Job($claim) {
         Start-Sleep -Milliseconds 500
         Save-Screenshot $win $shot
         Log '階段 noSubmit：已加入 action，停在這裡（未 SUBMIT）' 'Yellow'
-        return @{ Ok = $true; Message = '階段 noSubmit：已填表並加入 action（未 SUBMIT），請看截圖確認 Create NC Action 的列' }
+        # 測試階段也要帶「延測項目」：同一格的加測（XFER 的 PORT 跟延測走）要從這裡取實際名稱
+        $msg0 = '階段 noSubmit：已填表並加入 action（未 SUBMIT），請看截圖確認 Create NC Action 的列'
+        if ($script:PickedNames -and $script:PickedNames.Count -gt 0) { $msg0 = $msg0 + '　延測項目：' + ($script:PickedNames -join ' / ') }
+        return @{ Ok = $true; Message = $msg0 }
     }
 
     Check-Cancel
