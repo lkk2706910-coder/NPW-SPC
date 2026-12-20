@@ -365,6 +365,14 @@
         .iauto-hung { color: #b91c1c; font-weight: 700; }
         .iauto-old { color: #b91c1c; font-size: 11px; font-weight: 700; }
         .iauto-namewarn { color: #b91c1c; margin-top: 3px; }
+        .iauto-toasts { position: fixed; right: 16px; bottom: 16px; z-index: 5000; display: flex; flex-direction: column; gap: 8px; width: 300px; max-width: calc(100vw - 32px); }
+        .iauto-toast { background: #fff; color: #111; border: 1px solid #999; border-left: 6px solid #16a34a; border-radius: 6px; padding: 8px 10px; font-size: 13px; line-height: 1.5; box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer; overflow-wrap: anywhere; }
+        .iauto-toast.fail { border-left-color: #dc2626; }
+        .iauto-toast-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; }
+        .iauto-toast.ok .iauto-toast-head { color: #15803d; }
+        .iauto-toast.fail .iauto-toast-head { color: #b91c1c; }
+        .iauto-toast-x { border: 0; background: none; font-size: 18px; line-height: 1; cursor: pointer; color: #666; padding: 0 2px; }
+        .iauto-toast-msg { color: #444; font-size: 12px; }
         #dcPage .npw-week-hint{color:#0f4aa8;font-weight:700;}
         #dcPage{max-width:none;padding:0 12px;}
   </style>
@@ -2479,6 +2487,38 @@
         const iautoOwnerOf=id=>{const j=_iautoJobList.find(x=>x.id===id);return j?iautoOwner(j):'';};
         let _iautoJobList=[];        // 伺服器回的全部工作（含同一格重送過的舊筆），排程工作窗格用
         let _iautoPoll=null;
+        // 執行完畢提示：自己送出的工作從 排隊 / 執行中 變成 完成 / 失敗 時，在頁面右下角跳一張小卡片（點卡片看紀錄與截圖）。
+        // 完成的 8 秒後自動消失，失敗的留著等手動關；第一次載入只記狀態、不提示（不然一開頁就把舊工作全跳一次）
+        let _iautoSeen=null;
+        function iautoNotifyDone(){
+            const now={};_iautoJobList.forEach(j=>{if(j&&j.id)now[j.id]=j.state;});
+            const prev=_iautoSeen;_iautoSeen=now;if(!prev)return;
+            _iautoJobList.forEach(j=>{
+                if(!j||!j.id||!iautoMine(j))return;
+                const was=prev[j.id];if(was!=='queued'&&was!=='running')return;
+                if(j.state==='completed'||j.state==='failed')iautoToast(j);
+            });
+        }
+        function iautoToast(j){
+            let box=document.getElementById('iautoToasts');
+            if(!box){box=document.createElement('div');box.id='iautoToasts';box.className='iauto-toasts';document.body.appendChild(box);}
+            const ok=j.state==='completed';
+            const sub=String(j.item||'').split('#');
+            const t=document.createElement('div');t.className='iauto-toast '+(ok?'ok':'fail');
+            const head=document.createElement('div');head.className='iauto-toast-head';
+            head.textContent=(j.action==='extend'?'延測':'加測')+(ok?' 完成':' 失敗');
+            const x=document.createElement('button');x.type='button';x.className='iauto-toast-x';x.textContent='×';x.title='關閉';
+            x.addEventListener('click',e=>{e.stopPropagation();t.remove();});head.appendChild(x);
+            const l1=document.createElement('div');l1.textContent=(j.machine||'')+' / '+sub[0]+(sub[1]?('（'+sub[1]+'）'):'')+' / '+(j.date||'');
+            t.appendChild(head);t.appendChild(l1);
+            const msg=ok?'':iautoT(j.error||j.phase||'');
+            if(msg){const l2=document.createElement('div');l2.className='iauto-toast-msg';l2.textContent=msg.length>120?(msg.slice(0,120)+'…'):msg;t.appendChild(l2);}
+            t.title='點一下看紀錄與截圖';
+            t.addEventListener('click',()=>{try{iautoOpenJob(j.id);}catch(e){}t.remove();});
+            box.appendChild(t);
+            while(box.children.length>6)box.removeChild(box.firstChild);
+            if(ok)setTimeout(()=>t.remove(),8000);
+        }
         // ---- 排程工作窗格：時間格式（本地時間）、花費時間 ----
         const iautoFmtT=(s,withDate)=>{if(!s)return '';const d=(s instanceof Date)?s:new Date(s);if(isNaN(d))return '';const p=n=>String(n).padStart(2,'0');const t=p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());const now=new Date();const same=d.getFullYear()===now.getFullYear()&&d.getMonth()===now.getMonth()&&d.getDate()===now.getDate();return (withDate||!same)?(p(d.getMonth()+1)+'/'+p(d.getDate())+' '+t):t;};
         const iautoFmtDur=ms=>{if(ms==null||isNaN(ms)||ms<0)return '';const s=Math.round(ms/1000);if(s<60)return s+' 秒';return Math.floor(s/60)+' 分 '+(s%60)+' 秒';};
@@ -2987,7 +3027,7 @@
             // all=1：所有人的工作（徽章共用）；workerOnline 仍是自己的背景工具
             try{const r=await fetch(PAGE+'?op=iautojobs&all=1&user='+encodeURIComponent(schedUser||''),{cache:'no-store'});const d=await r.json();
                 if(!d||!d.ok)return;
-                _iautoJobs={};_iautoJobList=d.jobs||[];_iautoJobList.forEach(iautoPutJob);iautoApplyBadges();iautoRenderQueue();
+                _iautoJobs={};_iautoJobList=d.jobs||[];_iautoJobList.forEach(iautoPutJob);iautoApplyBadges();iautoRenderQueue();iautoNotifyDone();
                 const dot=document.getElementById('iautoDot'),h=document.getElementById('iautoHealth');
                 const hung=!!d.workerOnline&&!!d.workerIautoHung;
                 if(dot){dot.classList.toggle('on',!!d.workerOnline);dot.classList.toggle('hung',hung);}
