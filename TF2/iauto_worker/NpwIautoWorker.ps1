@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.7'
+$ToolVersion = '2.8'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -776,6 +776,7 @@ function Set-FieldValue($scope, [string]$fld, [string]$v) {
         'combo'  { Set-ComboValue $el $v $scope $fld }
         'date'   { Set-DateValue $el $v }
         'time'   { Set-TimeValue $el $v }
+        'minuteUp' { Step-MinuteUp $el $v; return }
         'check'  { Set-CheckValue $el $v }
         'button' { if ($v -match '^(Y|1|true|yes)$') { Invoke-Element $el; Start-Sleep -Milliseconds 400 }; return }
         default  { Set-EditValue $el $v }
@@ -1199,6 +1200,31 @@ function Set-TimeValue($el, [string]$hm) {
     Focus-Element $el
     Send-Keys('{LEFT}{LEFT}{LEFT}')
     Send-Text ($t.ToString('HH') + $t.ToString('mm'))
+}
+# 時間欄（HH:mm）的「分」往上調：滑鼠點在分鐘的位置，按 ↑（$v = 按幾下，預設 1）。
+# 分鐘的位置用欄位高度估（文字靠左，分鐘大約在左邊算起 1.5 個欄高）；讀得到畫面值而且按完沒變，就改用 End 把游標移到最後面（分鐘）再按一次
+function Step-MinuteUp($el, [string]$v) {
+    $n = 1; if ($v -match '^\d+$') { $n = [int]$v }
+    if ($n -le 0) { return }
+    $r = $el.Current.BoundingRectangle
+    if ($r.Width -le 0 -or $r.Height -le 0) { throw '時間欄不在畫面上，無法點分鐘' }
+    $before = [string](Get-ElementValue $el)
+    $x = $r.Left + [Math]::Min($r.Width - 6, $r.Height * 1.5)
+    $pt = New-Object System.Drawing.Point([int]$x, [int]($r.Top + $r.Height / 2))
+    Click-Point $pt $el; Start-Sleep -Milliseconds 200
+    for ($i = 0; $i -lt $n; $i++) { Send-Keys('{UP}'); Start-Sleep -Milliseconds 150 }
+    Start-Sleep -Milliseconds 250
+    $after = [string](Get-ElementValue $el)
+    if ($before -and $after -eq $before) {
+        Log "  點分鐘位置按 ↑ 之後畫面值還是「$after」，改用 End 移到分鐘再按一次" 'Yellow'
+        Click-Point $pt $el; Start-Sleep -Milliseconds 150
+        Send-Keys('{END}'); Start-Sleep -Milliseconds 100
+        for ($i = 0; $i -lt $n; $i++) { Send-Keys('{UP}'); Start-Sleep -Milliseconds 150 }
+        Start-Sleep -Milliseconds 250
+        $after = [string](Get-ElementValue $el)
+    }
+    if ($before -or $after) { Log "  時間「$before」→「$after」" $(if ($before -and $after -eq $before) { 'Yellow' } else { 'Gray' }) }
+    else { Log '  已點分鐘位置並按 ↑（讀不到時間欄的值，請看截圖確認）' 'Yellow' }
 }
 function Set-CheckValue($el, [string]$v) {
     # Y/1/true 打勾，N/0/false 取消；其他值略過
