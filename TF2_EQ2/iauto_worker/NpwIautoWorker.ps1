@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.12'   # EQ2（ULKCVD）版，從 TF2 CVD 版 2.7 分出來，之後各自編號
+$ToolVersion = '2.13'   # EQ2（ULKCVD）版，從 TF2 CVD 版 2.7 分出來，之後各自編號
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -2239,6 +2239,18 @@ function Run-Job($claim) {
     $baseItem = ([string]$job.item) -replace '#.*$', ''
     foreach ($a in $acts) {
         if ($action -ne 'adhoc') { continue }
+        # REQUIRE_EXTEND = 同時送出的延測工作 id（網頁「延測 + 加測」）：那筆延測完成才做加測；失敗 / 取消就不做這筆加測。
+        # 還在排隊 / 執行中（延測被自動重排）→ 這筆加測當暫時性失敗重排，等延測做完
+        $req = [string]$a['REQUIRE_EXTEND']
+        if ($req) {
+            $rq = $null
+            try { $rq = Web-Get 'iautostatus' @{ id = $req } } catch { }
+            if (-not $rq -or -not $rq.job) { throw "找不到對應的延測工作 $req，這筆加測不執行" }
+            $rst = [string]$rq.job.state
+            if ($rst -eq 'queued' -or $rst -eq 'running') { throw "延測工作 $req 還在排隊 / 執行中，等它完成後再做加測" }
+            if ($rst -ne 'completed') { throw "延測工作 $req 狀態為 $rst（$($rq.job.phase) $($rq.job.error)），這筆加測不執行；延測成功後請在網頁重送加測" }
+            Log "延測工作 $req 已完成，繼續做加測"
+        }
         $mon = [string]$a['MONITOR_NAME']
         if ($mon -notmatch '[%*]') {
             # MONITOR NAME 已是實際名稱（例如網頁重送時帶回上次選到的 PORT），但 NEW MONITOR NAME 的 {after:…} anchor 還是萬用字元 → 換成實際名稱

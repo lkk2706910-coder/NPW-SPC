@@ -1,4 +1,4 @@
-NPW iAUTO 背景工具（EQ2 / ULKCVD 版）2.12
+NPW iAUTO 背景工具（EQ2 / ULKCVD 版）2.13
 ========================================
 
 這份是 **EQ2 站台（`TF2_EQ2 NPW.aspx`）專用**的背景工具，和 TF2 CVD 站台（`TF2/iauto_worker`）的工具是各自獨立的兩份：
@@ -152,6 +152,7 @@ MONITOR ITEM 的額外處理（網頁依測項規則自動帶，動作欄位名�
 
 更新紀錄
 --------
+- **2.13**：網頁「延測 + 加測」一起送時，延測成功才做加測。加測工作帶 `REQUIRE_EXTEND`（延測工作 id），延測失敗 / 被取消時這筆加測不執行並標成失敗；延測被自動重排時加測也跟著重排。
 - **2.12**：延測也可以分 chamber。一個測項包全部 chamber 的（`ULKCVD-Bxx_DAILY_DM_PA`、`…_DAILY_UVPA-PA`）在網頁只勾部分 chamber 時，工作帶 `KEEP_CHAMBERS`：
   ADD 之後雙擊 Create NC Action 的列開細項頁，把其他 chamber 的 MONITOR ITEM 列 REMOVE 打勾再 CONFIRM（和 USG50 移除 PARTICLE 同一個流程，只打勾不按 DEL）。
 - **2.11**：啟動時關掉主控台的「快速編輯模式」。原本滑鼠在黑視窗裡點一下就會進入選取狀態（標題出現「選取」），工具整個停住直到按 Enter / Esc，看起來像卡住。

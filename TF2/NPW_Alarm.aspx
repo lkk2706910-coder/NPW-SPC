@@ -1558,6 +1558,8 @@
                 const delI=String(gl('ADHOC_DEL_ITEMS')||'');if(delI)actions.forEach(a=>{if(!a.DEL_ITEMS)a.DEL_ITEMS=delI;});
             }
             // 加測：一次性測機一張 NC 只能一筆 Action → 一個 chamber 一筆工作（item 加 #chamber），背景工具逐張開單
+            // 延測 + 加測一起送：加測帶 REQUIRE_EXTEND = 延測工作 id，背景工具做加測前先確認那筆延測完成；延測失敗這筆加測就不執行
+            if(action==='adhoc'&&extendJobId)actions.forEach(a=>{a.REQUIRE_EXTEND=extendJobId;});
             const payloads=[];
             if(action==='adhoc'&&hasCh){
                 actions.forEach((a,i)=>payloads.push({user:by,action,machine:ctx.machine,item:ctx.item+'#'+(plan[i].sel||plan[i].ch),date:ctx.date,fields,actions:[a],chambers:(plan[i].sel||'').split('')}));
@@ -1696,7 +1698,7 @@
             // ADD ACTION 列：舊工作存的是展開後的值（MONITOR NAME 已是某個 chamber 的完整名稱、CHILD EQPID、KEEP_CHAMBERS、NEW MONITOR NAME 的 {after:…}），
             // 照抄回表單會讓規則失去 {CH}，重送時勾了幾個 chamber 也只會送一筆；這些欄位改由規則依勾選重新展開，只帶回使用者可能改過的其他欄位
             const hasChRule=iautoHasCh(gr('MONITOR_NAME')||'');
-            const skip={KEEP_CHAMBERS:1};if(hasChRule){skip.MONITOR_NAME=1;skip.CHILD_EQPID=1;}
+            const skip={KEEP_CHAMBERS:1,REQUIRE_EXTEND:1,PORT_FROM_EXTEND:1};if(hasChRule){skip.MONITOR_NAME=1;skip.CHILD_EQPID=1;}
             document.querySelectorAll('#iautoFields input[data-act]').forEach(i=>{const k2=i.getAttribute('data-act');if(skip[k2])return;if(a[k2]!=null&&!/^\{after:/.test(String(a[k2])))i.value=a[k2];});
         }
         (function iautoInit(){
