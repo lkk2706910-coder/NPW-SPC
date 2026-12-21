@@ -2319,7 +2319,7 @@
         const PAGE='';   // 所有 ?op= 都打同一頁（檔名有空白，直接用相對查詢字串）
         function fmtYMDDash(d){const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),dd=String(d.getDate()).padStart(2,'0');return `${y}-${m}-${dd}`;}
         function startTuesdayFor(sel){const d=new Date(sel.getFullYear(),sel.getMonth(),sel.getDate());const diff=((d.getDay()-2)+7)%7;d.setDate(d.getDate()-diff);return d;}
-                const ITEM_ORDER=['D1100HINT_PA','UVPA_PA','XFER_PA'];
+                const ITEM_ORDER=['D1100HINT_PA','UVPA_PA','DAILY_HET3-PA','DAILY_HET3_PA','PHMLDR200_PA','TEOS0.5K_PA','ULDR0.5KV2_PA','XFER_PA'];
         function itemRank(t){const i=ITEM_ORDER.indexOf(t);return i<0?ITEM_ORDER.length-0.5:i;}
         const SCHEDULE=[
             { title:'ULK_DEP (D1100HINT_PA)', rows:[
@@ -2345,6 +2345,33 @@
                 { name:'ULKCVD-B36', shift:'夜', ev:[ {items:'UVPA_PA',every:3,from:'2026-12-14'}, {items:'XFER_PA',every:7,from:'2026-12-16'} ] },
                 { name:'ULKCVD-B37', shift:'日', ev:[ {items:'UVPA_PA',every:3,from:'2026-12-15'}, {items:'XFER_PA',every:7,from:'2026-12-16'} ] },
                 { name:'ULKCVD-B38', shift:'夜', ev:[ {items:'UVPA_PA',every:3,from:'2026-12-14'}, {items:'XFER_PA',every:7,from:'2026-12-16'} ] }
+            ]},
+            // BLOKCVD / TEOSPE（2026-12-21 依 BLOKCVD需求公版.txt、TEOSPE需求公版.txt）
+            { title:'BLOK-GT (DAILY_HET3-PA)', rows:[
+                { name:'BLOKCVD-B01', shift:'日', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-06-16'}, {items:'XFER_PA',every:2,from:'2026-06-16'} ] },
+                { name:'BLOKCVD-B02', shift:'夜', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-06-17'}, {items:'XFER_PA',every:2,from:'2026-06-17'} ] },
+                { name:'BLOKCVD-B03', shift:'日', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-06-17'}, {items:'XFER_PA',every:2,from:'2026-06-17'} ] },
+                { name:'BLOKCVD-B04', shift:'夜', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-06-17'}, {items:'XFER_PA',every:2,from:'2026-06-17'} ] },
+                { name:'BLOKCVD-B05', shift:'日', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-06-17'}, {items:'XFER_PA',every:2,from:'2026-06-17'} ] }
+            ]},
+            { title:'BLOK-SE (DAILY_HET3_PA)', rows:[
+                { name:'BLOKCVD-B06', shift:'夜', ev:[ {items:'DAILY_HET3_PA',every:2,from:'2026-06-16'}, {items:'XFER_PA',every:2,from:'2026-06-16'} ] }
+            ]},
+            { title:'TEOS_AL (PHMLDR200_PA / TEOS0.5K_PA)', rows:[
+                { name:'TEOSPE-B01', shift:'日', ev:[ {items:'PHMLDR200_PA',every:2,from:'2026-12-11'}, {items:'TEOS0.5K_PA',every:2,from:'2026-12-11'}, {items:'XFER_PA',every:2,from:'2026-12-11'} ] },
+                { name:'TEOSPE-B03', shift:'夜', ev:[ {items:'PHMLDR200_PA',every:2,from:'2026-12-11'}, {items:'TEOS0.5K_PA',every:2,from:'2026-12-11'}, {items:'XFER_PA',every:2,from:'2026-12-11'} ] },
+                { name:'TEOSPE-B08', shift:'日', ev:[ {items:'PHMLDR200_PA',every:2,from:'2026-12-12'}, {items:'TEOS0.5K_PA',every:2,from:'2026-12-12'}, {items:'XFER_PA',every:2,from:'2026-12-12'} ] },
+                { name:'TEOSPE-B12', shift:'夜', ev:[ {items:'PHMLDR200_PA',every:2,from:'2026-12-11'}, {items:'TEOS0.5K_PA',every:2,from:'2026-12-11'}, {items:'XFER_PA',every:2,from:'2026-12-11'} ] }
+            ]},
+            { title:'TEOS_CU (TEOS0.5K_PA / ULDR0.5KV2_PA)', rows:[
+                { name:'TEOSPE-B02', shift:'夜', ev:[ {items:'TEOS0.5K_PA',every:2,from:'2026-12-11'}, {items:'ULDR0.5KV2_PA',every:4,from:'2026-12-11'}, {items:'XFER_PA',every:2,from:'2026-12-14'} ] },
+                { name:'TEOSPE-B04', shift:'日', ev:[ {items:'TEOS0.5K_PA',every:2,from:'2026-12-11'}, {items:'ULDR0.5KV2_PA',every:4,from:'2026-12-11'}, {items:'XFER_PA',every:2,from:'2026-12-15'} ] },
+                { name:'TEOSPE-B05', shift:'夜', ev:[ {items:'TEOS0.5K_PA',every:2,from:'2026-12-12'}, {items:'ULDR0.5KV2_PA',every:4,from:'2026-12-14'}, {items:'XFER_PA',every:2,from:'2026-12-14'} ] },
+                { name:'TEOSPE-B06', shift:'日', ev:[ {items:'TEOS0.5K_PA',every:2,from:'2026-12-11'}, {items:'ULDR0.5KV2_PA',every:4,from:'2026-12-13'}, {items:'XFER_PA',every:2,from:'2026-12-15'} ] },
+                { name:'TEOSPE-B07', shift:'夜', ev:[ {items:'TEOS0.5K_PA',every:2,from:'2026-12-12'}, {items:'ULDR0.5KV2_PA',every:4,from:'2026-12-12'}, {items:'XFER_PA',every:2,from:'2026-12-15'} ] },
+                { name:'TEOSPE-B09', shift:'日', ev:[ {items:'TEOS0.5K_PA',every:2,from:'2026-12-12'}, {items:'XFER_PA',every:2,from:'2026-12-14'} ] },
+                { name:'TEOSPE-B10', shift:'夜', ev:[ {items:'XFER_PA',every:2,from:'2026-12-14'} ] },
+                { name:'TEOSPE-B11', shift:'日', ev:[ {items:'TEOS0.5K_PA',every:2,from:'2026-12-12'}, {items:'ULDR0.5KV2_PA',every:4,from:'2026-12-14'}, {items:'XFER_PA',every:2,from:'2026-12-14'} ] }
             ]}
         ];
         function schedCell(row,date,idx){
@@ -2630,9 +2657,33 @@
             typeItems:{
                 'ULKCVD|D1100HINT_PA':{MONITOR_NAME:'%_DAILY_DM_PA{ALL}',CHAMBERS:'A,B',GROUPS:'AB',CHILD_EQPID:'-'},
                 'ULKCVD|UVPA_PA':{MONITOR_NAME:'%_DAILY_UVPA-PA{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
-                'ULKCVD|XFER_PA':{MONITOR_NAME:'%_WEEKLY_XFERX5-PA-PORT%'}
+                'ULKCVD|XFER_PA':{MONITOR_NAME:'%_WEEKLY_XFERX5-PA-PORT%'},
+                // BLOKCVD（2026-12-21）：DAILY_HET3 一個測項包 A/B/C（{ALL}）；XFER_PA 每個 port 一個測項，B03~B05 只有單一測項（見 machineItems）
+                'BLOKCVD|DAILY_HET3-PA':{MONITOR_NAME:'%_DAILY_HET3-DM-PA{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                'BLOKCVD|DAILY_HET3_PA':{MONITOR_NAME:'%_DAILY_HET3_PA{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                'BLOKCVD|XFER_PA':{MONITOR_NAME:'%_XFER_PA-PORT%'},
+                // TEOSPE（2026-12-21）：測項都是一個包 A/B/C（{ALL}）；ULDR 一個測項有 PARTICLE + THICKNESS（延測移除 PARTICLE、加測刪除 THICKNESS）；
+                //   XFER_PA：CU 機台 …_XFER_PA-PORTn，AL 機台（B01/B03/B08/B12）…_DAILY_XFER_PORTn（見 machineItems）
+                'TEOSPE|PHMLDR200_PA':{MONITOR_NAME:'%_ABC_D_PATX_PHMLDR{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                'TEOSPE|TEOS0.5K_PA':{MONITOR_NAME:'%_ABC_D_PA_USG{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                'TEOSPE|ULDR0.5KV2_PA':{MONITOR_NAME:'%_ABC_D_PATX_ULDR-V2{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'},
+                'TEOSPE|XFER_PA':{MONITOR_NAME:'%_XFER_PA-PORT%'}
             },
-            machineItems:{}
+            // 各 EQPTYPE 自己的 PURPOSE（沒列的用 defaults）
+            types:{
+                'BLOKCVD':{PURPOSE:'BLOKCVD例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片'},
+                'TEOSPE':{PURPOSE:'TEOSPE例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片'}
+            },
+            machineItems:{
+                'BLOKCVD-B03|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
+                'BLOKCVD-B04|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
+                'BLOKCVD-B05|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
+                'TEOSPE-B01|PHMLDR200_PA':{MONITOR_NAME:'%_DAILY_PHMLDR{ALL}'},
+                'TEOSPE-B01|XFER_PA':{MONITOR_NAME:'%_DAILY_XFER_PORT%'},
+                'TEOSPE-B03|XFER_PA':{MONITOR_NAME:'%_DAILY_XFER_PORT%'},
+                'TEOSPE-B08|XFER_PA':{MONITOR_NAME:'%_DAILY_XFER_PORT%'},
+                'TEOSPE-B12|XFER_PA':{MONITOR_NAME:'%_DAILY_XFER_PORT%'}
+            }
         };
         // 規則展開。{CH} = 單一 chamber（A/B/C 各一條）；{GRP} = 腔體組合（GROUPS 例如 'AB,C'：A、B 包在 DAILY_AB_PA，C 在 DAILY_C_PA）
         // 回傳陣列，每項 = 一條規則（延測）或一張 NC（加測）：{name, ch, keep, sel}
@@ -2670,9 +2721,33 @@
             typeItems:{
                 'ULKCVD|D1100HINT_PA':{MONITOR_NAME:'%_DAILY_DM_PA{ALL}',CHAMBERS:'A,B',GROUPS:'AB',CHILD_EQPID:'-'},
                 'ULKCVD|UVPA_PA':{MONITOR_NAME:'%_DAILY_UVPA-PA{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
-                'ULKCVD|XFER_PA':{MONITOR_NAME:'%_WEEKLY_XFERX5-PA-PORT%'}
+                'ULKCVD|XFER_PA':{MONITOR_NAME:'%_WEEKLY_XFERX5-PA-PORT%'},
+                // BLOKCVD（2026-12-21）：DAILY_HET3 一個測項包 A/B/C（{ALL}）；XFER_PA 每個 port 一個測項，B03~B05 只有單一測項（見 machineItems）
+                'BLOKCVD|DAILY_HET3-PA':{MONITOR_NAME:'%_DAILY_HET3-DM-PA{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                'BLOKCVD|DAILY_HET3_PA':{MONITOR_NAME:'%_DAILY_HET3_PA{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                'BLOKCVD|XFER_PA':{MONITOR_NAME:'%_XFER_PA-PORT%'},
+                // TEOSPE（2026-12-21）：測項都是一個包 A/B/C（{ALL}）；ULDR 一個測項有 PARTICLE + THICKNESS（延測移除 PARTICLE、加測刪除 THICKNESS）；
+                //   XFER_PA：CU 機台 …_XFER_PA-PORTn，AL 機台（B01/B03/B08/B12）…_DAILY_XFER_PORTn（見 machineItems）
+                'TEOSPE|PHMLDR200_PA':{MONITOR_NAME:'%_ABC_D_PATX_PHMLDR{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                'TEOSPE|TEOS0.5K_PA':{MONITOR_NAME:'%_ABC_D_PA_USG{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
+                'TEOSPE|ULDR0.5KV2_PA':{MONITOR_NAME:'%_ABC_D_PATX_ULDR-V2{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'},
+                'TEOSPE|XFER_PA':{MONITOR_NAME:'%_XFER_PA-PORT%'}
             },
-            machineItems:{}
+            // 各 EQPTYPE 自己的 PURPOSE（沒列的用 defaults）
+            types:{
+                'BLOKCVD':{PURPOSE:'BLOKCVD例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片'},
+                'TEOSPE':{PURPOSE:'TEOSPE例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片'}
+            },
+            machineItems:{
+                'BLOKCVD-B03|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
+                'BLOKCVD-B04|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
+                'BLOKCVD-B05|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
+                'TEOSPE-B01|PHMLDR200_PA':{MONITOR_NAME:'%_DAILY_PHMLDR{ALL}'},
+                'TEOSPE-B01|XFER_PA':{MONITOR_NAME:'%_DAILY_XFER_PORT%'},
+                'TEOSPE-B03|XFER_PA':{MONITOR_NAME:'%_DAILY_XFER_PORT%'},
+                'TEOSPE-B08|XFER_PA':{MONITOR_NAME:'%_DAILY_XFER_PORT%'},
+                'TEOSPE-B12|XFER_PA':{MONITOR_NAME:'%_DAILY_XFER_PORT%'}
+            }
         };
         function iautoUserName(){return ensureUser();}
         function iautoSetUserLabel(){const el=document.getElementById('iautoUser');if(el)el.textContent=schedUser||'（未設定）';}
@@ -2690,11 +2765,11 @@
         function iautoLookup(machine,item,action){
             const m=_iautoMap||{},b=IAUTO_BUILTIN,eqpType=String(machine||'').split('-')[0];
             const pick=(sec,key)=>Object.assign({},(b[sec]||{})[key]||{},(m[sec]||{})[key]||{});   // 儲存的設定覆蓋內建
-            const d=Object.assign({},b.defaults,m.defaults||{}),mach=pick('machines',machine),it=pick('items',item),ti=pick('typeItems',eqpType+'|'+item),mi=pick('machineItems',machine+'|'+item);
+            const d=Object.assign({},b.defaults,m.defaults||{}),mach=pick('machines',machine),ty=pick('types',eqpType),it=pick('items',item),ti=pick('typeItems',eqpType+'|'+item),mi=pick('machineItems',machine+'|'+item);
             const has=(o,k)=>o[k]!=null&&o[k]!=='';
             // 機台相關的自動值：EQPTYPE = 機台名稱 - 前的字、EQPID = 機台
             const auto={EQPTYPE:eqpType,EQPID:machine};
-            const g=k=>has(mi,k)?mi[k]:has(ti,k)?ti[k]:has(it,k)?it[k]:has(mach,k)?mach[k]:has(d,k)?d[k]:(auto[k]||'');
+            const g=k=>has(mi,k)?mi[k]:has(ti,k)?ti[k]:has(it,k)?it[k]:has(mach,k)?mach[k]:has(ty,k)?ty[k]:has(d,k)?d[k]:(auto[k]||'');
             return {g, defaults:d};
         }
         // 兩種表單的欄位定義（名稱與 iAUTO 畫面一致，工具用這些 name 對應控制項）
@@ -2714,7 +2789,7 @@
             if(!box){box=document.createElement('div');box.id='iautoPortStatus';box.className='row hint';document.getElementById('iautoInfo').parentNode.insertAdjacentElement('afterend',box);}
             box.textContent='';box.hidden=true;
             const {g}=iautoLookup(machine,item,'adhoc');
-            if(!/-PORT[%*\d]*$/i.test(String(g('MONITOR_NAME')||'')))return;
+            if(!/[-_]PORT[%*\d]*$/i.test(String(g('MONITOR_NAME')||'')))return;
             box.hidden=false;box.textContent='Port 機況（EQ status）：讀取中…';
             try{const r=await fetch(PAGE+'?op=iautoportstatus&tool='+encodeURIComponent(machine),{cache:'no-store'});const d=await r.json();
                 if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));

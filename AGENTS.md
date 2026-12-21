@@ -80,6 +80,7 @@ TF2/
 - `.aspx` 最後一段 `(function(){ … })()` 是作業區 + iAUTO 的前端，和 TF2 的差別只有：`PAGE=''`、`SCHEDULE`、`IAUTO_BUILTIN` / `IAUTO_EXAMPLE`、`{ALL}` 記號、port 機況的判斷式、`dcInit`。
 - `{ALL}`：一個測項包全部 chamber、名稱裡沒有 chamber 字母（`ULKCVD-B01_DAILY_DM_PA`）。延測整個測項一起延；加測只勾部分 chamber 時帶 `KEEP_CHAMBERS`，背景工具在第二頁把其他 chamber 的列 DEL 掉。
 - 排程與規則的來源是 `TF2_EQ2/ULKCVD down chart作業區.txt`（需求公版，空白公版在 `TF2/iauto_worker/iAUTO_需求公版.txt`）。
+  2026-12-21 加入 BLOKCVD、TEOSPE（`BLOKCVD需求公版.txt`、`TEOSPE需求公版.txt`）；各 EQPTYPE 自己的 PURPOSE 放在 `IAUTO_BUILTIN.types`。APF 等使用者的新公版。
 - **EQ2 的東西全部放在 `TF2_EQ2/`，不要和 `TF2/` 混用**（2026-12-18 使用者指定）：背景工具是 `TF2_EQ2/iauto_worker/` 自己的一份（從 TF2 版 2.7 分出來，各自編號），佇列是頁面旁的 `iauto_queue\`。改 EQ2 時不要動 `TF2/`，反之亦然。
 - 檔名有空白：前端一律用相對查詢字串 `?op=…`，不要自己組檔名。
 
