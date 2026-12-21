@@ -2319,7 +2319,7 @@
         const PAGE='';   // 所有 ?op= 都打同一頁（檔名有空白，直接用相對查詢字串）
         function fmtYMDDash(d){const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),dd=String(d.getDate()).padStart(2,'0');return `${y}-${m}-${dd}`;}
         function startTuesdayFor(sel){const d=new Date(sel.getFullYear(),sel.getMonth(),sel.getDate());const diff=((d.getDay()-2)+7)%7;d.setDate(d.getDate()-diff);return d;}
-                const ITEM_ORDER=['D1100HINT_PA','UVPA_PA','DAILY_HET3-PA','DAILY_HET3_PA','PHMLDR200_PA','TEOS0.5K_PA','ULDR0.5KV2_PA','XFER_PA'];
+                const ITEM_ORDER=['D1100HINT_PA','UVPA_PA','DAILY_HET3-PA','DAILY_HET3_PA','PHMLDR200_PA','TEOS0.5K_PA','ULDR0.5KV2_PA','1800PURGR_PA','900PURG_PA','2000PURG_PA','XFER_PA'];
         function itemRank(t){const i=ITEM_ORDER.indexOf(t);return i<0?ITEM_ORDER.length-0.5:i;}
         const SCHEDULE=[
             { title:'ULK_DEP (D1100HINT_PA)', rows:[
@@ -2372,6 +2372,20 @@
                 { name:'TEOSPE-B09', shift:'日', ev:[ {items:'TEOS0.5K_PA',every:2,from:'2026-12-12'}, {items:'XFER_PA',every:2,from:'2026-12-14'} ] },
                 { name:'TEOSPE-B10', shift:'夜', ev:[ {items:'XFER_PA',every:2,from:'2026-12-14'} ] },
                 { name:'TEOSPE-B11', shift:'日', ev:[ {items:'TEOS0.5K_PA',every:2,from:'2026-12-12'}, {items:'ULDR0.5KV2_PA',every:4,from:'2026-12-14'}, {items:'XFER_PA',every:2,from:'2026-12-14'} ] }
+            ]},
+            // APF（2026-12-21 依 APF需求公版.txt）：同一台機台在前段 / 中段 / XFER 各一列
+            { title:'APF-前段 (1800PURGR_PA / 900PURG_PA)', rows:[
+                { name:'APF-B01', shift:'日', ev:[ {items:'1800PURGR_PA',every:7,from:'2026-12-11'}, {items:'900PURG_PA',every:3,from:'2026-12-11'} ] },
+                { name:'APF-B02', shift:'夜', ev:[ {items:'1800PURGR_PA',every:7,from:'2026-12-15'}, {items:'900PURG_PA',every:3,from:'2026-12-15'} ] }
+            ]},
+            { title:'APF-中段 (2000PURG_PA)', rows:[
+                { name:'APF-B01', shift:'日', ev:[ {items:'2000PURG_PA',every:3,from:'2026-12-11'} ] },
+                { name:'APF-B03', shift:'日', ev:[ {items:'2000PURG_PA',every:3,from:'2026-12-13'} ] }
+            ]},
+            { title:'APF-XFERX5 (XFER_PA)', rows:[
+                { name:'APF-B01', shift:'日', ev:[ {items:'XFER_PA',every:3,from:'2026-12-11'} ] },
+                { name:'APF-B02', shift:'夜', ev:[ {items:'XFER_PA',every:3,from:'2026-12-12'} ] },
+                { name:'APF-B03', shift:'夜', ev:[ {items:'XFER_PA',every:3,from:'2026-12-13'} ] }
             ]}
         ];
         function schedCell(row,date,idx){
@@ -2667,14 +2681,23 @@
                 'TEOSPE|PHMLDR200_PA':{MONITOR_NAME:'%_ABC_D_PATX_PHMLDR{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
                 'TEOSPE|TEOS0.5K_PA':{MONITOR_NAME:'%_ABC_D_PA_USG{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
                 'TEOSPE|ULDR0.5KV2_PA':{MONITOR_NAME:'%_ABC_D_PATX_ULDR-V2{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'},
-                'TEOSPE|XFER_PA':{MONITOR_NAME:'%_XFER_PA-PORT%'}
+                'TEOSPE|XFER_PA':{MONITOR_NAME:'%_XFER_PA-PORT%'},
+                // APF（2026-12-21）：每個 chamber 一個測項（名稱結尾 _A / _B / _C），各機台有的 chamber 不同（見 machineItems）；XFER_PA 是單一測項，不分 port
+                'APF|1800PURGR_PA':{MONITOR_NAME:'%_Daily_1800PURGR_PA_{CH}',CHAMBERS:'A,B,C'},
+                'APF|900PURG_PA':{MONITOR_NAME:'%_DAILY_PA_{CH}',CHAMBERS:'A,B,C'},
+                'APF|2000PURG_PA':{MONITOR_NAME:'%_DAILY_PA_{CH}',CHAMBERS:'A,B,C'},
+                'APF|XFER_PA':{MONITOR_NAME:'%_DAILY_PA_XFER'}
             },
             // 各 EQPTYPE 自己的 PURPOSE（沒列的用 defaults）
             types:{
+                'APF':{PURPOSE:'APF例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片'},
                 'BLOKCVD':{PURPOSE:'BLOKCVD例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片'},
                 'TEOSPE':{PURPOSE:'TEOSPE例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片'}
             },
             machineItems:{
+                'APF-B01|1800PURGR_PA':{CHAMBERS:'A,C'},
+                'APF-B01|900PURG_PA':{MONITOR_NAME:'%_DAILY-R_PA_{CH}',CHAMBERS:'A,C'},
+                'APF-B01|2000PURG_PA':{CHAMBERS:'B'},
                 'BLOKCVD-B03|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
                 'BLOKCVD-B04|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
                 'BLOKCVD-B05|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
@@ -2731,14 +2754,23 @@
                 'TEOSPE|PHMLDR200_PA':{MONITOR_NAME:'%_ABC_D_PATX_PHMLDR{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
                 'TEOSPE|TEOS0.5K_PA':{MONITOR_NAME:'%_ABC_D_PA_USG{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-'},
                 'TEOSPE|ULDR0.5KV2_PA':{MONITOR_NAME:'%_ABC_D_PATX_ULDR-V2{ALL}',CHAMBERS:'A,B,C',GROUPS:'ABC',CHILD_EQPID:'-',EXTEND_REMOVE_ITEMS:'PARTICLE',ADHOC_DEL_ITEMS:'THICKNESS'},
-                'TEOSPE|XFER_PA':{MONITOR_NAME:'%_XFER_PA-PORT%'}
+                'TEOSPE|XFER_PA':{MONITOR_NAME:'%_XFER_PA-PORT%'},
+                // APF（2026-12-21）：每個 chamber 一個測項（名稱結尾 _A / _B / _C），各機台有的 chamber 不同（見 machineItems）；XFER_PA 是單一測項，不分 port
+                'APF|1800PURGR_PA':{MONITOR_NAME:'%_Daily_1800PURGR_PA_{CH}',CHAMBERS:'A,B,C'},
+                'APF|900PURG_PA':{MONITOR_NAME:'%_DAILY_PA_{CH}',CHAMBERS:'A,B,C'},
+                'APF|2000PURG_PA':{MONITOR_NAME:'%_DAILY_PA_{CH}',CHAMBERS:'A,B,C'},
+                'APF|XFER_PA':{MONITOR_NAME:'%_DAILY_PA_XFER'}
             },
             // 各 EQPTYPE 自己的 PURPOSE（沒列的用 defaults）
             types:{
+                'APF':{PURPOSE:'APF例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片'},
                 'BLOKCVD':{PURPOSE:'BLOKCVD例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片'},
                 'TEOSPE':{PURPOSE:'TEOSPE例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片'}
             },
             machineItems:{
+                'APF-B01|1800PURGR_PA':{CHAMBERS:'A,C'},
+                'APF-B01|900PURG_PA':{MONITOR_NAME:'%_DAILY-R_PA_{CH}',CHAMBERS:'A,C'},
+                'APF-B01|2000PURG_PA':{CHAMBERS:'B'},
                 'BLOKCVD-B03|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
                 'BLOKCVD-B04|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
                 'BLOKCVD-B05|XFER_PA':{MONITOR_NAME:'%_XFER_PA'},
