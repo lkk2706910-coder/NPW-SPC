@@ -2348,14 +2348,14 @@
             ]},
             // BLOKCVD / TEOSPE（2026-12-21 依 BLOKCVD需求公版.txt、TEOSPE需求公版.txt）
             { title:'BLOK-GT (DAILY_HET3-PA)', rows:[
-                { name:'BLOKCVD-B01', shift:'日', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-06-16'}, {items:'XFER_PA',every:2,from:'2026-06-16'} ] },
-                { name:'BLOKCVD-B02', shift:'夜', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-06-17'}, {items:'XFER_PA',every:2,from:'2026-06-17'} ] },
-                { name:'BLOKCVD-B03', shift:'日', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-06-17'}, {items:'XFER_PA',every:2,from:'2026-06-17'} ] },
-                { name:'BLOKCVD-B04', shift:'夜', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-06-17'}, {items:'XFER_PA',every:2,from:'2026-06-17'} ] },
-                { name:'BLOKCVD-B05', shift:'日', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-06-17'}, {items:'XFER_PA',every:2,from:'2026-06-17'} ] }
+                { name:'BLOKCVD-B01', shift:'日', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-12-16'}, {items:'XFER_PA',every:2,from:'2026-12-16'} ] },
+                { name:'BLOKCVD-B02', shift:'夜', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-12-17'}, {items:'XFER_PA',every:2,from:'2026-12-17'} ] },
+                { name:'BLOKCVD-B03', shift:'日', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-12-17'}, {items:'XFER_PA',every:2,from:'2026-12-17'} ] },
+                { name:'BLOKCVD-B04', shift:'夜', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-12-17'}, {items:'XFER_PA',every:2,from:'2026-12-17'} ] },
+                { name:'BLOKCVD-B05', shift:'日', ev:[ {items:'DAILY_HET3-PA',every:2,from:'2026-12-17'}, {items:'XFER_PA',every:2,from:'2026-12-17'} ] }
             ]},
             { title:'BLOK-SE (DAILY_HET3_PA)', rows:[
-                { name:'BLOKCVD-B06', shift:'夜', ev:[ {items:'DAILY_HET3_PA',every:2,from:'2026-06-16'}, {items:'XFER_PA',every:2,from:'2026-06-16'} ] }
+                { name:'BLOKCVD-B06', shift:'夜', ev:[ {items:'DAILY_HET3_PA',every:2,from:'2026-12-16'}, {items:'XFER_PA',every:2,from:'2026-12-16'} ] }
             ]},
             { title:'TEOS_AL (PHMLDR200_PA / TEOS0.5K_PA)', rows:[
                 { name:'TEOSPE-B01', shift:'日', ev:[ {items:'PHMLDR200_PA',every:2,from:'2026-12-11'}, {items:'TEOS0.5K_PA',every:2,from:'2026-12-11'}, {items:'XFER_PA',every:2,from:'2026-12-11'} ] },
