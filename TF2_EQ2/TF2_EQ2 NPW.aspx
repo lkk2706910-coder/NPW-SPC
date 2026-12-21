@@ -2619,7 +2619,7 @@
                 ADHOC_LIFE_START_OFFSET_DAY:-1,ADHOC_LIFE_END_OFFSET_DAY:0,ADHOC_LIFE_START_OFFSET_NIGHT:-1,ADHOC_LIFE_END_OFFSET_NIGHT:0,   // 加測 Life Time：排程日-1 ~ 排程日
                 ADHOC_RETRY_LIFE_START_OFFSET_DAY:0,ADHOC_RETRY_LIFE_END_OFFSET_DAY:1,
                 CHAMBERS:'A,B',
-                COMMENT:'Down monitor',SAME_AS_NEXTRUN:'Y',
+                COMMENT:'daily前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片',SAME_AS_NEXTRUN:'Y',
                 MONITOR_GRACE_PERIOD:'120',
                 NEW_MONITOR_SUFFIX:'{MMDD}',
                 NEW_MONITOR_SUFFIX_NOCH:'{MMDD}'},
@@ -2659,7 +2659,7 @@
         function iautoSfx(rule,ch,date){const d=String(date||'');const mmdd=d.length>=10?(d.slice(5,7)+d.slice(8,10)):'',dd=d.length>=10?d.slice(8,10):'';
             return String(rule||'').split('{CH}').join(ch||'').split('{MMDD}').join(mmdd).split('{DD}').join(dd);}
         const IAUTO_EXAMPLE={
-            defaults:{AREA:'TF2',EQPTYPE:'',PURPOSE:'ULKCVD例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片',ISBYEQP:'N',ADHOC_TYPE:'UD_MONITOR',OPERATION_MODE:'',COMMENT:'Down monitor',SCH_STARTTIME:'',
+            defaults:{AREA:'TF2',EQPTYPE:'',PURPOSE:'ULKCVD例測前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片',ISBYEQP:'N',ADHOC_TYPE:'UD_MONITOR',OPERATION_MODE:'',COMMENT:'daily前通知EQ clean，後接Daily PA，若 job 失效請通知設備重備控片',SCH_STARTTIME:'',
                 CHILD_EQPID:'',CHECK_EQP_STATUS:'',MONITOR_GRACE_PERIOD:'120',SCH_MODIFY:'',SCH_TYPE:'',SCH_INTERVAL:'',SCH_SUBITEM:'',SAME_AS_NEXTRUN:'Y',NEW_MONITOR_NAME:'',
                 NC_TYPE_EXTEND:'一次性延遲測機',NC_TYPE_ADHOC:'一次性測機',
                 LIFE_START_OFFSET_DAY:-1,LIFE_END_OFFSET_DAY:1,LIFE_START_OFFSET_NIGHT:-1,LIFE_END_OFFSET_NIGHT:1,
