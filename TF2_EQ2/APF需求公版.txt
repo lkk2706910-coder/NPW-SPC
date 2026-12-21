@@ -54,9 +54,9 @@ down chart 作業區與 iAUTO 導入需求公版
   APF-前段 | APF-B02 | 夜 | 900PURG_PA | 3 | 2026-12-15 | B
   APF-前段 | APF-B02 | 夜 | 900PURG_PA | 3 | 2026-12-15 | C
   APF-中段 | APF-B01 | 日 | 2000PURG_PA | 3 | 2026-12-11 | B
-  APF-中段 | APF-B02 | 日 | 2000PURG_PA | 3 | 2026-12-13 | A
-  APF-中段 | APF-B02 | 日 | 2000PURG_PA | 3 | 2026-12-13 | B
-  APF-中段 | APF-B02 | 日 | 2000PURG_PA | 3 | 2026-12-13 | C
+  APF-中段 | APF-B03 | 日 | 2000PURG_PA | 3 | 2026-12-13 | A
+  APF-中段 | APF-B03 | 日 | 2000PURG_PA | 3 | 2026-12-13 | B
+  APF-中段 | APF-B03 | 日 | 2000PURG_PA | 3 | 2026-12-13 | C
   APF-XFERX5 | APF-B01 | 日 | XFER_PA     | 3 | 2026-12-11 | 無
   APF-XFERX5 | APF-B02 | 夜 | XFER_PA     | 3 | 2026-12-12 | 無
   APF-XFERX5 | APF-B03 | 夜 | XFER_PA     | 3 | 2026-12-13 | 無
