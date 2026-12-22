@@ -308,9 +308,21 @@ public partial class NPW_Alarm : Page
             "AND (PROCESSUNIT LIKE 'NISACVD%' OR PROCESSUNIT LIKE 'SACVD%')";
         var rows = QueryRows(sql, weekStart, weekEndExcl);
 
+        // Previous day's points (few columns). The client uses them to tell
+        // whether a DOWN point early in the picked day is a retest of an alarm
+        // from the day before; retests are left out of the table and the counts.
+        string prevSql =
+            "SELECT CHART_ID, CHART_SEQ, CONVERT(varchar(19), UPDATE_TIME, 120) AS UPDATE_TS, MONITOR_TYPE, ALARM_COUNT " +
+            "FROM " + ChartTable + " WITH (NOLOCK) " +
+            "WHERE UPDATE_TIME >= @p0 AND UPDATE_TIME < @p1 " +
+            "AND CHART_TYPE IN ('C-C','XBAR') " +
+            "AND (PROCESSUNIT LIKE 'NISACVD%' OR PROCESSUNIT LIKE 'SACVD%')";
+        var prevRows = QueryRows(prevSql, weekStart.AddDays(-1), weekStart);
+
         var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         Response.Write(ser.Serialize(new Dictionary<string, object> {
             { "ok", true },
+            { "prevRows", prevRows },
             { "week", new Dictionary<string, object> {
                 { "label", weekStart.ToString("yyyy-MM-dd") },
                 { "start", weekStart.ToString("yyyy-MM-dd") },
@@ -952,7 +964,7 @@ public partial class NPW_Alarm : Page
 
         string sql =
             "SELECT CHART_ID, CHART_SEQ, CONVERT(varchar(19), UPDATE_TIME, 120) AS D, " +
-            "XBAR, SIGMA, UCL, LCL, AVG1STD, AVG_1STD, AVG2STD, AVG_2STD, MEAN_VALUE, ALARM_COUNT, LOT, WAFER " +
+            "XBAR, SIGMA, UCL, LCL, AVG1STD, AVG_1STD, AVG2STD, AVG_2STD, MEAN_VALUE, ALARM_COUNT, LOT, WAFER, MONITOR_TYPE " +
             "FROM " + ChartTable + " WITH (NOLOCK) " +
             "WHERE CHART_ID IN (" + string.Join(",", ph) + ") " +
             "AND UPDATE_TIME >= @p" + pStart + " AND UPDATE_TIME < @p" + pEnd + " " +
@@ -981,7 +993,8 @@ public partial class NPW_Alarm : Page
                 { "mean", row["MEAN_VALUE"] },
                 { "alarm", row["ALARM_COUNT"] },
                 { "lot", row["LOT"] },
-                { "wafer", row["WAFER"] }
+                { "wafer", row["WAFER"] },
+                { "mt", row["MONITOR_TYPE"] }
             });
         }
 

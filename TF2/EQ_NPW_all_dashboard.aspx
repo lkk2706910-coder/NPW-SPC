@@ -344,6 +344,12 @@
 #detail-modal .map-box a { display: block; }
 #detail-modal .map-box a.zoom img { cursor: zoom-in; }
 #detail-modal .map-box a.wm img { cursor: crosshair; }
+#detail-modal .rt-group + .rt-group { margin-top: 10px; }
+#detail-modal .rt-row { display: flex; flex-wrap: wrap; gap: 10px; }
+#detail-modal .rt-item { margin: 0; width: 170px; text-align: center; font-size: 11px; color: #475467; line-height: 1.5; }
+#detail-modal .rt-item img { width: 100%; display: block; border: 1px solid #e4e7ec; border-radius: 6px; cursor: zoom-in; }
+#detail-modal .rt-item .ng { color: #c00; }
+#detail-modal .rt-empty { height: 120px; display: flex; align-items: center; justify-content: center; background: #f5f7fa; border: 1px dashed #d0d5dd; border-radius: 6px; color: #98a2b3; }
 #detail-modal .map-hint { font-size: 11px; color: #98a2b3; margin-top: 6px; text-align: center; }
 /* EMST 填寫區塊 */
 #detail-modal .emst { margin-top: 14px; }
@@ -441,6 +447,46 @@
 
         // ===== 狀態 =====
         let rawData=[];
+        // ===== 重測判定（表格與 alarm count 都不算重測）=====
+        // 同一張 chart 依時間排序：alarm 點（ALARM_COUNT>=1）之後的「第一批進點」＝
+        //   alarm 後第一點（不限間隔，但要在 alarm 當天或隔天）＋之後每一點和前一點相差不超過 1 小時的連續點。
+        // 第一批裡 MONITOR_TYPE=DOWN 的點視為重測，不列入表格與 alarm count；重測本身若 alarm 會再開始新的一批。
+        const RT_GAP_MS=3600000;
+        let _retestKeys=new Set();   // 'CHART_ID|CHART_SEQ'
+        function rtTs(s){const t=Date.parse(String(s||'').replace(' ','T'));return isNaN(t)?null:t;}
+        function rtDayStart(t){const d=new Date(t);return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();}
+        function rtBatchFlags(pts){
+            const out=[];let origin=null,prev=null,inBatch=false;
+            for(const p of pts){
+                let member=false;
+                if(origin!=null){
+                    if(!inBatch){member=p.t<rtDayStart(origin)+2*86400000;inBatch=member;if(!member)origin=null;}
+                    else{member=(p.t-prev)<=RT_GAP_MS;if(!member){origin=null;inBatch=false;}}
+                }
+                out.push(member);prev=p.t;
+                if(p.alarm){origin=p.t;inBatch=false;}
+            }
+            return out;
+        }
+        // prevRows：前一天的進點（跨天的重測要靠它判斷）；舊版後端沒有這個欄位時只判斷當天
+        function computeRetestKeys(rows,prevRows){
+            const by={};
+            const add=(r,isPrev)=>{
+                const cid=String(r.CHART_ID==null?'':r.CHART_ID),t=rtTs(r.UPDATE_TS);
+                if(!cid||t==null)return;
+                (by[cid]=by[cid]||[]).push({t,seq:String(r.CHART_SEQ==null?'':r.CHART_SEQ).trim(),alarm:Number(r.ALARM_COUNT)>=1,down:String(r.MONITOR_TYPE||'').toUpperCase()==='DOWN',prev:isPrev});
+            };
+            (prevRows||[]).forEach(r=>add(r,true));
+            (rows||[]).forEach(r=>add(r,false));
+            const keys=new Set();
+            Object.keys(by).forEach(cid=>{
+                const pts=by[cid].sort((a,b)=>a.t-b.t||(Number(a.seq)-Number(b.seq)));
+                const f=rtBatchFlags(pts);
+                pts.forEach((p,i)=>{if(f[i]&&p.down&&!p.prev)keys.add(cid+'|'+p.seq);});
+            });
+            return keys;
+        }
+        function isRetestRow(row){return _retestKeys.has(String(row.CHART_ID==null?'':row.CHART_ID)+'|'+String(row.CHART_SEQ==null?'':row.CHART_SEQ).trim());}
         let chartAlarmStats={};
         let chartAlarmDateStats={};
         let chartMeasurePu={}; // key|chartKey -> MEASUREPU
@@ -467,12 +513,13 @@
                 const data=await res.json();
                 if(!data.ok)throw new Error(data.error||('HTTP '+res.status));
                 rawData=data.rows||[];
-                setStatus('資料載入完成（'+(data.week?data.week.label:'')+'　'+rawData.length+' 筆）','#006400');
+                _retestKeys=computeRetestKeys(rawData,data.prevRows);
+                setStatus('資料載入完成（'+(data.week?data.week.label:'')+'　'+rawData.length+' 筆'+(_retestKeys.size?'，已濾掉重測 '+_retestKeys.size+' 點':'')+'）','#006400');
             }catch(err){
                 console.error(err);
                 setStatus('','');
                 showError('讀取資料發生錯誤：\n'+err.message);
-                rawData=[];
+                rawData=[];_retestKeys=new Set();
                 throw err;
             }
         }
@@ -519,6 +566,7 @@
                 // Alarm 條件（MONITOR_TYPE 改為 all，不再篩選；型別另以欄位顯示）
                 // DOWN 紀錄的 ALARM_COUNT 多為 0，但仍要列出：DOWN 一律視為要顯示的列
                 if(!(alarmCnt>=1)&&MT!=='DOWN')continue;
+                if(isRetestRow(row))continue;   // 重測：表格與 alarm count 都不算
 
                 let isAdder;
                 if(CT==='C-C'){isAdder=true;ds.alarmAdder+=1;es.sum.alarmAdder+=1;}
@@ -703,6 +751,7 @@
                 if(typeof ut==='string'){ut=ut.substring(0,10);}else{const j=new Date(ut);if(isNaN(j.getTime()))continue;ut=fmtYMDDash(j);}
                 if(!days.includes(ut))continue;
                 if(!(Number(row.ALARM_COUNT)>=1)&&String(row.MONITOR_TYPE||'').toUpperCase()!=='DOWN')continue;
+                if(isRetestRow(row))continue;
                 const CT=String(row.CHART_TYPE||'').trim().toUpperCase();
                 let isAdder;if(CT==='C-C')isAdder=true;else if(CT==='XBAR')isAdder=false;else continue;
                 const plk=_portLookup[String(row.LOT||'')+'|'+ut+'|'+(isAdder?'A':'N')];
@@ -1593,6 +1642,7 @@
           var sibSide = sibName ? dSideOfName(sibName) : '';
           $('d-spark-title').innerHTML = (mySide ? escapeHtml(mySide) : 'Chart') + '<span class="cn">' + escapeHtml(row.CHART_NAME || '') + '</span><span class="me">（本筆 alarm）</span>';
           var sparkOpts = { block: block, uclLclPct: block === 'A' ? 0.10 : 0.01 };
+          loadRetest(seq, cd, row, sibName, endDate);
 
           cd.pTrend = callApi('chartdata', { cid: row.UCHART_ID, end: endDate, days: TREND_DAYS })
             .then(function (data) {
@@ -2161,6 +2211,141 @@
           }
         }
 
+        // ===== 重測 Map：alarm 點之後的第一批連續進點（S1 / S2 都列）=====
+        //   規則：alarm 點後的第一點不限間隔（限當天或隔天），之後每一點和前一點相差不超過 1 小時就繼續算
+        //   另一個 side 沒有 alarm 時，以時間最接近本筆 alarm 的那一點當基準
+        var RT_MAX = 6;   // 每個 side 最多顯示幾點
+
+        function rtDayPlus(day, n) { var d = new Date(day + 'T00:00:00'); d.setDate(d.getDate() + n); return toISODateLocal(d); }
+
+        function rtPickAfter(pts, startIdx, originT) {
+          var out = [], prev = null, limit = rtDayStart(originT) + 2 * 86400000;
+          for (var i = Math.max(0, startIdx); i < pts.length; i++) {
+            var t = rtTs(pts[i].d);
+            if (t == null) continue;
+            if (!out.length) { if (t >= limit) break; }
+            else if (t - prev > RT_GAP_MS) break;
+            out.push(pts[i]); prev = t;
+          }
+          return out;
+        }
+
+        function rtAnchorMine(pts, row, day) {
+          var i;
+          for (i = 0; i < pts.length; i++) if (String(pts[i].seq) === String(row.CHART_SEQ)) return i;
+          for (i = pts.length - 1; i >= 0; i--) if (String(pts[i].d || '').substring(0, 10) === day && Number(pts[i].alarm) >= 1) return i;
+          return -1;
+        }
+
+        // 回傳基準點的 index；-1 表示所有點都在 alarm 之後（從第一點開始算）
+        function rtAnchorSib(pts, sibRow, T) {
+          var i;
+          if (sibRow) for (i = 0; i < pts.length; i++) if (String(pts[i].seq) === String(sibRow.chartSeq)) return i;
+          var best = -1, bd = Infinity;
+          for (i = 0; i < pts.length; i++) {
+            var t = rtTs(pts[i].d);
+            if (t == null) continue;
+            var d = Math.abs(t - T);
+            if (d <= RT_GAP_MS && d < bd) { bd = d; best = i; }
+          }
+          if (best >= 0) return best;
+          for (i = pts.length - 1; i >= 0; i--) { var t2 = rtTs(pts[i].d); if (t2 != null && t2 <= T) return i; }
+          return -1;
+        }
+
+        function rtIsNg(p, isN) {
+          if (Number(p.alarm) >= 1) return true;
+          var m = p.mean == null ? NaN : Number(p.mean);
+          if (!isFinite(m)) return false;
+          if (p.ucl != null && isFinite(Number(p.ucl)) && m > Number(p.ucl)) return true;
+          if (isN && p.lcl != null && isFinite(Number(p.lcl)) && m < Number(p.lcl)) return true;
+          return false;
+        }
+
+        function rtGroup(side, name, cid, site, pts, note, isN) {
+          return {
+            side: side, name: name, cid: cid, site: site, note: note || '',
+            more: Math.max(0, pts.length - RT_MAX),
+            points: pts.slice(0, RT_MAX).map(function (p) {
+              return {
+                seq: String(p.seq), d: String(p.d || '').replace('T', ' '), mean: p.mean, lot: p.lot, wafer: p.wafer,
+                ng: rtIsNg(p, isN), mt: String(p.mt || '').toUpperCase(), url: '', img: null
+              };
+            })
+          };
+        }
+
+        function rtCaption(p) {
+          var mean = p.mean == null ? '-' : String(p.mean);
+          return {
+            l1: String(p.d).substring(5, 16) + '　' + mean,
+            l2: [p.lot ? 'LOT ' + p.lot : '', (p.wafer != null && p.wafer !== '') ? 'W' + p.wafer : '', p.mt].filter(Boolean).join(' · ')
+          };
+        }
+
+        function rtRender(groups, loading) {
+          var html = groups.map(function (g) {
+            var h = '<div class="rt-group"><div class="spark-title">' + escapeHtml(g.side || 'Chart') + '<span class="cn">' + escapeHtml(g.name || '') + '</span></div>';
+            if (!g.points.length) return h + '<div class="map-hint" style="text-align:left;">' + escapeHtml(g.note || '無重測點') + '</div></div>';
+            h += '<div class="rt-row">' + g.points.map(function (p) {
+              var c = rtCaption(p);
+              var pic = p.url
+                ? '<a href="' + escapeHtml(p.url) + '" target="_blank" rel="noopener noreferrer" title="開原圖"><img src="' + escapeHtml(p.url) + '" alt="重測 Map" loading="lazy"></a>'
+                : '<div class="rt-empty">' + (loading ? '載入中…' : '無 Map') + '</div>';
+              return '<figure class="rt-item">' + pic + '<figcaption>' + escapeHtml(c.l1) + (p.ng ? ' <b class="ng">NG</b>' : '')
+                + '<br>' + escapeHtml(c.l2) + '</figcaption></figure>';
+            }).join('') + '</div>';
+            if (g.more) h += '<div class="map-hint" style="text-align:left;">還有 ' + g.more + ' 點未顯示</div>';
+            return h + '</div>';
+          }).join('');
+          $('d-retest').innerHTML = html || '無重測點';
+        }
+
+        function loadRetest(seq, cd, row, sibName, endDate) {
+          var isN = cd.block === 'N';
+          $('d-retest').textContent = '載入中…';
+          cd.retest = [];
+          cd.pRetest = Promise.resolve(sibName ? dFindChartId(sibName) : null).then(function (cid2) {
+            var cids = [String(row.UCHART_ID)];
+            if (cid2 && String(cid2) !== cids[0]) cids.push(String(cid2));
+            // 取 alarm 日前 2 天 ~ 後 2 天：重測可能跨天
+            var url = PAGE + '?op=chartdata&cids=' + encodeURIComponent(cids.join(',')) + '&end=' + encodeURIComponent(rtDayPlus(endDate, 2)) + '&days=5&_=' + Date.now();
+            return fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (data) {
+              if (!data || data.ok === false) throw new Error((data && data.error) || 'chartdata 失敗');
+              var series = data.series || {};
+              var site = siteOf(row.PROCESSINGUNIT);
+              var mine = series[cids[0]] || [];
+              var ai = rtAnchorMine(mine, row, endDate);
+              var originT = ai >= 0 ? rtTs(mine[ai].d) : null;
+              var groups = [rtGroup(dSideOfName(row.CHART_NAME), row.CHART_NAME || '', cids[0], site,
+                originT == null ? [] : rtPickAfter(mine, ai + 1, originT), originT == null ? '找不到 alarm 點，無法判斷重測' : '', isN)];
+              if (sibName) {
+                var sp = cids.length > 1 ? (series[cids[1]] || []) : [];
+                var picked = [];
+                if (cids.length > 1 && originT != null) picked = rtPickAfter(sp, rtAnchorSib(sp, dpkFindSiblingRow(sibName, endDate, !isN), originT) + 1, originT);
+                groups.push(rtGroup(dSideOfName(sibName), sibName, cids[1] || '', site, picked, cids.length > 1 ? '' : '找不到對應 chart', isN));
+              }
+              groups.sort(function (a, b) { return String(a.side) < String(b.side) ? -1 : (String(a.side) > String(b.side) ? 1 : 0); });
+              cd.retest = groups;
+              if (seq === _detailSeq) rtRender(groups, true);
+
+              var jobs = [];
+              groups.forEach(function (g) {
+                g.points.forEach(function (p) {
+                  var pv = p.mean == null ? '' : String(p.mean);
+                  var job = isN
+                    ? fetchProfile(g.site, g.cid, p.seq, pv, p.wafer == null ? '' : String(p.wafer), true).then(function (r) { p.url = (r && r.ok && r.imgUrl) ? String(r.imgUrl) : ''; })
+                    : fetchProxy(g.site, g.cid, p.seq, pv, true).then(function (r) { p.url = (r && r.ok && r.adderMapImgUrl) ? String(r.adderMapImgUrl) : ''; });
+                  jobs.push(job.catch(function () {}));
+                });
+              });
+              return Promise.all(jobs).then(function () { if (seq === _detailSeq) rtRender(groups, false); });
+            });
+          }).catch(function (err) {
+            if (seq === _detailSeq) $('d-retest').textContent = '重測資料載入失敗：' + ((err && err.message) || err);
+          });
+        }
+
         // ===== 打包並下載：Trend chart + Map + 對位置 合成一張 PNG =====
         //   Trend：S1 / S2 左右並排；Map、對位置：當天 NG 的 side 都放（S1/S2 同一天都 NG 就兩邊都有）
         //   SPC 的圖在另一台主機，直接畫進 canvas 會被瀏覽器擋下無法匯出，所以經本頁的 ?op=mapimg 取同網域的圖
@@ -2337,11 +2522,22 @@
             });
           }
 
-          return Promise.all([cd.pTrend || Promise.resolve(), cd.pSib || Promise.resolve()]).then(function () {
+          var retest = [];
+          return Promise.all([cd.pTrend || Promise.resolve(), cd.pSib || Promise.resolve(), cd.pRetest || Promise.resolve()]).then(function () {
             mine.pts = cd.trendPts || [];
             if (sib) sib.pts = cd.sibPts || [];
-            return Promise.all(sides.map(sideAssets));
-          }).then(function () { return { sides: sides, warn: warn }; });
+            retest = cd.retest || [];
+            var rtJobs = [];
+            retest.forEach(function (g) {
+              g.points.forEach(function (p) {
+                rtJobs.push(dpkLoadImage(p.url).then(function (img) { p.img = img; }));
+              });
+            });
+            return Promise.all(sides.map(sideAssets).concat(rtJobs));
+          }).then(function () {
+            if (retest.some(function (g) { return g.points.some(function (p) { return p.url && !p.img; }); })) warn.push('重測 Map 圖載入失敗');
+            return { sides: sides, warn: warn, retest: retest };
+          });
         }
 
         // 明細上方的欄位（取畫面上已載入的值）
@@ -2410,12 +2606,29 @@
           });
           if (!mapCells.length) mapRowH = 40;
 
+          // ---- 重測 Map：每個 side 一組，小圖排成格子 ----
+          var rt = parts.retest || [];
+          var rtHas = rt.some(function (g) { return g.points.length; });
+          var rtGroupW = rt.length === 2 ? HALF : IW;
+          var rtPer = rt.length === 2 ? 3 : 6;
+          var rtCellW = (rtGroupW - GAP * (rtPer - 1)) / rtPer;
+          var rtImgH = 0, rtRows = 0;
+          rt.forEach(function (g) {
+            rtRows = Math.max(rtRows, Math.ceil(g.points.length / rtPer));
+            g.points.forEach(function (p) {
+              rtImgH = Math.max(rtImgH, p.img ? Math.min(rtCellW * 1.5, rtCellW * p.img.naturalHeight / p.img.naturalWidth) : 110);
+            });
+          });
+          var rtCellH = rtImgH + 44;
+          var rtH = rtHas ? LABEL_H + rtRows * rtCellH : LABEL_H + 26;
+
           var wmSides = ng;
           var wmRowH = wmSides.some(function (s) { return s.wm && s.wm.canvas; }) ? WM_H : EMPTY_H;
 
           var H = PAD + 34 + infoLines.length * 22 + 12
                 + SEC_H + LABEL_H + TREND_H + GAP
                 + SEC_H + LABEL_H + mapRowH + GAP
+                + SEC_H + rtH + GAP
                 + SEC_H + LABEL_H + wmRowH + GAP
                 + 20 + PAD;
 
@@ -2495,6 +2708,37 @@
             });
           });
           y += LABEL_H + mapRowH + GAP;
+
+          // ---- 重測 Map ----
+          section('重測 ' + (isN ? 'Profile' : 'Map') + '（alarm 後第一批連續進點）', y); y += SEC_H;
+          if (!rt.length) text('無重測點', PAD, y + LABEL_H / 2, '14px', '#888');
+          rt.forEach(function (g, i) {
+            var gx = slotX(i, rt.length);
+            sideLabel({ side: g.side, name: g.name, ng: false }, '', gx, y, rtGroupW);
+            if (!g.points.length) { text(g.note || '無重測點', gx, y + LABEL_H + 12, '14px', '#888'); return; }
+            g.points.forEach(function (p, k) {
+              var x = gx + (k % rtPer) * (rtCellW + GAP);
+              var cy = y + LABEL_H + Math.floor(k / rtPer) * rtCellH;
+              if (p.img) {
+                var r = Math.min(rtCellW / p.img.naturalWidth, rtImgH / p.img.naturalHeight);
+                var dw = p.img.naturalWidth * r, dh = p.img.naturalHeight * r;
+                ctx.drawImage(p.img, x + (rtCellW - dw) / 2, cy, dw, dh);
+              } else {
+                box(x, cy, rtCellW, Math.min(rtImgH, 110), p.url ? '圖片載入失敗' : '無 Map');
+              }
+              var c = rtCaption(p);
+              ctx.font = '12px ' + DPK_FONT;
+              var l1 = c.l1 + (p.ng ? '　' : ''), w1 = ctx.measureText(l1).width;
+              ctx.font = 'bold 12px ' + DPK_FONT;
+              var wn = p.ng ? ctx.measureText('NG').width : 0;
+              var sx = x + (rtCellW - w1 - wn) / 2;
+              text(l1, sx, cy + rtImgH + 12, '12px', '#333');
+              if (p.ng) text('NG', sx + w1, cy + rtImgH + 12, 'bold 12px', '#c00');
+              ctx.font = '12px ' + DPK_FONT;
+              text(dpkFitText(ctx, c.l2, rtCellW), x + rtCellW / 2, cy + rtImgH + 29, '12px', '#666', 'center');
+            });
+          });
+          y += rtH + GAP;
 
           // ---- 對位置 ----
           section('對位置', y); y += SEC_H;
@@ -2886,6 +3130,11 @@
           <h4>對位置 <small id="d-wm-title">點擊可放大</small></h4>
           <iframe class="wm-inline blank" id="d-wm-frame" title="Wafer Match（內嵌）" src="about:blank"></iframe>
           <div class="map-box" id="d-wm-placeholder">等待 Map 載入…</div>
+        </div>
+        <!-- 重測 Map：alarm 點之後的第一批連續進點，S1 / S2 都列（ADDER 放 ADDER_Map、NON-ADDER 放 Profile） -->
+        <div class="card" id="d-card-retest" style="grid-column: 1 / -1;">
+          <h4>重測 Map <small>alarm 後第一批連續進點（點與點相差不超過 1 小時；每個 side 最多 6 點）</small></h4>
+          <div id="d-retest">載入中…</div>
         </div>
       </div>
 
