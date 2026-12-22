@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TF2 NPW Alarm 週報</title>
+    <title>T_EQ1 AMAT NPW</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.3.0/dist/chart.umd.min.js"></script>
     <style>
         :root {
@@ -225,7 +225,7 @@
 </head>
 <body>
     <div class="topbar">
-        <h1>TF2 NPW</h1>
+        <h1>T_EQ1 AMAT NPW</h1>
         <div class="seg-tabs">
             <button type="button" class="seg-btn active" data-sec="weekly">NPW Alarm 週報</button>
             <button type="button" class="seg-btn" data-sec="downchart">down chart 作業區</button>
@@ -243,6 +243,13 @@
         .npw-report-card .npw-date-wrap{display:inline-flex;align-items:center;gap:4px;}
         .npw-report-card #calBtn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid #999;border-radius:4px;background:#fff;color:#1976d2;cursor:pointer;}
         .npw-report-card #calBtn:hover{background:#eef4ff;border-color:#1976d2;}
+        .npw-report-card .npw-gear{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid #999;border-radius:6px;background:#fff;color:#444;cursor:pointer;}
+        .npw-report-card .npw-gear:hover{background:#e8f0fb;color:#1976d2;border-color:#1976d2;}
+        .target-cfg{border-collapse:collapse;margin-top:10px;width:100%;}
+        .target-cfg th,.target-cfg td{border:1px solid #bbb;padding:6px 8px;text-align:center;font-size:13px;}
+        .target-cfg th{background:#f1f5f9;}
+        .target-cfg td.ent{text-align:left;font-weight:700;}
+        .target-cfg input{width:90px;padding:4px 6px;border:1px solid #999;border-radius:4px;font-size:13px;text-align:right;}
         .npw-report-card #reloadBtn{padding:6px 14px;border:0;border-radius:6px;background:#1976d2;color:#fff;cursor:pointer;}
         .npw-report-card .npw-week-hint{color:#0f4aa8;font-weight:700;}
         .npw-report-card .npw-status{color:#555;font-size:12px;}
@@ -302,6 +309,9 @@
                 </span>
                 <span class="npw-week-hint" id="weekHint"></span>
                 <button id="reloadBtn" type="button">重新整理</button>
+                <button id="targetCfgBtn" type="button" class="npw-gear" title="設定 Weekly Target Count（所有人共用）" aria-label="設定 alarm count target">
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.59-.22l-2.39.96a7.1 7.1 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.5.5 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.48.48 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
+                </button>
                 <span id="status" class="npw-status">資料載入中...</span>
             </div>
             <div id="error" class="npw-error" style="display:none;"></div>
@@ -506,6 +516,21 @@
             </div>
         </div>
     </div>
+    <!-- Weekly Target Count 設定（週報區的齒輪） -->
+    <div id="targetCfgModal" class="iauto-modal" hidden>
+        <div class="iauto-box" style="width:460px;">
+            <h3>Alarm Count Target 設定</h3>
+            <div class="hint">Weekly Target Count，存檔後所有人看到的都會改（週報表格、粉紅標記、作業區上方的 Target）。</div>
+            <table class="target-cfg" id="targetCfgTable"></table>
+            <div class="hint" id="targetCfgInfo" style="margin-top:6px;"></div>
+            <div class="err" id="targetCfgErr" style="color:#b91c1c;margin-top:4px;"></div>
+            <div class="actions">
+                <button type="button" class="btn ghost" id="targetCfgReset" title="把輸入框填回程式內建的預設值（按儲存才生效）">填回預設值</button>
+                <button type="button" class="btn ghost" id="targetCfgCancel">取消</button>
+                <button type="button" class="btn" id="targetCfgSave">儲存</button>
+            </div>
+        </div>
+    </div>
     <!-- 工作狀態 / 結果 -->
     <div id="iautoJobModal" class="iauto-modal" hidden>
         <div class="iauto-box">
@@ -558,7 +583,10 @@
         // ===== 目標設定（沿用原工具給定值）=====
         const WEEKLY_TARGET_ADDER={NISACVD:6,ULKCVD:6,SACVD:7,TEOSPE:10,CUSILPE:5,BLOKCVD:5,DARC:1,OXSE:1,APF:1,TTOX:0,ALDOX:0,HKG:2,CUTTOX:1,SILPE:0,CULKCVD:0};
         const WEEKLY_TARGET_NON_ADDER={CUSILPE:19,ULKCVD:20,TEOSPE:17,SACVD:14,NISACVD:17,OXSE:2,HKG:3,TTOX:2,DARC:5,SILPE:1,BLOKCVD:2,APF:5,CUTTOX:3,CUKVALUE:0,CULKCVD:1,ALDOX:1};
-        function getWeeklyTargetCount(e,isAdder){const t=isAdder?WEEKLY_TARGET_ADDER:WEEKLY_TARGET_NON_ADDER;return t[e]!=null?t[e]:0;}
+        // 齒輪設定存的值（伺服器 shared\alarm_targets.json，所有人共用）蓋過上面的內建值：{adder:{NISACVD:6,…},nonAdder:{…},by,at}
+        let _targetCfg={adder:{},nonAdder:{}};
+        function getWeeklyTargetDefault(e,isAdder){const t=isAdder?WEEKLY_TARGET_ADDER:WEEKLY_TARGET_NON_ADDER;return t[e]!=null?t[e]:0;}
+        function getWeeklyTargetCount(e,isAdder){const o=(isAdder?_targetCfg.adder:_targetCfg.nonAdder)||{};const v=o[e];return (v!=null&&v!==''&&isFinite(Number(v)))?Number(v):getWeeklyTargetDefault(e,isAdder);}
         const WEEKLY_TARGET_RATE_ADDER={ULKCVD:1.49,TEOSPE:1.26,SACVD:1.35,BLOKCVD:1.95,CUSILPE:1.09,CUTTOX:0.52,NISACVD:1.17,HKG:1.46,DARC:1.84,SILPE:2.10,APF:0.62,OXSE:2.22,TTOX:0.68,CULKCVD:0.00};
         const WEEKLY_TARGET_RATE_NON_ADDER={TEOSPE:0.90,SACVD:0.60,ULKCVD:0.90,CUSILPE:0.60,HKG:0.60,NISACVD:0.60,TTOX:0.60,SILPE:0.60,DARC:0.60,BLOKCVD:0.60,CUTTOX:0.60,APF:0.60,OXSE:0.60,CULKCVD:0.60,CUKVALUE:0.60,ALDOX:0.60};
         function getWeeklyTargetRate(e,isAdder){const t=isAdder?WEEKLY_TARGET_RATE_ADDER:WEEKLY_TARGET_RATE_NON_ADDER;return t[e]!=null?t[e]:0;}
@@ -2176,7 +2204,46 @@
             const dcTab=document.querySelector('.seg-btn[data-sec="downchart"]');
             if(dcTab)dcTab.addEventListener('click',()=>loadSchedChecksServer());
 
+            // ===== 齒輪：Weekly Target Count 設定 =====
+            const curPicked=()=>input.value?new Date(input.value+'T00:00:00'):new Date();
+            const redrawTargets=()=>{try{if(_lastStats)refreshTables(curPicked());}catch(e){}};
+            async function loadTargetCfg(){
+                try{const r=await fetch(PAGE+'?op=iautoshared&name=alarm_targets.json',{cache:'no-store'});const d=await r.json();
+                    if(!d||!d.ok||!d.text)return;const o=JSON.parse(d.text);
+                    if(o&&typeof o==='object'){_targetCfg={adder:o.adder||{},nonAdder:o.nonAdder||{},by:o.by||'',at:o.at||''};redrawTargets();}
+                }catch(e){}
+            }
+            (function(){
+                const modal=document.getElementById('targetCfgModal'),tbl=document.getElementById('targetCfgTable'),err=document.getElementById('targetCfgErr'),info=document.getElementById('targetCfgInfo');
+                const btn=document.getElementById('targetCfgBtn');if(!modal||!btn)return;
+                const ents=()=>Array.from(document.querySelectorAll('#tblAdder tbody tr[data-entity]')).map(tr=>tr.getAttribute('data-entity'));
+                const fill=useDefault=>{
+                    tbl.innerHTML='<tr><th>Entity</th><th>ADDER</th><th>NON-ADDER</th></tr>'+ents().map(e=>'<tr><td class="ent">'+escapeHtml(e)+'</td>'
+                        +[true,false].map(a=>'<td><input type="number" min="0" step="1" data-ent="'+escapeHtml(e)+'" data-adder="'+(a?'1':'0')+'" value="'+(useDefault?getWeeklyTargetDefault(e,a):getWeeklyTargetCount(e,a))+'" title="預設 '+getWeeklyTargetDefault(e,a)+'"></td>').join('')+'</tr>').join('');
+                };
+                btn.addEventListener('click',async()=>{err.textContent='';await loadTargetCfg();fill(false);
+                    info.textContent=_targetCfg.at?('上次修改：'+(_targetCfg.by||'')+'　'+_targetCfg.at):'目前使用程式內建的預設值';modal.hidden=false;});
+                document.getElementById('targetCfgCancel').addEventListener('click',()=>{modal.hidden=true;});
+                document.getElementById('targetCfgReset').addEventListener('click',()=>{fill(true);});
+                modal.addEventListener('click',e=>{if(e.target===modal)modal.hidden=true;});
+                document.getElementById('targetCfgSave').addEventListener('click',async()=>{
+                    err.textContent='';
+                    const cfg={adder:Object.assign({},_targetCfg.adder),nonAdder:Object.assign({},_targetCfg.nonAdder)};let bad='';
+                    tbl.querySelectorAll('input[data-ent]').forEach(i=>{const v=String(i.value).trim(),n=Number(v);
+                        if(v===''||!isFinite(n)||n<0||Math.floor(n)!==n){bad=i.getAttribute('data-ent');return;}
+                        (i.getAttribute('data-adder')==='1'?cfg.adder:cfg.nonAdder)[i.getAttribute('data-ent')]=n;});
+                    if(bad){err.textContent=bad+' 的 target 要填 0 以上的整數';return;}
+                    const by=(typeof ensureUser==='function'?ensureUser():'')||'';const now=new Date();
+                    cfg.by=by;cfg.at=fmtYMDDash(now)+' '+String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+                    try{const r=await fetch(PAGE+'?op=iautoshared',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'alarm_targets.json',text:JSON.stringify(cfg)})});
+                        const d=await r.json();if(!r.ok||!d.ok)throw new Error((d&&d.error)||('HTTP '+r.status));
+                        _targetCfg=cfg;modal.hidden=true;redrawTargets();
+                    }catch(e){err.textContent='儲存失敗：'+e.message+'（伺服器的 NPW_Alarm.aspx.cs 要一起更新）';}
+                });
+            })();
+
             reload(today);
+            loadTargetCfg();
             loadSchedChecksServer(); // 載入共用勾選狀態，完成後會重繪排程
             // 多人即時同步：作業區開著時每 12 秒重抓一次別人的勾選
             setInterval(()=>{

@@ -971,7 +971,7 @@ public partial class NPW_Alarm : Page
     //   GET  ?op=iautoshared&user=&name=  /  POST { user, name, text }   shared\strategy.json | sched_cache.json
     //   POST ?op=iautoprune       { user, keepDays }             delete logs / images / jobs older than keepDays
     private static readonly Regex IautoTicketRx = new Regex("^([0-9]{21})-([a-f0-9]{32})\\.ticket$");
-    private static readonly string[] IautoSharedFiles = new string[] { "strategy.json", "sched_cache.json" };
+    private static readonly string[] IautoSharedFiles = new string[] { "strategy.json", "sched_cache.json", "alarm_targets.json" };
 
     private string IautoWorkerUser(Dictionary<string, object> req)
     {
