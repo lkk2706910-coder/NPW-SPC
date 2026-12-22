@@ -1598,6 +1598,7 @@
               // wafer count 也用 EMST Tool 查（NON-ADDER 會查到 RECIPE 尾碼那個 chamber）
               if (wcEnabled) loadWaferCount(seq, _currentDetail.emstTool, recipe);
               emstLoadSaved(seq);
+              cd.recipeReady = true; emstFillRemon(cd);
             })
             .catch(function (err) {
               if (seq !== _detailSeq) return;
@@ -1611,6 +1612,7 @@
               emstSetTool(_currentDetail.emstTool);
               if (wcEnabled) loadWaferCount(seq, _currentDetail.emstTool, row.RECIPE);
               emstLoadSaved(seq);
+              cd.recipeReady = true; emstFillRemon(cd);
             });
 
           // Port（跨庫查詢較慢）與 Trend chart 不依賴明細，平行載入
@@ -1699,6 +1701,26 @@
         function emstSetTool(tool) {
           if (_emst.saved || _emst.touched.tool) return;
           $('emst-tool').value = tool || '';
+        }
+
+        // Follow up 第一項自動帶重測 data：5-1.Remon (RECIPE) data (S1第一片,S2第一片; S1第二片,S2第二片; ...)
+        //   值是重測 Map 那幾點的 MEAN_VALUE（ADDER 就是 PA 顆數），S1 / S2 依進點順序一對一配對；
+        //   已有儲存內容、或使用者動過 Follow up 就不覆蓋。重測資料與明細（RECIPE）都到了才填。
+        function emstFillRemon(cd) {
+          if (!cd || cd !== _currentDetail || _emst.saved || _emst.touched.followup) return;
+          if (!cd.retest || !cd.retest.length || !cd.recipeReady) return;
+          var cols = cd.retest.map(function (g) { return g.vals || []; });
+          var n = Math.max.apply(null, cols.map(function (c) { return c.length; }));
+          if (!n) return;
+          var pairs = [];
+          for (var i = 0; i < n; i++) pairs.push(cols.map(function (c) { return (c[i] == null || c[i] === '') ? '-' : String(c[i]); }).join(','));
+          var recipe = String((cd.npw && cd.npw.RECIPE) || (cd.row && cd.row.RECIPE) || '').trim();
+          var line = '5-1.Remon (' + recipe + ') data (' + pairs.join('; ') + ')';
+          var ta = $('emst-followup'), cur = ta.value.trim();
+          // 只在還是預設值、或上一次自動填的內容時才寫入
+          if (cur !== '' && cur !== '5-1.' && cur !== (_emst.remonAuto || '')) return;
+          ta.value = line;
+          _emst.remonAuto = line;
         }
 
         function emstSetWaferCount(text) {
@@ -2257,6 +2279,7 @@
           return {
             side: side, name: name, cid: cid, site: site, note: note || '',
             more: Math.max(0, pts.length - RT_MAX),
+            vals: pts.map(function (p) { return p.mean; }),   // 全部重測點的值（EMST Follow up 用，不受顯示上限影響）
             points: pts.slice(0, RT_MAX).map(function (p, i, arr) {
               // 批次：和前一點相差超過 1 小時就算下一批
               if (i === 0) batch = 1;
@@ -2338,7 +2361,7 @@
               }
               groups.sort(function (a, b) { return String(a.side) < String(b.side) ? -1 : (String(a.side) > String(b.side) ? 1 : 0); });
               cd.retest = groups;
-              if (seq === _detailSeq) rtRender(groups, true);
+              if (seq === _detailSeq) { rtRender(groups, true); emstFillRemon(cd); }
 
               var jobs = [];
               groups.forEach(function (g) {
@@ -2839,6 +2862,7 @@
             $('emst-copy').addEventListener('click', emstCopy);
             $('emst-tool').addEventListener('input', function () { _emst.touched.tool = true; });
             $('emst-wc').addEventListener('input', function () { _emst.touched.wc = true; });
+            $('emst-followup').addEventListener('input', function () { _emst.touched.followup = true; });
             emstNumberedEnter($('emst-action'), '4');
             emstNumberedEnter($('emst-followup'), '5');
             $('detail-modal').addEventListener('click', function (e) { if (e.target === this) closeDetail(); });
