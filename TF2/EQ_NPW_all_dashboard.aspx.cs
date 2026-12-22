@@ -23,6 +23,7 @@ using System.Web.UI;
 //   GET  EQ_NPW_all_dashboard.aspx?op=port    -> Port lookup for one day (cached, see CachedJson)
 //   GET  EQ_NPW_all_dashboard.aspx?op=mapinfo -> SPC PRE/ADDER map + MeasurePU (cached)
 //   GET  EQ_NPW_all_dashboard.aspx?op=profileimg -> SPC profile image (cached)
+//   GET  EQ_NPW_all_dashboard.aspx?op=mapimg&u= -> same-origin copy of an SPC map image
 //        add &nocache=1 to any of the three to force a live query
 //
 // NOTE: keep this file pure ASCII. Some servers compile .cs as Big5/CP950,
@@ -149,6 +150,19 @@ public partial class NPW_Alarm : Page
             {
                 Response.StatusCode = 500;
                 Response.Write("{\"ok\":false,\"error\":\"" + JsonEscape(ex.Message) + "\"}");
+            }
+            Response.End();
+            return;
+        }
+        if (string.Equals(opStr, "mapimg", StringComparison.OrdinalIgnoreCase))
+        {
+            try { HandleMapImg(); }
+            catch (Exception ex)
+            {
+                Response.Clear();
+                Response.StatusCode = 502;
+                Response.ContentType = "text/plain; charset=utf-8";
+                Response.Write("mapimg failed: " + ex.Message);
             }
             Response.End();
             return;
@@ -1181,6 +1195,78 @@ public partial class NPW_Alarm : Page
             if (!string.IsNullOrEmpty(wafer) && abs.IndexOf(wafer, StringComparison.OrdinalIgnoreCase) >= 0) return abs;
         }
         return firstRaw;
+    }
+
+    // Same-origin copy of an SPC map / profile image. ?u=<absolute image url>
+    // The browser refuses to export a canvas that has a cross-origin image drawn
+    // on it, so the "pack and download" picture loads its images through here.
+    // Only http://10.10.101.170 is fetched, and only real image bytes
+    // (PNG / JPEG / GIF / BMP, checked by signature) are passed on.
+    private const int MapImgMaxBytes = 15 * 1024 * 1024;
+
+    private void HandleMapImg()
+    {
+        string u = (Request.QueryString["u"] ?? "").Trim();
+        Uri uri;
+        if (!Uri.TryCreate(u, UriKind.Absolute, out uri) ||
+            !string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(uri.Host, "10.10.101.170", StringComparison.OrdinalIgnoreCase) ||
+            uri.Port != 80)
+        {
+            Response.StatusCode = 400;
+            Response.ContentType = "text/plain; charset=utf-8";
+            Response.Write("url not allowed");
+            return;
+        }
+
+        var req = (HttpWebRequest)WebRequest.Create(uri);
+        req.Method = "GET";
+        req.UserAgent = "Mozilla/5.0";
+        req.Timeout = 20000;
+        req.ReadWriteTimeout = 20000;
+        req.AllowAutoRedirect = false;   // a redirect could leave the allowed host
+        req.UseDefaultCredentials = true;
+        req.Credentials = CredentialCache.DefaultCredentials;
+
+        byte[] data;
+        using (var resp = (HttpWebResponse)req.GetResponse())
+        using (var stream = resp.GetResponseStream())
+        using (var ms = new MemoryStream())
+        {
+            if (stream == null) throw new InvalidOperationException("empty response");
+            byte[] buf = new byte[81920];
+            int n;
+            while ((n = stream.Read(buf, 0, buf.Length)) > 0)
+            {
+                ms.Write(buf, 0, n);
+                if (ms.Length > MapImgMaxBytes) throw new InvalidOperationException("image too large");
+            }
+            data = ms.ToArray();
+        }
+
+        string ctype = SniffImageType(data);
+        if (ctype == null)
+        {
+            Response.StatusCode = 415;
+            Response.ContentType = "text/plain; charset=utf-8";
+            Response.Write("not an image");
+            return;
+        }
+
+        Response.ContentType = ctype;
+        Response.Cache.SetCacheability(HttpCacheability.Private);
+        Response.Cache.SetMaxAge(TimeSpan.FromDays(1));
+        Response.BinaryWrite(data);
+    }
+
+    private static string SniffImageType(byte[] d)
+    {
+        if (d == null || d.Length < 4) return null;
+        if (d[0] == 0x89 && d[1] == 0x50 && d[2] == 0x4E && d[3] == 0x47) return "image/png";
+        if (d[0] == 0xFF && d[1] == 0xD8) return "image/jpeg";
+        if (d[0] == 0x47 && d[1] == 0x49 && d[2] == 0x46) return "image/gif";
+        if (d[0] == 0x42 && d[1] == 0x4D) return "image/bmp";
+        return null;
     }
 
     private static string AbsUrl(string src)

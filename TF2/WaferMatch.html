@@ -1333,7 +1333,9 @@ function loadMapImageAligned(url, side) {
     waferImages[side] = i;
     updateMgrPreview(side);
     draw();
+    window.__wmImgState = 'ok';     // 父頁（打包並下載）靠這個知道圖已畫好
   };
+  i.onerror = () => { window.__wmImgState = 'error'; };
   i.src = url;
 }
 
@@ -1357,6 +1359,7 @@ function wmApplyParams() {
   if (q.get('offset') != null) set('offset', q.get('offset'));
   draw();
   const img = q.get('img');
+  window.__wmImgState = img ? 'loading' : 'none';
   if (img) loadMapImageAligned(img, (q.get('side') === 'S2') ? 'S2' : 'S1');
 }
 

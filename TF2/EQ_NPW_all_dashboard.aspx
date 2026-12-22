@@ -276,6 +276,16 @@
   padding: 0 4px; cursor: pointer;
 }
 #detail-modal .modal-close:hover { background: rgba(255,255,255,.15); }
+/* 打包並下載：按鈕與狀態文字放在標題列右側 */
+#detail-modal .modal-tools { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+#detail-modal .pack-btn {
+  background: #fff; color: #1565c0; border: 0; border-radius: 6px; padding: 6px 12px;
+  font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+#detail-modal .pack-btn:hover { background: #e3f2fd; }
+#detail-modal .pack-btn:disabled { opacity: .6; cursor: wait; }
+#detail-modal .pack-status { font-size: 12px; max-width: 320px; text-align: right; }
+#detail-modal .pack-status.warn { color: #ffe082; }
 #detail-modal .modal-body { padding: 16px 18px 20px; }
 
 #detail-modal .info-grid {
@@ -1281,7 +1291,7 @@
 
         // ===== EMST 填寫明細（照抄 OCAP.aspx 的明細 JS；資料源改接本頁 op；命名避免與本頁函式衝突）=====
         const TREND_DAYS = 60;
-        const WM_VERSION = '2';
+        const WM_VERSION = '3';
         const EMST_NOTE_URL = PAGE + '?op=emst';
         function $(id) { return document.getElementById(id); }
         function dSetStatus(el, text, kind) { el.textContent = text; el.className = 'status' + (kind ? ' ' + kind : ''); }
@@ -1483,6 +1493,11 @@
 
           var ids = { uchart_id: row.UCHART_ID, chart_seq: row.CHART_SEQ };
           var endDate = String(row.CREATE_TIME || '').substring(0, 10);
+          // 打包並下載用：記下 alarm 日期，trend 的點位也留一份（cd.trendPts / cd.sibPts）
+          var cd = _currentDetail;
+          cd.endDate = endDate;
+          dpkSetStatus('');
+          $('d-pack').disabled = false;
 
           // 各來源耗時（伺服器端 / 含網路），用來判斷慢在哪一段
           _currentDetail.timing = {};
@@ -1579,8 +1594,9 @@
           $('d-spark-title').innerHTML = (mySide ? escapeHtml(mySide) : 'Chart') + '<span class="cn">' + escapeHtml(row.CHART_NAME || '') + '</span><span class="me">（本筆 alarm）</span>';
           var sparkOpts = { block: block, uclLclPct: block === 'A' ? 0.10 : 0.01 };
 
-          callApi('chartdata', { cid: row.UCHART_ID, end: endDate, days: TREND_DAYS })
+          cd.pTrend = callApi('chartdata', { cid: row.UCHART_ID, end: endDate, days: TREND_DAYS })
             .then(function (data) {
+              cd.trendPts = data.series || [];
               if (seq !== _detailSeq) return;
               markTiming('Trend', data);
               var pts = data.series || [];
@@ -1601,13 +1617,14 @@
             $('d-spark2-title').innerHTML = escapeHtml(sibSide) + '<span class="cn">' + escapeHtml(sibName) + '</span>';
             $('d-spark2-wrap').hidden = false;
             $('d-trend2-status').textContent = '載入中…';
-            dFindChartId(sibName)
+            cd.pSib = dFindChartId(sibName)
               .then(function (cid2) {
                 if (seq !== _detailSeq) return null;
                 if (!cid2) { $('d-trend2-status').textContent = '找不到對應 chart（' + sibName + '）'; $('d-spark2-wrap').hidden = true; return null; }
                 return callApi('chartdata', { cid: cid2, end: endDate, days: TREND_DAYS });
               })
               .then(function (data) {
+                if (data) cd.sibPts = data.series || [];
                 if (!data || seq !== _detailSeq) return;
                 var pts = data.series || [];
                 if (!pts.length) { $('d-trend2-status').textContent = '此區間沒有趨勢資料'; $('d-spark2-wrap').hidden = true; return; }
@@ -1767,6 +1784,8 @@
           var site = siteOf(d.PROCESSUNIT || d.PROCESSINGUNIT);
           var pv = d.MEAN_VALUE == null ? '' : String(d.MEAN_VALUE);
           var isNonAdder = _currentDetail && _currentDetail.block === 'N';
+          // 打包並下載會用同一組條件再取一次（命中快取）
+          if (_currentDetail) _currentDetail.mapArgs = { site: site, cid: String(d.UCHART_ID || ''), seq: String(d.CHART_SEQ || ''), pv: pv, wafer: d.WAFER == null ? '' : String(d.WAFER) };
           if (isNonAdder) loadProfile(seq, d, site, pv);
 
           fetchProxy(site, String(d.UCHART_ID || ''), String(d.CHART_SEQ || ''), pv, true)
@@ -2047,8 +2066,11 @@
           var tool = npw.PROCESSUNIT || row.PROCESSINGUNIT || '';
           var port = (_currentDetail.ports || []).join(', ');
           var cname = row.CHART_NAME || '';
-          var isProfile = _currentDetail.block === 'N';
+          return wmParamsCore(tool, port, cname, _currentDetail.block === 'N', imgUrl);
+        }
 
+        // 參數推導本體：明細目前這筆、以及打包時的另一個 side 都用它
+        function wmParamsCore(tool, port, cname, isProfile, imgUrl) {
           var p = isProfile ? wmDeriveProfileParams(tool, port, cname) : wmDeriveParams(tool, port, cname);
           if (!p) return { error: '無法從 Tool_name / Port / CHART_NAME 推導對角度參數（Tool_name：' + tool + '）' };
 
@@ -2139,6 +2161,400 @@
           }
         }
 
+        // ===== 打包並下載：Trend chart + Map + 對位置 合成一張 PNG =====
+        //   Trend：S1 / S2 左右並排；Map、對位置：當天 NG 的 side 都放（S1/S2 同一天都 NG 就兩邊都有）
+        //   SPC 的圖在另一台主機，直接畫進 canvas 會被瀏覽器擋下無法匯出，所以經本頁的 ?op=mapimg 取同網域的圖
+        var DPK_FONT = '"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif';
+
+        function dpkImgUrl(u) { return PAGE + '?op=mapimg&u=' + encodeURIComponent(u); }
+
+        function dpkLoadImage(u) {
+          return new Promise(function (resolve) {
+            if (!u) { resolve(null); return; }
+            var i = new Image(), done = false;
+            function fin(v) { if (done) return; done = true; resolve(v); }
+            i.onload = function () { fin(i.naturalWidth ? i : null); };
+            i.onerror = function () { fin(null); };
+            setTimeout(function () { fin(null); }, 30000);
+            i.src = dpkImgUrl(u);
+          });
+        }
+
+        function dpkSetStatus(text, kind) {
+          var el = $('d-pack-status');
+          el.textContent = text || '';
+          el.className = 'pack-status' + (kind ? ' ' + kind : '');
+        }
+
+        // 同一天、同一區塊（ADDER / NON-ADDER）裡，對應 side 的 chart 有沒有也 alarm；有多筆取最晚的一筆
+        function dpkFindSiblingRow(sibName, day, isAdder) {
+          var best = null;
+          Object.keys(_emstRows).forEach(function (k) {
+            var r = _emstRows[k];
+            if (String(r.chartName || '') !== sibName || !!r.isAdder !== isAdder) return;
+            var hit = (r.dates || []).some(function (d) { return String(d).substring(0, 10) === day; });
+            if (!hit) return;
+            if (!best || String(r.ts || '') > String(best.ts || '')) best = r;
+          });
+          return best;
+        }
+
+        // 表格該列目前顯示的 Port（Port 是背景載入，以畫面上的值為準）
+        function dpkPortsOfRow(r) {
+          var ports = r.ports || '';
+          try {
+            var btns = document.querySelectorAll('button.emst-btn');
+            for (var i = 0; i < btns.length; i++) {
+              if (btns[i].getAttribute('data-pk') !== r.mkey) continue;
+              var pc = btns[i].closest('tr').querySelector('td.port-cell');
+              var t = pc ? pc.textContent.trim() : '';
+              if (t && t !== '...') ports = t;
+              break;
+            }
+          } catch (e) {}
+          return ports;
+        }
+
+        // 用隱藏的 iframe 載 WaferMatch（embed 模式），圖載完後把版面圖複製出來
+        function dpkRenderWm(qs) {
+          return new Promise(function (resolve) {
+            var f = document.createElement('iframe'), done = false, t0 = Date.now();
+            f.setAttribute('aria-hidden', 'true');
+            f.style.cssText = 'position:fixed;left:-10000px;top:0;width:600px;height:850px;border:0;';
+            function finish(state) {
+              if (done) return; done = true;
+              var out = null;
+              try {
+                var c = f.contentDocument.getElementById('mainCanvas');
+                if (c && c.width) {
+                  out = document.createElement('canvas'); out.width = c.width; out.height = c.height;
+                  var x = out.getContext('2d'); x.drawImage(c, 0, 0);
+                  x.getImageData(0, 0, 1, 1);   // 圖若是跨網域的會在這裡丟錯，改當作失敗
+                }
+              } catch (e) { out = null; state = 'tainted'; }
+              try { f.parentNode.removeChild(f); } catch (e) {}
+              resolve({ canvas: out, state: state });
+            }
+            f.onload = function () {
+              (function poll() {
+                if (done) return;
+                var st;
+                try { st = f.contentWindow.__wmImgState; } catch (e) {}
+                var waited = Date.now() - t0;
+                // 舊版 WaferMatch.html 沒有 __wmImgState：等 3 秒就直接取圖
+                if (st === 'ok' || st === 'error' || st === 'none' || (st === undefined && waited > 3000) || waited > 20000) {
+                  setTimeout(function () { finish(st || 'timeout'); }, 60);
+                  return;
+                }
+                setTimeout(poll, 100);
+              })();
+            };
+            f.src = 'WaferMatch.html?v=' + WM_VERSION + '&embed=1&' + qs;
+            document.body.appendChild(f);
+            setTimeout(function () { finish('timeout'); }, 30000);
+          });
+        }
+
+        // Trend chart 另外畫一張固定大小的（不直接截畫面上的，尺寸才一致）
+        function dpkRenderTrend(pts, opts, w, h, scale) {
+          var host = document.createElement('div');
+          host.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + w + 'px;height:' + h + 'px;';
+          var c = document.createElement('canvas');
+          host.appendChild(c); document.body.appendChild(host);
+          var out = null, inst = null;
+          try {
+            inst = drawSparkDetail(c, pts, opts);
+            if (inst) {
+              inst.options.devicePixelRatio = scale;
+              inst.resize(w, h);
+              out = document.createElement('canvas'); out.width = c.width; out.height = c.height;
+              out.getContext('2d').drawImage(c, 0, 0);
+            }
+          } catch (e) { out = null; }
+          try { if (inst) inst.destroy(); } catch (e) {}
+          try { document.body.removeChild(host); } catch (e) {}
+          return out;
+        }
+
+        // 蒐集兩個 side 的資料：trend 點位、（NG 的 side）Map 圖與對位置圖
+        function dpkCollect(cd) {
+          var row = cd.row, isN = cd.block === 'N';
+          var myName = row.CHART_NAME || '';
+          var sibName = dSiblingName(myName);
+          var sibRow = sibName ? dpkFindSiblingRow(sibName, cd.endDate, !isN) : null;
+          var warn = [];
+
+          var mine = {
+            side: dSideOfName(myName), name: myName, ng: true, me: true,
+            tool: (cd.npw && cd.npw.PROCESSUNIT) || row.PROCESSINGUNIT || '',
+            port: (cd.ports || []).join(', '),
+            map: cd.mapArgs || null, alarmSeq: String(row.CHART_SEQ || '')
+          };
+          var sides = [mine], sib = null;
+          if (sibName) {
+            sib = { side: dSideOfName(sibName), name: sibName, ng: !!sibRow, me: false };
+            if (sibRow) {
+              sib.tool = sibRow.processUnit || '';
+              sib.port = dpkPortsOfRow(sibRow);
+              sib.alarmSeq = String(sibRow.chartSeq || '');
+              sib.map = {
+                site: siteOf(sibRow.processUnit), cid: String(sibRow.chartId || ''), seq: String(sibRow.chartSeq || ''),
+                pv: sibRow.pointValue == null ? '' : String(sibRow.pointValue),
+                wafer: sibRow.wafer == null ? '' : String(sibRow.wafer)
+              };
+            }
+            sides.push(sib);
+          }
+          sides.sort(function (a, b) { return String(a.side) < String(b.side) ? -1 : (String(a.side) > String(b.side) ? 1 : 0); });
+
+          function sideAssets(s) {
+            if (!s.ng) return Promise.resolve();
+            if (!s.map || !s.map.cid || !s.map.seq) { s.maps = []; warn.push((s.side || 'Chart') + ' 沒有 Map 查詢條件'); return Promise.resolve(); }
+            var a = s.map, urls;
+            var p = isN
+              ? fetchProfile(a.site, a.cid, a.seq, a.pv, a.wafer, true).then(function (r) {
+                  var u = (r && r.ok && r.imgUrl) ? String(r.imgUrl) : '';
+                  urls = [{ label: 'Profile', url: u }]; s.wmImg = u;
+                })
+              : fetchProxy(a.site, a.cid, a.seq, a.pv, true).then(function (r) {
+                  var pre = (r && r.ok && r.preMapImgUrl) ? String(r.preMapImgUrl) : '';
+                  var add = (r && r.ok && r.adderMapImgUrl) ? String(r.adderMapImgUrl) : '';
+                  urls = [{ label: 'PRE_Map', url: pre }, { label: 'ADDER_Map', url: add }]; s.wmImg = add;
+                });
+            return p.then(function () {
+              return Promise.all(urls.map(function (m) { return dpkLoadImage(m.url); }));
+            }).then(function (imgs) {
+              s.maps = urls.map(function (m, i) { return { label: m.label, url: m.url, img: imgs[i] }; });
+              if (s.maps.some(function (m) { return m.url && !m.img; })) warn.push((s.side || 'Chart') + ' 的 Map 圖載入失敗');
+              if (!s.wmImg) { s.wm = { error: '無 ' + (isN ? 'Profile' : 'ADDER_Map') + '，無法對位置' }; return null; }
+              var w = wmParamsCore(s.tool, s.port, s.name, isN, dpkImgUrl(s.wmImg));
+              if (!w || w.error) { s.wm = { error: (w && w.error) || '無法推導對位置參數' }; return null; }
+              return dpkRenderWm(w.qs).then(function (r) {
+                s.wm = { canvas: r.canvas, title: w.title };
+                if (!r.canvas) { s.wm.error = '對位置圖產生失敗'; warn.push((s.side || 'Chart') + ' 的對位置圖產生失敗'); }
+                else if (r.state !== 'ok') warn.push((s.side || 'Chart') + ' 的對位置圖沒有載到 Map');
+              });
+            });
+          }
+
+          return Promise.all([cd.pTrend || Promise.resolve(), cd.pSib || Promise.resolve()]).then(function () {
+            mine.pts = cd.trendPts || [];
+            if (sib) sib.pts = cd.sibPts || [];
+            return Promise.all(sides.map(sideAssets));
+          }).then(function () { return { sides: sides, warn: warn }; });
+        }
+
+        // 明細上方的欄位（取畫面上已載入的值）
+        function dpkInfoItems() {
+          var defs = [['Port', 'd-port'], ['Measure_Tool', 'd-measure'], ['LOT', 'd-lot'], ['WAFER', 'd-wafer'], ['RECIPE', 'd-recipe'],
+                      ['PARAMETER', 'd-parameter'], ['MEAN_VALUE', 'd-mean'], ['CREATE_TIME', 'd-create'], ['STATUS', 'd-status'], ['Wafer count', 'd-wafercount']];
+          var out = [];
+          defs.forEach(function (d) {
+            var t = String(($(d[1]) && $(d[1]).textContent) || '').replace(/\s+/g, ' ').trim();
+            if (!t || t === '—' || t === '-' || /^載入中/.test(t) || /載入失敗/.test(t)) return;
+            out.push(d[0] + '：' + t);
+          });
+          return out;
+        }
+
+        function dpkWrap(ctx, items, maxW, sep) {
+          var lines = [], cur = '';
+          items.forEach(function (it) {
+            var next = cur ? cur + sep + it : it;
+            if (cur && ctx.measureText(next).width > maxW) { lines.push(cur); cur = it; } else cur = next;
+          });
+          if (cur) lines.push(cur);
+          return lines;
+        }
+
+        function dpkFitText(ctx, text, maxW) {
+          text = String(text || '');
+          if (ctx.measureText(text).width <= maxW) return text;
+          while (text.length > 1 && ctx.measureText(text + '…').width > maxW) text = text.slice(0, -1);
+          return text + '…';
+        }
+
+        function dpkCompose(cd, parts) {
+          var S = 2, W = 1640, PAD = 24, GAP = 24, IW = W - PAD * 2, HALF = (IW - GAP) / 2;
+          var TREND_H = 320, WM_W = 600, WM_H = 850, LABEL_H = 22, SEC_H = 30, EMPTY_H = 160;
+          var isN = cd.block === 'N';
+          var sides = parts.sides;
+          var ng = sides.filter(function (s) { return s.ng; });
+          var two = ng.length === 2;
+          var toolText = String(($('d-tool') && $('d-tool').textContent) || cd.row.PROCESSINGUNIT || '').replace(/\s+/g, ' ').trim();
+
+          var mctx = document.createElement('canvas').getContext('2d');
+          mctx.font = '14px ' + DPK_FONT;
+          var infoLines = dpkWrap(mctx, dpkInfoItems(), IW, '　|　');
+
+          // ---- Trend ----
+          var trends = sides.filter(function (s) { return s.pts && s.pts.length; });
+          var trendW = sides.length === 2 ? HALF : IW;
+          trends.forEach(function (s) {
+            s.trendCanvas = dpkRenderTrend(s.pts, {
+              block: cd.block, uclLclPct: isN ? 0.01 : 0.10,
+              alarmSeq: s.ng ? s.alarmSeq : '', alarmDay: cd.endDate
+            }, trendW, TREND_H, S);
+          });
+
+          // ---- Map：每個 NG 的 side 一組 ----
+          var mapCells = [];
+          ng.forEach(function (s) { (s.maps || []).forEach(function (m) { mapCells.push({ side: s, m: m }); }); });
+          var perSide = isN ? 1 : 2;
+          var groupW = two ? HALF : IW;
+          var cellW = Math.min(isN ? 760 : 520, (groupW - GAP * (perSide - 1)) / perSide);
+          var mapRowH = 0;
+          mapCells.forEach(function (c) {
+            var h = c.m.img ? cellW * c.m.img.naturalHeight / c.m.img.naturalWidth : EMPTY_H;
+            mapRowH = Math.max(mapRowH, Math.min(760, h));
+          });
+          if (!mapCells.length) mapRowH = 40;
+
+          var wmSides = ng;
+          var wmRowH = wmSides.some(function (s) { return s.wm && s.wm.canvas; }) ? WM_H : EMPTY_H;
+
+          var H = PAD + 34 + infoLines.length * 22 + 12
+                + SEC_H + LABEL_H + TREND_H + GAP
+                + SEC_H + LABEL_H + mapRowH + GAP
+                + SEC_H + LABEL_H + wmRowH + GAP
+                + 20 + PAD;
+
+          var canvas = document.createElement('canvas');
+          canvas.width = W * S; canvas.height = Math.ceil(H) * S;
+          var ctx = canvas.getContext('2d');
+          ctx.scale(S, S);
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+          ctx.textBaseline = 'middle';
+
+          function text(t, x, y, font, color, align) {
+            ctx.font = font + ' ' + DPK_FONT; ctx.fillStyle = color || '#111'; ctx.textAlign = align || 'left';
+            ctx.fillText(t, x, y);
+          }
+          function section(title, y) {
+            ctx.fillStyle = '#1565c0'; ctx.fillRect(PAD, y + 4, 5, SEC_H - 10);
+            text(title, PAD + 12, y + SEC_H / 2, 'bold 17px', '#0d47a1');
+            ctx.strokeStyle = '#d0d7e2'; ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(PAD, y + SEC_H - 0.5); ctx.lineTo(W - PAD, y + SEC_H - 0.5); ctx.stroke();
+          }
+          function box(x, y, w, h, msg) {
+            ctx.fillStyle = '#f5f7fa'; ctx.fillRect(x, y, w, h);
+            ctx.strokeStyle = '#d0d7e2'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+            if (msg) text(msg, x + w / 2, y + h / 2, '14px', '#888', 'center');
+          }
+          function sideLabel(s, extra, x, y, w) {
+            var head = (s.side || 'Chart') + (extra ? '｜' + extra : '');
+            ctx.font = 'bold 14px ' + DPK_FONT;
+            var hw = ctx.measureText(head).width;
+            text(head, x, y + LABEL_H / 2, 'bold 14px', '#0f4aa8');
+            var tag = s.ng ? '　NG' : '';
+            ctx.font = '13px ' + DPK_FONT;
+            var tagW = tag ? ctx.measureText(tag).width + 6 : 0;
+            var nm = dpkFitText(ctx, s.name, Math.max(40, w - hw - 12 - tagW));
+            text(nm, x + hw + 10, y + LABEL_H / 2, '13px', '#444');
+            if (tag) text(tag, x + hw + 10 + ctx.measureText(nm).width, y + LABEL_H / 2, 'bold 13px', '#c00');
+          }
+          // 每個 side 佔的橫向範圍：兩個 side 都有東西時 S1 左、S2 右；只有一個就用整排
+          function slotX(i, n) { return n === 2 ? PAD + i * (HALF + GAP) : PAD; }
+
+          // ---- 標題 ----
+          var y = PAD;
+          ctx.font = 'bold 22px ' + DPK_FONT;
+          text(dpkFitText(ctx, (isN ? 'NON-ADDER' : 'ADDER') + '｜' + toolText + '｜' + (cd.endDate || ''), IW), PAD, y + 15, 'bold 22px', '#111');
+          y += 34;
+          infoLines.forEach(function (l) { text(l, PAD, y + 11, '14px', '#333'); y += 22; });
+          y += 12;
+
+          // ---- Trend ----
+          section('Trend Chart' + (sides.length === 2 ? '（S1 / S2）' : ''), y); y += SEC_H;
+          sides.forEach(function (s, i) {
+            var x = slotX(i, sides.length);
+            sideLabel(s, '', x, y, trendW);
+            if (s.trendCanvas) ctx.drawImage(s.trendCanvas, x, y + LABEL_H, trendW, TREND_H);
+            else box(x, y + LABEL_H, trendW, TREND_H, '無趨勢資料');
+          });
+          y += LABEL_H + TREND_H + GAP;
+
+          // ---- Map ----
+          section(isN ? 'Profile' : 'Map（PRE_Map / ADDER_Map）', y); y += SEC_H;
+          if (!mapCells.length) text('沒有 Map 資料', PAD, y + LABEL_H + 20, '14px', '#888');
+          ng.forEach(function (s, i) {
+            var cells = s.maps || [];
+            var gx = slotX(i, ng.length);
+            var total = cells.length * cellW + (cells.length - 1) * GAP;
+            var x0 = gx + (groupW - total) / 2;
+            cells.forEach(function (m, k) {
+              var x = x0 + k * (cellW + GAP);
+              sideLabel(s, m.label, x, y, cellW);
+              if (m.img) {
+                var r = Math.min(cellW / m.img.naturalWidth, mapRowH / m.img.naturalHeight);
+                var dw = m.img.naturalWidth * r, dh = m.img.naturalHeight * r;
+                ctx.drawImage(m.img, x + (cellW - dw) / 2, y + LABEL_H, dw, dh);
+              } else {
+                box(x, y + LABEL_H, cellW, Math.min(mapRowH, EMPTY_H), m.url ? '圖片載入失敗' : ('無 ' + m.label));
+              }
+            });
+          });
+          y += LABEL_H + mapRowH + GAP;
+
+          // ---- 對位置 ----
+          section('對位置', y); y += SEC_H;
+          wmSides.forEach(function (s, i) {
+            var gx = slotX(i, wmSides.length);
+            var x = gx + (groupW - WM_W) / 2;
+            var wm = s.wm || { error: '沒有對位置資料' };
+            sideLabel({ side: s.side, name: wm.title || s.name, ng: false }, '', x, y, WM_W);
+            if (wm.canvas) {
+              ctx.drawImage(wm.canvas, x, y + LABEL_H, WM_W, WM_H);
+              ctx.strokeStyle = '#d0d7e2'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + LABEL_H + 0.5, WM_W - 1, WM_H - 1);
+            } else {
+              box(x, y + LABEL_H, WM_W, EMPTY_H, wm.error || '對位置圖產生失敗');
+            }
+          });
+          y += LABEL_H + wmRowH + GAP;
+
+          var now = new Date();
+          function p2(n) { return (n < 10 ? '0' : '') + n; }
+          text('產生時間 ' + now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-' + p2(now.getDate()) + ' ' + p2(now.getHours()) + ':' + p2(now.getMinutes()),
+               W - PAD, y + 10, '12px', '#888', 'right');
+          return canvas;
+        }
+
+        function dpkFileName(cd) {
+          // Tool_name 欄可能帶「（EMST / wafer count 用 …）」的說明，檔名只取前面的機台名；% 不能當檔名
+          var tool = String(($('d-tool') && $('d-tool').textContent) || cd.row.PROCESSINGUNIT || '').split('（')[0].trim();
+          var raw = ['EMST', tool, cd.endDate || '', cd.row.CHART_NAME || ''].filter(Boolean).join('_');
+          return raw.replace(/%/g, 'pct').replace(/[\\\/:*?"<>|\s]+/g, '_').substring(0, 150) + '.png';
+        }
+
+        function dpkBuild() {
+          var cd = _currentDetail;
+          if (!cd || !cd.row) return;
+          var btn = $('d-pack');
+          btn.disabled = true;
+          dpkSetStatus('打包中，請稍候…');
+          var result = null;
+          dpkCollect(cd)
+            .then(function (parts) {
+              result = parts;
+              var canvas = dpkCompose(cd, parts);
+              return new Promise(function (resolve, reject) {
+                try { canvas.toBlob(function (b) { if (b) resolve(b); else reject(new Error('圖片產生失敗')); }, 'image/png'); }
+                catch (e) { reject(e); }
+              });
+            })
+            .then(function (blob) {
+              var url = URL.createObjectURL(blob);
+              var a = document.createElement('a');
+              a.href = url; a.download = dpkFileName(cd);
+              document.body.appendChild(a); a.click(); document.body.removeChild(a);
+              setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+              if (result.warn.length) dpkSetStatus('已下載，但 ' + result.warn.join('；'), 'warn');
+              else dpkSetStatus('已下載', 'ok');
+            })
+            .catch(function (err) { dpkSetStatus('打包失敗：' + ((err && err.message) || err), 'warn'); })
+            .then(function () { btn.disabled = false; });
+        }
+
         // ---- 綁定（modal 標記在本 script 之後，首次開啟時才綁）與本頁入口 ----
         // 公版 3/4 項的輸入格：Enter 換行時自動帶出下一個編號（3-1. → 3-2. → …）。
         // 下一號 = 目前內容裡最大的「N-k.」+1；空白時直接給 N-1.；Shift+Enter / 中文輸入法選字中不觸發
@@ -2159,6 +2575,7 @@
         function dBindOnce() {
             if (_dBound) return; _dBound = true;
             $('d-close').addEventListener('click', closeDetail);
+            $('d-pack').addEventListener('click', dpkBuild);
             $('emst-save').addEventListener('click', emstSave);
             $('emst-copy').addEventListener('click', emstCopy);
             $('emst-tool').addEventListener('input', function () { _emst.touched.tool = true; });
@@ -2416,7 +2833,11 @@
         <div class="sub" id="d-subtitle"></div>
         <div class="sub" id="d-timing"></div>
       </div>
-      <button type="button" class="modal-close" id="d-close" title="關閉" aria-label="關閉">&times;</button>
+      <div class="modal-tools">
+        <span class="pack-status" id="d-pack-status"></span>
+        <button type="button" class="pack-btn" id="d-pack" title="把 Trend chart、Map、對位置合成一張圖片下載">打包並下載</button>
+        <button type="button" class="modal-close" id="d-close" title="關閉" aria-label="關閉">&times;</button>
+      </div>
     </div>
     <div class="modal-body">
 
