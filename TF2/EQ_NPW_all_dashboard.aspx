@@ -2709,6 +2709,22 @@
           });
           y += LABEL_H + mapRowH + GAP;
 
+          // ---- 對位置 ----
+          section('對位置', y); y += SEC_H;
+          wmSides.forEach(function (s, i) {
+            var gx = slotX(i, wmSides.length);
+            var x = gx + (groupW - WM_W) / 2;
+            var wm = s.wm || { error: '沒有對位置資料' };
+            sideLabel({ side: s.side, name: wm.title || s.name, ng: false }, '', x, y, WM_W);
+            if (wm.canvas) {
+              ctx.drawImage(wm.canvas, x, y + LABEL_H, WM_W, WM_H);
+              ctx.strokeStyle = '#d0d7e2'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + LABEL_H + 0.5, WM_W - 1, WM_H - 1);
+            } else {
+              box(x, y + LABEL_H, WM_W, EMPTY_H, wm.error || '對位置圖產生失敗');
+            }
+          });
+          y += LABEL_H + wmRowH + GAP;
+
           // ---- 重測 Map ----
           section('重測 ' + (isN ? 'Profile' : 'Map') + '（alarm 後第一批連續進點）', y); y += SEC_H;
           if (!rt.length) text('無重測點', PAD, y + LABEL_H / 2, '14px', '#888');
@@ -2739,22 +2755,6 @@
             });
           });
           y += rtH + GAP;
-
-          // ---- 對位置 ----
-          section('對位置', y); y += SEC_H;
-          wmSides.forEach(function (s, i) {
-            var gx = slotX(i, wmSides.length);
-            var x = gx + (groupW - WM_W) / 2;
-            var wm = s.wm || { error: '沒有對位置資料' };
-            sideLabel({ side: s.side, name: wm.title || s.name, ng: false }, '', x, y, WM_W);
-            if (wm.canvas) {
-              ctx.drawImage(wm.canvas, x, y + LABEL_H, WM_W, WM_H);
-              ctx.strokeStyle = '#d0d7e2'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + LABEL_H + 0.5, WM_W - 1, WM_H - 1);
-            } else {
-              box(x, y + LABEL_H, WM_W, EMPTY_H, wm.error || '對位置圖產生失敗');
-            }
-          });
-          y += LABEL_H + wmRowH + GAP;
 
           var now = new Date();
           function p2(n) { return (n < 10 ? '0' : '') + n; }
