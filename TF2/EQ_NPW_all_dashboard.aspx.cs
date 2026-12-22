@@ -308,16 +308,19 @@ public partial class NPW_Alarm : Page
             "AND (PROCESSUNIT LIKE 'NISACVD%' OR PROCESSUNIT LIKE 'SACVD%')";
         var rows = QueryRows(sql, weekStart, weekEndExcl);
 
-        // Previous day's points (few columns). The client uses them to tell
-        // whether a DOWN point early in the picked day is a retest of an alarm
-        // from the day before; retests are left out of the table and the counts.
+        // Alarm points of the four days before the picked day (few columns).
+        // A routine test never repeats on the next day, so the client treats
+        // every point within 36 hours after an alarm on the same chart as a
+        // retest and leaves it out of the table and the counts; it needs the
+        // earlier alarms to see whether a point of the picked day is one.
         string prevSql =
             "SELECT CHART_ID, CHART_SEQ, CONVERT(varchar(19), UPDATE_TIME, 120) AS UPDATE_TS, MONITOR_TYPE, ALARM_COUNT " +
             "FROM " + ChartTable + " WITH (NOLOCK) " +
             "WHERE UPDATE_TIME >= @p0 AND UPDATE_TIME < @p1 " +
+            "AND ALARM_COUNT >= 1 " +
             "AND CHART_TYPE IN ('C-C','XBAR') " +
             "AND (PROCESSUNIT LIKE 'NISACVD%' OR PROCESSUNIT LIKE 'SACVD%')";
-        var prevRows = QueryRows(prevSql, weekStart.AddDays(-1), weekStart);
+        var prevRows = QueryRows(prevSql, weekStart.AddDays(-4), weekStart);
 
         var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         Response.Write(ser.Serialize(new Dictionary<string, object> {
