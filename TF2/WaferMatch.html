@@ -8,7 +8,23 @@
   #toolbar { background: white; padding: 12px; width: 100%; display: flex; flex-wrap: wrap; gap: 15px; align-items: center; justify-content: center; border-bottom: 2px solid #ddd; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
   #scale-shell { width: 100%; display: flex; justify-content: center; align-items: flex-start; }
   #main-wrap { display: flex; align-items: flex-start; gap: 20px; margin: 20px; transform-origin: top center; flex-shrink: 0; }
+  /* Below the horizontal layout's natural width, stack vertically so the live
+     panel sits under the main canvas instead of forcing the whole layout to
+     shrink. Combined with applyResponsiveScale's two-axis scale (width AND
+     height, allowed to go above 1.0) this fills portrait monitors instead of
+     leaving most of the screen empty. */
+  /* dashboard 版：只在直式視窗才上下堆疊。橫式但寬度不到 1660px 的視窗（dashboard 的彈窗、筆電螢幕）
+     若也堆疊，版面會被高度壓到約一半大小，所以維持左右並排 */
+  @media (max-width: 1660px) and (orientation: portrait) {
+    #main-wrap { flex-direction: column; align-items: center; }
+  }
   #canvas-container { position: relative; background: white; box-shadow: 0 10px 30px rgba(0,0,0,0.15); border-radius: 8px; overflow: hidden; }
+
+  /* embed 模式（?embed=1，嵌在 OCAP 明細頁裡）：只留主畫面，隱藏工具列與即時放大圖，寬度貼齊 iframe */
+  html.embed body { background: transparent; }
+  html.embed #toolbar, html.embed #live-panel { display: none; }
+  html.embed #main-wrap { margin: 0; gap: 0; }
+  html.embed #canvas-container { box-shadow: none; border-radius: 0; cursor: pointer; }
 
   /* 固定即時顯示區（緊貼主畫面右側） */
   #live-panel {
@@ -156,6 +172,14 @@
 
 <script>
 const REF_W = 600, REF_H = 850, REF_WAFER_R = 45;
+
+// ?embed=1：嵌在 OCAP 明細頁的小圖模式；點畫面不開放大圖，改通知父頁開完整視窗
+const EMBED = new URLSearchParams(location.search).get('embed') === '1';
+if (EMBED) {
+  document.documentElement.classList.add('embed');
+  // 不只靠 CSS：直接把設定區（工具列）與即時放大圖藏掉，內嵌時只留版面圖
+  ['toolbar', 'live-panel'].forEach(id => { const el = document.getElementById(id); if (el) { el.hidden = true; el.style.display = 'none'; } });
+}
 
 const FI_WAFER_POS = {
   "FI_L": [155, 565],
@@ -389,6 +413,11 @@ function drawArchContact(ctx, cx, cy, r, deg) {
 }
 
 canvas.addEventListener('click', (e) => {
+  if (EMBED) {
+    // 嵌入模式：整張畫面點下去就請父頁開完整的對位置視窗
+    try { window.parent.postMessage({ type: 'wm-open' }, '*'); } catch (err) {}
+    return;
+  }
   const rect = canvas.getBoundingClientRect();
   const x = (e.clientX - rect.left) * (REF_W / rect.width),
         y = (e.clientY - rect.top) * (REF_H / rect.height);
@@ -985,6 +1014,36 @@ function _detect_boundaryPixels(mask, w, h, maxCount) {
   return sub;
 }
 
+// Outer contour: leftmost/rightmost foreground pixel per row + top/bottom
+// per column. For wafers with internal patterns (die grids, dies as holes)
+// this gives ONLY outer-perimeter points, not internal grid edges, so RANSAC
+// / LSQ actually see the wafer circle instead of a mass of internal edges.
+function _detect_outerContour(mask, w, h, bbox) {
+  const points = [];
+  for (let y = bbox.minY; y <= bbox.maxY; y++) {
+    const row = y * w;
+    let l = -1, r = -1;
+    for (let x = bbox.minX; x <= bbox.maxX; x++) {
+      if (mask[row + x]) { if (l < 0) l = x; r = x; }
+    }
+    if (l >= 0) {
+      points.push([l, y]);
+      if (r !== l) points.push([r, y]);
+    }
+  }
+  for (let x = bbox.minX; x <= bbox.maxX; x++) {
+    let t = -1, b = -1;
+    for (let y = bbox.minY; y <= bbox.maxY; y++) {
+      if (mask[y * w + x]) { if (t < 0) t = y; b = y; }
+    }
+    if (t >= 0) {
+      points.push([x, t]);
+      if (b !== t) points.push([x, b]);
+    }
+  }
+  return points;
+}
+
 function _detect_ransacCircle(points, w, h, maxIter, tolPct) {
   const n = points.length;
   if (n < 3) return null;
@@ -1027,24 +1086,59 @@ function detectWaferCircle(data, w, h) {
     };
   }
 
-  // RANSAC over the component's boundary pixels finds the dominant circular
-  // arc even when wafer + metadata text / borders / scale bars form one
-  // connected component. LSQ alone would be biased by the non-circular tail.
-  const boundary = _detect_boundaryPixels(comp.mask, w, h, 1500);
+  // Use the OUTER contour (leftmost/rightmost per row + top/bottom per column)
+  // rather than every foreground boundary pixel. For wafers whose interior is
+  // patterned (die grid, dies as white holes) the raw boundary is dominated by
+  // internal die/grid edges (17:1 vs the wafer perimeter) and RANSAC almost
+  // never picks 3 truly-outer points. The outer contour excludes all internal
+  // edges by construction, so both LSQ and RANSAC see the wafer circle.
+  const bbox = { minX: comp.minX, maxX: comp.maxX, minY: comp.minY, maxY: comp.maxY };
+  const contour = _detect_outerContour(comp.mask, w, h, bbox);
   let cx, cy, r, haveFit = false;
-  if (boundary.length >= 30) {
-    const ransac = _detect_ransacCircle(boundary, w, h, 500, 0.025);
-    if (ransac && ransac.inliers >= 20) {
+  if (contour.length >= 30) {
+    // LSQ + outlier-rejection iterations first (fast, exact when data is
+    // clean like a die-grid wafer). RANSAC as robust backup for cases with
+    // significant off-wafer tail (metadata text below the wafer).
+    let fCx = comp.sumX / comp.size;
+    let fCy = comp.sumY / comp.size;
+    let fR  = Math.min(comp.maxX - comp.minX, comp.maxY - comp.minY) / 2;
+    for (let iter = 0; iter < 6; iter++) {
+      const fit = _detect_fitCircle(contour);
+      if (!fit) break;
+      const tol = Math.max(2, 0.03 * fit.r);
+      const inl = contour.filter(([x, y]) =>
+        Math.abs(Math.hypot(x - fit.cx, y - fit.cy) - fit.r) < tol);
+      let final = fit;
+      if (inl.length >= 20) {
+        const refit = _detect_fitCircle(inl);
+        if (refit) final = refit;
+      }
+      const dx = final.cx - fCx, dy = final.cy - fCy, dr = final.r - fR;
+      fCx = final.cx; fCy = final.cy; fR = final.r;
+      if (Math.abs(dx) < 0.3 && Math.abs(dy) < 0.3 && Math.abs(dr) < 0.3) break;
+    }
+    // Count LSQ inliers
+    const lsqTol = Math.max(2, 0.03 * fR);
+    const lsqInliers = contour.filter(([x, y]) =>
+      Math.abs(Math.hypot(x - fCx, y - fCy) - fR) < lsqTol).length;
+
+    // RANSAC pass — usually confirms the LSQ result but rescues cases where
+    // outlier rejection collapsed onto a wrong subset.
+    const ransac = _detect_ransacCircle(contour, w, h, 500, 0.025);
+
+    if (ransac && ransac.inliers > lsqInliers * 1.15) {
       cx = ransac.cx; cy = ransac.cy; r = ransac.r;
-      haveFit = true;
       const tol = Math.max(2, 0.025 * r);
-      const inliers = boundary.filter(([x, y]) =>
+      const inliers = contour.filter(([x, y]) =>
         Math.abs(Math.hypot(x - cx, y - cy) - r) < tol);
       if (inliers.length >= 20) {
         const refit = _detect_fitCircle(inliers);
         if (refit) { cx = refit.cx; cy = refit.cy; r = refit.r; }
       }
+    } else {
+      cx = fCx; cy = fCy; r = fR;
     }
+    haveFit = true;
   }
   if (!haveFit) {
     cx = comp.sumX / comp.size;
@@ -1205,9 +1299,14 @@ function applyResponsiveScale() {
   const naturalW = wrap.offsetWidth;
   const naturalH = wrap.offsetHeight;
   if (naturalW === 0) return;
-  const sidePad = 24;
+  const sidePad = EMBED ? 0 : 24;
+  const toolbar = document.getElementById('toolbar');
+  const toolbarH = toolbar ? toolbar.offsetHeight : 64;
   const availW = window.innerWidth - sidePad;
-  const k = Math.min(1, availW / naturalW);
+  const availH = Math.max(400, window.innerHeight - toolbarH - 40);
+  // 一般模式：寬、高取較緊的一邊縮放，不設 1.0 上限（直式 / 高螢幕會放大填滿）；
+  // embed 模式（工具列與即時放大圖都藏起來）只看寬度，填滿 iframe 寬
+  const k = EMBED ? (availW / naturalW) : Math.min(availW / naturalW, availH / naturalH);
   wrap.style.transform = `scale(${k})`;
   shell.style.height = (naturalH * k) + 'px';
 }
