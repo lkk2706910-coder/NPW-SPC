@@ -2327,6 +2327,20 @@
           return lines;
         }
 
+        // 打包圖片用：各批次由左往右排進 per 欄的格子，整批放不下才換行（和明細卡片的排法一樣）
+        function rtGrid(g, per) {
+          var cells = [], row = 0, col = 0;
+          rtLines(g, 99).forEach(function (ln) {
+            if (col > 0 && col + ln.points.length > per) { row++; col = 0; }
+            ln.points.forEach(function (p, i) {
+              if (col >= per) { row++; col = 0; }
+              cells.push({ p: p, row: row, col: col, label: i === 0 ? ln.label : '' });
+              col++;
+            });
+          });
+          return { cells: cells, rows: cells.length ? row + 1 : 0 };
+        }
+
         function rtRender(groups, loading) {
           var html = groups.map(function (g) {
             var h = '<div class="rt-group"><div class="spark-title">' + escapeHtml(g.side || 'Chart') + '<span class="cn">' + escapeHtml(g.name || '') + '</span></div>';
@@ -2657,17 +2671,17 @@
           var rt = parts.retest || [];
           var rtHas = rt.some(function (g) { return g.points.length; });
           var rtGroupW = rt.length === 2 ? HALF : IW;
-          var rtPer = rt.length === 2 ? 3 : 6;
+          var rtPer = rt.length === 2 ? 4 : 8;
           var rtCellW = (rtGroupW - GAP * (rtPer - 1)) / rtPer;
           var rtImgH = 0, rtRows = 0, RT_BATCH_H = 18;
           rt.forEach(function (g) {
-            g.lines = rtLines(g, rtPer);
-            rtRows = Math.max(rtRows, g.lines.length);
+            g.grid = rtGrid(g, rtPer);
+            rtRows = Math.max(rtRows, g.grid.rows);
             g.points.forEach(function (p) {
               rtImgH = Math.max(rtImgH, p.img ? Math.min(rtCellW * 1.5, rtCellW * p.img.naturalHeight / p.img.naturalWidth) : 110);
             });
           });
-          var rtCellH = RT_BATCH_H + rtImgH + 44;
+          var rtCellH = RT_BATCH_H + rtImgH + 60;
           var rtH = rtHas ? LABEL_H + rtRows * rtCellH : LABEL_H + 26;
 
           var wmSides = ng;
@@ -2780,28 +2794,30 @@
             var gx = slotX(i, rt.length);
             sideLabel({ side: g.side, name: g.name, ng: false }, '', gx, y, rtGroupW);
             if (!g.points.length) { text(g.note || '無重測點', gx, y + LABEL_H + 12, '14px', '#888'); return; }
-            g.lines.forEach(function (ln, li) {
-              var ly = y + LABEL_H + li * rtCellH;
-              if (ln.label) text(ln.label, gx, ly + RT_BATCH_H / 2, 'bold 12px', '#475467');
-              ln.points.forEach(function (p, k) {
-                var x = gx + k * (rtCellW + GAP), cy = ly + RT_BATCH_H;
-                if (p.img) {
-                  var r = Math.min(rtCellW / p.img.naturalWidth, rtImgH / p.img.naturalHeight);
-                  var dw = p.img.naturalWidth * r, dh = p.img.naturalHeight * r;
-                  ctx.drawImage(p.img, x + (rtCellW - dw) / 2, cy, dw, dh);
-                } else {
-                  box(x, cy, rtCellW, Math.min(rtImgH, 110), p.url ? '圖片載入失敗' : '無 Map');
-                }
-                var c = rtCaption(p);
-                ctx.font = '12px ' + DPK_FONT;
-                var l1 = c.l1 + (p.ng ? '　' : ''), w1 = ctx.measureText(l1).width;
-                ctx.font = 'bold 12px ' + DPK_FONT;
-                var wn = p.ng ? ctx.measureText('NG').width : 0;
-                var sx = x + (rtCellW - w1 - wn) / 2;
-                text(l1, sx, cy + rtImgH + 12, '12px', '#333');
-                if (p.ng) text('NG', sx + w1, cy + rtImgH + 12, 'bold 12px', '#c00');
-                ctx.font = '12px ' + DPK_FONT;
-                text(dpkFitText(ctx, c.l2, rtCellW), x + rtCellW / 2, cy + rtImgH + 29, '12px', '#666', 'center');
+            g.grid.cells.forEach(function (cell) {
+              var p = cell.p;
+              var x = gx + cell.col * (rtCellW + GAP), ly = y + LABEL_H + cell.row * rtCellH, cy = ly + RT_BATCH_H;
+              if (cell.label) text(cell.label, x, ly + RT_BATCH_H / 2, 'bold 12px', '#475467');
+              if (p.img) {
+                var r = Math.min(rtCellW / p.img.naturalWidth, rtImgH / p.img.naturalHeight);
+                var dw = p.img.naturalWidth * r, dh = p.img.naturalHeight * r;
+                ctx.drawImage(p.img, x + (rtCellW - dw) / 2, cy, dw, dh);
+              } else {
+                box(x, cy, rtCellW, Math.min(rtImgH, 110), p.url ? '圖片載入失敗' : '無 Map');
+              }
+              var c = rtCaption(p);
+              ctx.font = '12px ' + DPK_FONT;
+              var l1 = c.l1 + (p.ng ? '　' : ''), w1 = ctx.measureText(l1).width;
+              ctx.font = 'bold 12px ' + DPK_FONT;
+              var wn = p.ng ? ctx.measureText('NG').width : 0;
+              var sx = x + (rtCellW - w1 - wn) / 2;
+              text(l1, sx, cy + rtImgH + 12, '12px', '#333');
+              if (p.ng) text('NG', sx + w1, cy + rtImgH + 12, 'bold 12px', '#c00');
+              // LOT 一行、WAFER 與類型一行，格子較窄才不會被截掉
+              var parts2 = c.l2.split(' · '), lotLine = p.lot ? parts2.shift() : '';
+              [lotLine, parts2.join(' · ')].filter(Boolean).forEach(function (t, i) {
+                ctx.font = '11px ' + DPK_FONT;
+                text(dpkFitText(ctx, t, rtCellW + 16), x + rtCellW / 2, cy + rtImgH + 28 + i * 15, '11px', '#666', 'center');
               });
             });
           });
