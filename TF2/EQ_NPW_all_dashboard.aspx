@@ -345,7 +345,9 @@
 #detail-modal .map-box a.zoom img { cursor: zoom-in; }
 #detail-modal .map-box a.wm img { cursor: crosshair; }
 /* S1 左、S2 右；同一個 side 裡各批次由左往右排，放不下才換行 */
-#detail-modal #d-retest { display: flex; flex-wrap: wrap; gap: 12px 20px; }
+#detail-modal .rt-pair { display: flex; flex-wrap: wrap; gap: 12px 20px; }
+#detail-modal .rt-pair + .rt-pair { margin-top: 12px; }
+#detail-modal .rt-part-title { margin: 14px 0 4px; padding-top: 10px; border-top: 1px solid #e4e7ec; font-size: 13px; font-weight: 700; color: #344054; }
 #detail-modal .rt-group { flex: 1 1 480px; min-width: 0; }
 #detail-modal .rt-group + .rt-group { border-left: 1px solid #e4e7ec; padding-left: 20px; }
 @media (max-width: 1100px) { #detail-modal .rt-group + .rt-group { border-left: 0; padding-left: 0; } }
@@ -461,25 +463,58 @@
         const RT_WINDOW_MS=36*3600000;
         let _retestKeys=new Set();   // 'CHART_ID|CHART_SEQ'
         function rtTs(s){const t=Date.parse(String(s||'').replace(' ','T'));return isNaN(t)?null:t;}
+        // ===== Partition PA chart =====
+        //   NISACVD-B03/B12/B13/B14：NT-NISACVD-Bxx-A/B/C-LTPA…-PA009-ADDER-W1/2…
+        //   其餘 NISACVD：NT-NISACVD-Bxx-A/B/C-PAR_…-PA009-ADDER-W1/2…；SACVD：NT-SACVD-Bxx-A/B/C-PAR_…-PA012-ADDER-W1/2…
+        // 回傳 { tool, ch, side, key }（key = 去掉 W1/W2 與後面字尾，同一個 step 的 S1/S2 會相同），不是 partition 回傳 null
+        const PART_LTPA=['NISACVD-B03','NISACVD-B12','NISACVD-B13','NISACVD-B14'];
+        function partInfo(name){
+            const m=String(name||'').toUpperCase().match(/^(NT-((?:NI)?SACVD-B\d{2})-([ABC])-(LTPA|PAR_).*-PA(009|012)-ADDER)-W([12])(?!\d)/);
+            if(!m)return null;
+            const ni=m[2].indexOf('NISACVD')===0;
+            if(m[5]!==(ni?'009':'012')||m[4]!==(PART_LTPA.indexOf(m[2])>=0?'LTPA':'PAR_'))return null;
+            return {tool:m[2],ch:m[3],side:'S'+m[6],key:m[1]};
+        }
+        // 一般 chart 對應的機台與 chamber：先看 CHART_NAME（…-B12-A-…），沒有再看 Tool_name 尾碼；都沒有（XFER 之類）視為 A/B/C 全部
+        function partTarget(name,processUnit){
+            const n=String(name||'').toUpperCase().match(/((?:NI)?SACVD-B\d{2})(?:-([ABC]{1,3})(?=-))?/);
+            const u=String(processUnit||'').toUpperCase().match(/((?:NI)?SACVD-B\d{2})\s*([ABC]*)/);
+            const tool=(u&&u[1])||(n&&n[1]);
+            if(!tool)return null;
+            return {tool,ch:(n&&n[2])||(u&&u[2])||'ABC'};
+        }
         // prevRows：前幾天的 alarm 點（用來判斷當天的進點是不是落在前面某次例測 NG 的 36 小時內）
         function computeRetestKeys(rows,prevRows){
             const by={};
             const add=(r,isPrev)=>{
                 const cid=String(r.CHART_ID==null?'':r.CHART_ID),t=rtTs(r.UPDATE_TS);
                 if(!cid||t==null)return;
-                (by[cid]=by[cid]||[]).push({t,seq:String(r.CHART_SEQ==null?'':r.CHART_SEQ).trim(),alarm:Number(r.ALARM_COUNT)>=1,shown:Number(r.ALARM_COUNT)>=1||String(r.MONITOR_TYPE||'').toUpperCase()==='DOWN',prev:isPrev});
+                (by[cid]=by[cid]||[]).push({t,name:r.CHART_NAME,pu:r.PROCESSUNIT,seq:String(r.CHART_SEQ==null?'':r.CHART_SEQ).trim(),alarm:Number(r.ALARM_COUNT)>=1,shown:Number(r.ALARM_COUNT)>=1||String(r.MONITOR_TYPE||'').toUpperCase()==='DOWN',prev:isPrev});
             };
             (prevRows||[]).forEach(r=>add(r,true));
             (rows||[]).forEach(r=>add(r,false));
             const keys=new Set();
+            const paNg={};   // 'NISACVD-B12|A' -> 例測 PA NG 的時間（partition 加測用）
             Object.keys(by).forEach(cid=>{
                 const pts=by[cid].sort((a,b)=>a.t-b.t||(Number(a.seq)-Number(b.seq)));
                 let origin=null;
                 pts.forEach(p=>{
                     if(origin!=null&&p.t>origin&&p.t-origin<=RT_WINDOW_MS){if(!p.prev&&p.shown)keys.add(cid+'|'+p.seq);return;}   // 只記原本會列出的點（NG 或 DOWN）
-                    if(p.alarm&&(origin==null||p.t-origin>RT_WINDOW_MS))origin=p.t;
+                    if(p.alarm&&(origin==null||p.t-origin>RT_WINDOW_MS)){
+                        origin=p.t;
+                        if(/ADDER/i.test(String(p.name||''))&&!partInfo(p.name)){
+                            const tg=partTarget(p.name,p.pu);
+                            if(tg)tg.ch.split('').forEach(c=>{const k=tg.tool+'|'+c;(paNg[k]=paNg[k]||[]).push(p.t);});
+                        }
+                    }
                 });
             });
+            // partition PA：同機台同 chamber 的例測 PA NG 之後 36 小時內的進點，也是加測，不列入表格與 alarm count
+            Object.keys(by).forEach(cid=>by[cid].forEach(p=>{
+                if(p.prev||!p.shown)return;
+                const pi=partInfo(p.name);
+                if(pi&&(paNg[pi.tool+'|'+pi.ch]||[]).some(o=>p.t>o&&p.t-o<=RT_WINDOW_MS))keys.add(cid+'|'+p.seq);
+            }));
             return keys;
         }
         function isRetestRow(row){return _retestKeys.has(String(row.CHART_ID==null?'':row.CHART_ID)+'|'+String(row.CHART_SEQ==null?'':row.CHART_SEQ).trim());}
@@ -1711,15 +1746,24 @@
         // Follow up 第一項自動帶重測 data：5-1.Remon (RECIPE) data (S1第一片,S2第一片; S1第二片,S2第二片; ...)
         //   值是重測 Map 那幾點的 MEAN_VALUE（ADDER 就是 PA 顆數），S1 / S2 依進點順序一對一配對；
         //   已有儲存內容、或使用者動過 Follow up 就不覆蓋。重測資料與明細（RECIPE）都到了才填。
-        function emstRemonLine(cd) {
-          if (!cd || !cd.retest || !cd.retest.length) return '';
-          var cols = cd.retest.map(function (g) { return g.vals || []; });
-          var n = Math.max.apply(null, cols.map(function (c) { return c.length; }));
-          if (!n) return '';
+        // 有加測 partition PA 時接著列 5-2、5-3…，每個 partition 一項，格式相同
+        function emstRemonPairs(groups) {
+          var cols = (groups || []).map(function (g) { return g.vals || []; });
+          var n = cols.length ? Math.max.apply(null, cols.map(function (c) { return c.length; })) : 0;
           var pairs = [];
           for (var i = 0; i < n; i++) pairs.push(cols.map(function (c) { return (c[i] == null || c[i] === '') ? '-' : String(c[i]); }).join(','));
+          return pairs.join('; ');
+        }
+        function emstRemonLine(cd) {
+          if (!cd) return '';
+          var items = [], main = emstRemonPairs(cd.retest);
           var recipe = String((cd.npw && cd.npw.RECIPE) || (cd.row && cd.row.RECIPE) || '').trim();
-          return '5-1.Remon (' + recipe + ') data (' + pairs.join('; ') + ')';
+          if (main) items.push([recipe, main]);
+          (cd.retestPart || []).forEach(function (pr) {
+            var v = emstRemonPairs(pr);
+            if (v) items.push([pr[0].recipe || pr[1].recipe || pr[0].part, v]);
+          });
+          return items.map(function (it, i) { return '5-' + (i + 1) + '.Remon (' + it[0] + ') data (' + it[1] + ')'; }).join('\n');
         }
 
         // 自動填：重測資料與明細（RECIPE）都到了才填
@@ -2341,8 +2385,16 @@
           return { cells: cells, rows: cells.length ? row + 1 : 0 };
         }
 
-        function rtRender(groups, loading) {
-          var html = groups.map(function (g) {
+        function rtRender(cd, loading) {
+          var html = '<div class="rt-pair">' + rtGroupsHtml(cd.retest || [], loading) + '</div>';
+          var parts = cd.retestPart || [];
+          if (parts.length) html += '<div class="rt-part-title">Partition PA</div>' + parts.map(function (pr) { return '<div class="rt-pair">' + rtGroupsHtml(pr, loading) + '</div>'; }).join('');
+          if (cd.partNote) html += '<div class="map-hint" style="text-align:left;">' + escapeHtml(cd.partNote) + '</div>';
+          $('d-retest').innerHTML = html;
+        }
+
+        function rtGroupsHtml(groups, loading) {
+          return groups.map(function (g) {
             var h = '<div class="rt-group"><div class="spark-title">' + escapeHtml(g.side || 'Chart') + '<span class="cn">' + escapeHtml(g.name || '') + '</span></div>';
             if (!g.points.length) return h + '<div class="map-hint" style="text-align:left;">' + escapeHtml(g.note || '無重測點') + '</div></div>';
             h += '<div class="rt-batches">' + rtLines(g, 99).map(function (ln) {
@@ -2358,13 +2410,44 @@
             if (g.more) h += '<div class="map-hint" style="text-align:left;">還有 ' + g.more + ' 點未顯示</div>';
             return h + '</div>';
           }).join('');
-          $('d-retest').innerHTML = html || '無重測點';
+        }
+
+        // 同機台同 chamber 的 partition PA chart 在 alarm 後 36 小時內的進點；回傳 [[S1 組, S2 組], …]，一個 partition 一對
+        function loadPartitions(row, sibName, site, originT) {
+          var tg = partTarget(row.CHART_NAME, row.PROCESSINGUNIT);
+          if (!tg) return Promise.resolve([]);
+          function ts(t) { var d = new Date(t); return toISODateLocal(d) + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return (n < 10 ? '0' : '') + n; }).join(':'); }
+          var url = PAGE + '?op=partpts&tool=' + encodeURIComponent(tg.tool) + '&ch=' + encodeURIComponent(tg.ch)
+            + '&from=' + encodeURIComponent(ts(originT)) + '&to=' + encodeURIComponent(ts(originT + RT_WINDOW_MS)) + '&_=' + Date.now();
+          return fetch(url, { cache: 'no-store' }).then(function (r) {
+            // 舊版後端不認得 partpts，會直接回整頁 HTML
+            return r.json().catch(function () { throw new Error('伺服器上的 .aspx.cs 還不是新版'); });
+          }).then(function (data) {
+            if (!data || data.ok !== true || !data.rows) throw new Error((data && data.error) || 'partpts 失敗');
+            var by = {};
+            data.rows.forEach(function (p) {
+              var pi = partInfo(p.name);
+              if (!pi || p.name === row.CHART_NAME || p.name === sibName) return;
+              var o = by[pi.key] = by[pi.key] || { first: p.d, S1: null, S2: null };
+              var g = o[pi.side] = o[pi.side] || { name: p.name, cid: String(p.cid), pts: [] };
+              g.pts.push(p);
+            });
+            return Object.keys(by).sort(function (a, b) { return by[a].first < by[b].first ? -1 : (by[a].first > by[b].first ? 1 : (a < b ? -1 : 1)); }).map(function (k) {
+              return ['S1', 'S2'].map(function (sd) {
+                var x = by[k][sd];
+                var g = rtGroup(sd, x ? x.name : k + '-W' + sd.slice(1), x ? x.cid : '', site, x ? x.pts : [], '無進點', false);
+                g.recipe = x ? String(x.pts[0].recipe || '').trim() : '';
+                g.part = k;
+                return g;
+              });
+            });
+          });
         }
 
         function loadRetest(seq, cd, row, sibName, endDate) {
           var isN = cd.block === 'N';
           $('d-retest').textContent = '載入中…';
-          cd.retest = null;
+          cd.retest = null; cd.retestPart = []; cd.partNote = '';
           cd.pRetest = Promise.resolve(sibName ? dFindChartId(sibName) : null).then(function (cid2) {
             var cids = [String(row.UCHART_ID)];
             if (cid2 && String(cid2) !== cids[0]) cids.push(String(cid2));
@@ -2387,19 +2470,28 @@
               }
               groups.sort(function (a, b) { return String(a.side) < String(b.side) ? -1 : (String(a.side) > String(b.side) ? 1 : 0); });
               cd.retest = groups;
-              if (seq === _detailSeq) { rtRender(groups, true); emstFillRemon(cd); }
+              if (seq === _detailSeq) { rtRender(cd, true); emstFillRemon(cd); }
 
-              var jobs = [];
-              groups.forEach(function (g) {
-                g.points.forEach(function (p) {
-                  var pv = p.mean == null ? '' : String(p.mean);
-                  var job = isN
-                    ? fetchProfile(g.site, g.cid, p.seq, pv, p.wafer == null ? '' : String(p.wafer), true).then(function (r) { p.url = (r && r.ok && r.imgUrl) ? String(r.imgUrl) : ''; })
-                    : fetchProxy(g.site, g.cid, p.seq, pv, true).then(function (r) { p.url = (r && r.ok && r.adderMapImgUrl) ? String(r.adderMapImgUrl) : ''; });
-                  jobs.push(job.catch(function () {}));
+              function loadImgs(gs) {
+                var jobs = [];
+                gs.forEach(function (g) {
+                  g.points.forEach(function (p) {
+                    var pv = p.mean == null ? '' : String(p.mean);
+                    var job = isN
+                      ? fetchProfile(g.site, g.cid, p.seq, pv, p.wafer == null ? '' : String(p.wafer), true).then(function (r) { p.url = (r && r.ok && r.imgUrl) ? String(r.imgUrl) : ''; })
+                      : fetchProxy(g.site, g.cid, p.seq, pv, true).then(function (r) { p.url = (r && r.ok && r.adderMapImgUrl) ? String(r.adderMapImgUrl) : ''; });
+                    jobs.push(job.catch(function () {}));
+                  });
                 });
-              });
-              return Promise.all(jobs).then(function () { if (seq === _detailSeq) rtRender(groups, false); });
+                return Promise.all(jobs);
+              }
+              // partition PA 只跟 ADDER（PA）有關；查詢失敗不影響一般重測
+              var pPart = (isN || originT == null) ? Promise.resolve() : loadPartitions(row, sibName, site, originT).then(function (pairs) {
+                cd.retestPart = pairs;
+                if (seq === _detailSeq) { rtRender(cd, true); emstFillRemon(cd); }
+                return loadImgs([].concat.apply([], pairs));
+              }).catch(function (err) { cd.partNote = 'Partition PA 載入失敗：' + ((err && err.message) || err); });
+              return Promise.all([loadImgs(groups), pPart]).then(function () { if (seq === _detailSeq) rtRender(cd, false); });
             });
           }).catch(function (err) {
             if (!cd.retest) cd.retest = [];
@@ -2587,7 +2679,7 @@
           return Promise.all([cd.pTrend || Promise.resolve(), cd.pSib || Promise.resolve(), cd.pRetest || Promise.resolve()]).then(function () {
             mine.pts = cd.trendPts || [];
             if (sib) sib.pts = cd.sibPts || [];
-            retest = cd.retest || [];
+            retest = (cd.retest || []).concat([].concat.apply([], cd.retestPart || []));
             var rtJobs = [];
             retest.forEach(function (g) {
               g.points.forEach(function (p) {
@@ -2597,7 +2689,8 @@
             return Promise.all(sides.map(sideAssets).concat(rtJobs));
           }).then(function () {
             if (retest.some(function (g) { return g.points.some(function (p) { return p.url && !p.img; }); })) warn.push('重測 Map 圖載入失敗');
-            return { sides: sides, warn: warn, retest: retest };
+            if (cd.partNote) warn.push(cd.partNote);
+            return { sides: sides, warn: warn, retest: retest, retestPairs: [cd.retest || []].concat(cd.retestPart || []) };
           });
         }
 
@@ -2668,21 +2761,22 @@
           if (!mapCells.length) mapRowH = 40;
 
           // ---- 重測 Map：每個 side 一組，小圖排成格子 ----
-          var rt = parts.retest || [];
-          var rtHas = rt.some(function (g) { return g.points.length; });
-          var rtGroupW = rt.length === 2 ? HALF : IW;
-          var rtPer = rt.length === 2 ? 4 : 8;
-          var rtCellW = (rtGroupW - GAP * (rtPer - 1)) / rtPer;
-          var rtImgH = 0, rtRows = 0, RT_BATCH_H = 18;
-          rt.forEach(function (g) {
-            g.grid = rtGrid(g, rtPer);
-            rtRows = Math.max(rtRows, g.grid.rows);
+          // 第一對是同一張 chart 的重測，之後每個 partition PA 一對；格子寬度固定（單一 side 一列 8 格、兩個 side 各 4 格）
+          var rtPairs = parts.retestPairs || [];
+          var rtCellW = (HALF - GAP * 3) / 4, rtImgH = 0, RT_BATCH_H = 18;
+          (parts.retest || []).forEach(function (g) {
             g.points.forEach(function (p) {
               rtImgH = Math.max(rtImgH, p.img ? Math.min(rtCellW * 1.5, rtCellW * p.img.naturalHeight / p.img.naturalWidth) : 110);
             });
           });
-          var rtCellH = RT_BATCH_H + rtImgH + 60;
-          var rtH = rtHas ? LABEL_H + rtRows * rtCellH : LABEL_H + 26;
+          var rtCellH = RT_BATCH_H + rtImgH + 60, rtH = 0;
+          rtPairs.forEach(function (rt) {
+            var rows = 0;
+            rt.forEach(function (g) { g.grid = rtGrid(g, rt.length === 2 ? 4 : 8); rows = Math.max(rows, g.grid.rows); });
+            rt.h = LABEL_H + (rows ? rows * rtCellH : 26);
+            rtH += rt.h;
+          });
+          if (rtPairs.length > 1) rtH += 26;   // 「Partition PA」小標
 
           var wmSides = ng;
           var wmRowH = wmSides.some(function (s) { return s.wm && s.wm.canvas; }) ? WM_H : EMPTY_H;
@@ -2789,10 +2883,12 @@
 
           // ---- 重測 Map ----
           section('重測 ' + (isN ? 'Profile' : 'Map') + '（alarm 後 36 小時內的進點）', y); y += SEC_H;
+          rtPairs.forEach(function (rt, ri) {
+          if (ri === 1) { text('Partition PA', PAD, y + 13, 'bold 14px', '#344054'); y += 26; }
           if (!rt.length) text('無重測點', PAD, y + LABEL_H / 2, '14px', '#888');
           rt.forEach(function (g, i) {
             var gx = slotX(i, rt.length);
-            sideLabel({ side: g.side, name: g.name, ng: false }, '', gx, y, rtGroupW);
+            sideLabel({ side: g.side, name: g.name, ng: false }, '', gx, y, rt.length === 2 ? HALF : IW);
             if (!g.points.length) { text(g.note || '無重測點', gx, y + LABEL_H + 12, '14px', '#888'); return; }
             g.grid.cells.forEach(function (cell) {
               var p = cell.p;
@@ -2821,7 +2917,9 @@
               });
             });
           });
-          y += rtH + GAP;
+          y += rt.h;
+          });
+          y += GAP;
 
           var now = new Date();
           function p2(n) { return (n < 10 ? '0' : '') + n; }

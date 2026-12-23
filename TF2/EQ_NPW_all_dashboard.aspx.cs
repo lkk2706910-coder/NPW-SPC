@@ -124,6 +124,7 @@ public partial class NPW_Alarm : Page
             return;
         }
         if (string.Equals(opStr, "chartdata", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(opStr, "partpts", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(opStr, "chartid", StringComparison.OrdinalIgnoreCase))
         {
             Response.ContentType = "application/json; charset=utf-8";
@@ -131,6 +132,7 @@ public partial class NPW_Alarm : Page
             try
             {
                 if (string.Equals(opStr, "chartdata", StringComparison.OrdinalIgnoreCase)) HandleChartData();
+                else if (string.Equals(opStr, "partpts", StringComparison.OrdinalIgnoreCase)) HandlePartitionPoints();
                 else HandleChartId();
             }
             catch (Exception ex)
@@ -314,7 +316,7 @@ public partial class NPW_Alarm : Page
         // retest and leaves it out of the table and the counts; it needs the
         // earlier alarms to see whether a point of the picked day is one.
         string prevSql =
-            "SELECT CHART_ID, CHART_SEQ, CONVERT(varchar(19), UPDATE_TIME, 120) AS UPDATE_TS, MONITOR_TYPE, ALARM_COUNT " +
+            "SELECT CHART_ID, CHART_SEQ, CHART_NAME, PROCESSUNIT, CONVERT(varchar(19), UPDATE_TIME, 120) AS UPDATE_TS, MONITOR_TYPE, ALARM_COUNT " +
             "FROM " + ChartTable + " WITH (NOLOCK) " +
             "WHERE UPDATE_TIME >= @p0 AND UPDATE_TIME < @p1 " +
             "AND ALARM_COUNT >= 1 " +
@@ -934,6 +936,68 @@ public partial class NPW_Alarm : Page
         Response.Write(ser.Serialize(new Dictionary<string, object> {
             { "ok", true }, { "chartId", cid == null ? null : Convert.ToString(cid) }, { "chartName", name }
         }));
+    }
+
+    // Points of the partition PA charts of one tool in a time window.
+    // ?tool=NISACVD-B12&ch=A (or ABC)&from=yyyy-MM-dd HH:mm:ss&to=... (from exclusive)
+    // Chart names: NT-<tool>-<chamber>-<step>-PA009|PA012-ADDER-W1|W2..., step =
+    // LTPA... on NISACVD-B03/B12/B13/B14, PAR_... on every other tool.
+    private void HandlePartitionPoints()
+    {
+        string tool = (Request.QueryString["tool"] ?? "").Trim().ToUpperInvariant();
+        string ch = (Request.QueryString["ch"] ?? "").Trim().ToUpperInvariant();
+        DateTime from, to;
+        if (!Regex.IsMatch(tool, "^(NI)?SACVD-B[0-9]{2}$") || !Regex.IsMatch(ch, "^[ABC]{1,3}$") ||
+            !DateTime.TryParseExact(Request.QueryString["from"] ?? "", "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out from) ||
+            !DateTime.TryParseExact(Request.QueryString["to"] ?? "", "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out to) ||
+            to <= from || (to - from).TotalDays > 7)
+        {
+            Response.StatusCode = 400;
+            Response.Write("{\"ok\":false,\"error\":\"bad tool/ch/from/to\"}");
+            return;
+        }
+
+        bool ltpa = tool == "NISACVD-B03" || tool == "NISACVD-B12" || tool == "NISACVD-B13" || tool == "NISACVD-B14";
+        string step = ltpa ? "LTPA%" : "PAR[_]%";
+        string pa = tool.StartsWith("NISACVD", StringComparison.Ordinal) ? "PA009" : "PA012";
+
+        // UPDATE_TS on the page has no fraction of a second, so start one second later.
+        var args = new List<object> { from.AddSeconds(1), to.AddSeconds(1) };
+        var likes = new List<string>();
+        foreach (char c in ch)
+        {
+            likes.Add("CHART_NAME LIKE @p" + args.Count);
+            args.Add("NT-" + tool + "-" + c + "-" + step + "-" + pa + "-ADDER-W[12]%");
+        }
+
+        string sql =
+            "SELECT CHART_ID, CHART_NAME, CHART_SEQ, CONVERT(varchar(19), UPDATE_TIME, 120) AS D, " +
+            "UCL, LCL, MEAN_VALUE, ALARM_COUNT, LOT, WAFER, MONITOR_TYPE, RECIPE " +
+            "FROM " + ChartTable + " WITH (NOLOCK) " +
+            "WHERE UPDATE_TIME >= @p0 AND UPDATE_TIME < @p1 " +
+            "AND (" + string.Join(" OR ", likes.ToArray()) + ") " +
+            "ORDER BY UPDATE_TIME, CHART_SEQ";
+        var rows = new List<object>();
+        foreach (var row in QueryRows(sql, args.ToArray()))
+        {
+            rows.Add(new Dictionary<string, object> {
+                { "cid", row["CHART_ID"] },
+                { "name", row["CHART_NAME"] },
+                { "seq", row["CHART_SEQ"] },
+                { "d", row["D"] },
+                { "ucl", row["UCL"] },
+                { "lcl", row["LCL"] },
+                { "mean", row["MEAN_VALUE"] },
+                { "alarm", row["ALARM_COUNT"] },
+                { "lot", row["LOT"] },
+                { "wafer", row["WAFER"] },
+                { "mt", row["MONITOR_TYPE"] },
+                { "recipe", row["RECIPE"] }
+            });
+        }
+
+        var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        Response.Write(ser.Serialize(new Dictionary<string, object> { { "ok", true }, { "rows", rows } }));
     }
 
     private void HandleChartData()
