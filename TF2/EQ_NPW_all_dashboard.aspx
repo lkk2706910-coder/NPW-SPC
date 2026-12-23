@@ -344,10 +344,15 @@
 #detail-modal .map-box a { display: block; }
 #detail-modal .map-box a.zoom img { cursor: zoom-in; }
 #detail-modal .map-box a.wm img { cursor: crosshair; }
-#detail-modal .rt-group + .rt-group { margin-top: 10px; }
+/* S1 左、S2 右；同一個 side 裡各批次由左往右排，放不下才換行 */
+#detail-modal #d-retest { display: flex; flex-wrap: wrap; gap: 12px 20px; }
+#detail-modal .rt-group { flex: 1 1 480px; min-width: 0; }
+#detail-modal .rt-group + .rt-group { border-left: 1px solid #e4e7ec; padding-left: 20px; }
+@media (max-width: 1100px) { #detail-modal .rt-group + .rt-group { border-left: 0; padding-left: 0; } }
+#detail-modal .rt-batches { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 #detail-modal .rt-batch { font-size: 11px; font-weight: 700; color: #475467; margin: 6px 0 3px; }
 #detail-modal .rt-row { display: flex; flex-wrap: wrap; gap: 10px; }
-#detail-modal .rt-item { margin: 0; width: 170px; text-align: center; font-size: 11px; color: #475467; line-height: 1.5; }
+#detail-modal .rt-item { margin: 0; width: 145px; overflow-wrap: anywhere; text-align: center; font-size: 11px; color: #475467; line-height: 1.5; }
 #detail-modal .rt-item img { width: 100%; display: block; border: 1px solid #e4e7ec; border-radius: 6px; cursor: zoom-in; }
 #detail-modal .rt-item .ng { color: #c00; }
 #detail-modal .rt-empty { height: 120px; display: flex; align-items: center; justify-content: center; background: #f5f7fa; border: 1px dashed #d0d5dd; border-radius: 6px; color: #98a2b3; }
@@ -2304,7 +2309,7 @@
           var mean = p.mean == null ? '-' : String(p.mean);
           return {
             l1: String(p.d).substring(5, 16) + '　' + mean,
-            l2: [p.lot ? 'LOT ' + p.lot : '', (p.wafer != null && p.wafer !== '') ? 'W' + p.wafer : '', p.mt].filter(Boolean).join(' · ')
+            l2: [p.lot ? 'LOT ' + p.lot : '', (p.wafer != null && p.wafer !== '') ? (/^\d+$/.test(String(p.wafer)) ? 'W' : '') + p.wafer : '', p.mt].filter(Boolean).join(' · ')
           };
         }
 
@@ -2326,16 +2331,16 @@
           var html = groups.map(function (g) {
             var h = '<div class="rt-group"><div class="spark-title">' + escapeHtml(g.side || 'Chart') + '<span class="cn">' + escapeHtml(g.name || '') + '</span></div>';
             if (!g.points.length) return h + '<div class="map-hint" style="text-align:left;">' + escapeHtml(g.note || '無重測點') + '</div></div>';
-            h += rtLines(g, 99).map(function (ln) {
-              return '<div class="rt-batch">' + escapeHtml(ln.label) + '</div><div class="rt-row">' + ln.points.map(function (p) {
+            h += '<div class="rt-batches">' + rtLines(g, 99).map(function (ln) {
+              return '<div><div class="rt-batch">' + escapeHtml(ln.label) + '</div><div class="rt-row">' + ln.points.map(function (p) {
                 var c = rtCaption(p);
                 var pic = p.url
                   ? '<a href="' + escapeHtml(p.url) + '" target="_blank" rel="noopener noreferrer" title="開原圖"><img src="' + escapeHtml(p.url) + '" alt="重測 Map" loading="lazy"></a>'
                   : '<div class="rt-empty">' + (loading ? '載入中…' : '無 Map') + '</div>';
                 return '<figure class="rt-item">' + pic + '<figcaption>' + escapeHtml(c.l1) + (p.ng ? ' <b class="ng">NG</b>' : '')
                   + '<br>' + escapeHtml(c.l2) + '</figcaption></figure>';
-              }).join('') + '</div>';
-            }).join('');
+              }).join('') + '</div></div>';
+            }).join('') + '</div>';
             if (g.more) h += '<div class="map-hint" style="text-align:left;">還有 ' + g.more + ' 點未顯示</div>';
             return h + '</div>';
           }).join('');
