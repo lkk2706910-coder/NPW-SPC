@@ -1706,21 +1706,45 @@
         // Follow up 第一項自動帶重測 data：5-1.Remon (RECIPE) data (S1第一片,S2第一片; S1第二片,S2第二片; ...)
         //   值是重測 Map 那幾點的 MEAN_VALUE（ADDER 就是 PA 顆數），S1 / S2 依進點順序一對一配對；
         //   已有儲存內容、或使用者動過 Follow up 就不覆蓋。重測資料與明細（RECIPE）都到了才填。
-        function emstFillRemon(cd) {
-          if (!cd || cd !== _currentDetail || _emst.saved || _emst.touched.followup) return;
-          if (!cd.retest || !cd.retest.length || !cd.recipeReady) return;
+        function emstRemonLine(cd) {
+          if (!cd || !cd.retest || !cd.retest.length) return '';
           var cols = cd.retest.map(function (g) { return g.vals || []; });
           var n = Math.max.apply(null, cols.map(function (c) { return c.length; }));
-          if (!n) return;
+          if (!n) return '';
           var pairs = [];
           for (var i = 0; i < n; i++) pairs.push(cols.map(function (c) { return (c[i] == null || c[i] === '') ? '-' : String(c[i]); }).join(','));
           var recipe = String((cd.npw && cd.npw.RECIPE) || (cd.row && cd.row.RECIPE) || '').trim();
-          var line = '5-1.Remon (' + recipe + ') data (' + pairs.join('; ') + ')';
+          return '5-1.Remon (' + recipe + ') data (' + pairs.join('; ') + ')';
+        }
+
+        // 自動填：重測資料與明細（RECIPE）都到了才填
+        function emstFillRemon(cd) {
+          if (!cd || cd !== _currentDetail || _emst.saved || _emst.touched.followup) return;
+          if (!cd.recipeReady) return;
+          var line = emstRemonLine(cd);
+          if (!line) return;
           var ta = $('emst-followup'), cur = ta.value.trim();
           // 只在還是預設值、或上一次自動填的內容時才寫入
           if (cur !== '' && cur !== '5-1.' && cur !== (_emst.remonAuto || '')) return;
           ta.value = line;
           _emst.remonAuto = line;
+        }
+
+        // 手動按「帶入重測 data」：已儲存或已打過字也可以用。只換掉 5-1 那一行，其他行不動；沒有 5-1 就加在最前面
+        function emstRemonManual() {
+          var cd = _currentDetail;
+          if (!cd) return;
+          var st = $('emst-status');
+          if (!cd.retest) { dSetStatus(st, '重測資料還在載入，請稍候再按'); return; }
+          var line = emstRemonLine(cd);
+          if (!line) { dSetStatus(st, 'alarm 後 36 小時內沒有重測點，沒有東西可以帶入', 'error'); return; }
+          var ta = $('emst-followup'), v = ta.value;
+          if (/^5-1\..*$/m.test(v)) v = v.replace(/^5-1\..*$/m, line);
+          else v = line + (v.trim() ? '\n' + v : '');
+          ta.value = v;
+          _emst.remonAuto = line;
+          _emst.touched.followup = true;
+          dSetStatus(st, '已帶入重測 data（尚未儲存）', 'ok');
         }
 
         function emstSetWaferCount(text) {
@@ -2338,7 +2362,7 @@
         function loadRetest(seq, cd, row, sibName, endDate) {
           var isN = cd.block === 'N';
           $('d-retest').textContent = '載入中…';
-          cd.retest = [];
+          cd.retest = null;
           cd.pRetest = Promise.resolve(sibName ? dFindChartId(sibName) : null).then(function (cid2) {
             var cids = [String(row.UCHART_ID)];
             if (cid2 && String(cid2) !== cids[0]) cids.push(String(cid2));
@@ -2376,6 +2400,7 @@
               return Promise.all(jobs).then(function () { if (seq === _detailSeq) rtRender(groups, false); });
             });
           }).catch(function (err) {
+            if (!cd.retest) cd.retest = [];
             if (seq === _detailSeq) $('d-retest').textContent = '重測資料載入失敗：' + ((err && err.message) || err);
           });
         }
@@ -2860,6 +2885,7 @@
             $('d-pack').addEventListener('click', dpkBuild);
             $('emst-save').addEventListener('click', emstSave);
             $('emst-copy').addEventListener('click', emstCopy);
+            $('emst-remon').addEventListener('click', emstRemonManual);
             $('emst-tool').addEventListener('input', function () { _emst.touched.tool = true; });
             $('emst-wc').addEventListener('input', function () { _emst.touched.wc = true; });
             $('emst-followup').addEventListener('input', function () { _emst.touched.followup = true; });
@@ -3190,6 +3216,7 @@
         <div class="emst-actions">
           <button type="button" id="emst-save">儲存</button>
           <button type="button" class="ghost" id="emst-copy">複製公版文字</button>
+          <button type="button" class="ghost" id="emst-remon" title="把重測 Map 那些點的值填到 Follow up 的 5-1">帶入重測 data</button>
           <span class="status" id="emst-status"></span>
         </div>
       </div>
