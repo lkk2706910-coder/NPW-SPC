@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.9'
+$ToolVersion = '2.10'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -227,7 +227,7 @@ function Test-TransientError([string]$msg) {
     if (-not $msg) { return $false }
     if ($msg -match '失敗：|Duplicate|格式錯誤|超過NC單有效時間|限制|不可為空|缺少必要欄位|沒有任何 action|找不到對應的延測|狀態為|無法決定|沒有符合|查詢結果沒有|下拉清單裡沒有|加錯列|設定檔沒有') { return $false }
     if ($msg -match '^工作逾時') { return $true }
-    if ($msg -match '找不到 iAUTO|沒有回應|讀不到.*port 機況|還在排隊|找不到.*(按鈕|功能表|表格|儲存格|選項)|等不到|不在畫面上|無法點擊|無法點選|無法雙擊|無法用鍵盤|沒有回到第一頁|回不到第一頁|沒有開出|欄位無法設定為|勾不起來|無法在查詢結果選到|表格沒有新增列|RESET 之後') { return $true }
+    if ($msg -match 'Insufficient memory|記憶體不足|找不到 iAUTO|沒有回應|讀不到.*port 機況|還在排隊|找不到.*(按鈕|功能表|表格|儲存格|選項)|等不到|不在畫面上|無法點擊|無法點選|無法雙擊|無法用鍵盤|沒有回到第一頁|回不到第一頁|沒有開出|欄位無法設定為|勾不起來|無法在查詢結果選到|表格沒有新增列|RESET 之後') { return $true }
     return $false
 }
 # ---------- 所有使用者共用的檔案（網站 shared\ 資料夾，經由 ?op=iautoshared）----------
@@ -1276,7 +1276,15 @@ function Open-Menu($win, [string]$path) {
     $first = Find-ByName $win $parts[0]
     if (-not $first) { throw "找不到功能表 $($parts[0])" }
     $ec = $null
-    if ($first.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ec)) { $ec.Expand() } else { Invoke-Element $first }
+    if ($first.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ec)) {
+        # iAUTO 偶爾會讓 Expand 丟「Insufficient memory」之類的例外（iAUTO 那一側回的）：等一下再試一次，還是不行就改用點擊展開
+        $opened = $false
+        for ($try = 1; $try -le 2 -and -not $opened; $try++) {
+            try { $ec.Expand(); $opened = $true }
+            catch { Log "  展開功能表 $($parts[0]) 失敗（第 $try 次）：$($_.Exception.Message)" 'Yellow'; Start-Sleep -Milliseconds 800 }
+        }
+        if (-not $opened) { Log "  改用點擊展開功能表 $($parts[0])" 'Yellow'; Invoke-Element $first }
+    } else { Invoke-Element $first }
     Start-Sleep -Milliseconds 400
     for ($i = 1; $i -lt $parts.Length; $i++) {
         $item = Find-ByName $first $parts[$i]
