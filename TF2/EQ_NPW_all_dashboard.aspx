@@ -1730,23 +1730,6 @@
           _emst.remonAuto = line;
         }
 
-        // 手動按「帶入重測 data」：已儲存或已打過字也可以用。只換掉 5-1 那一行，其他行不動；沒有 5-1 就加在最前面
-        function emstRemonManual() {
-          var cd = _currentDetail;
-          if (!cd) return;
-          var st = $('emst-status');
-          if (!cd.retest) { dSetStatus(st, '重測資料還在載入，請稍候再按'); return; }
-          var line = emstRemonLine(cd);
-          if (!line) { dSetStatus(st, 'alarm 後 36 小時內沒有重測點，沒有東西可以帶入', 'error'); return; }
-          var ta = $('emst-followup'), v = ta.value;
-          if (/^5-1\..*$/m.test(v)) v = v.replace(/^5-1\..*$/m, line);
-          else v = line + (v.trim() ? '\n' + v : '');
-          ta.value = v;
-          _emst.remonAuto = line;
-          _emst.touched.followup = true;
-          dSetStatus(st, '已帶入重測 data（尚未儲存）', 'ok');
-        }
-
         function emstSetWaferCount(text) {
           if (_emst.saved || _emst.touched.wc) return;
           $('emst-wc').value = text || '';
@@ -2885,7 +2868,6 @@
             $('d-pack').addEventListener('click', dpkBuild);
             $('emst-save').addEventListener('click', emstSave);
             $('emst-copy').addEventListener('click', emstCopy);
-            $('emst-remon').addEventListener('click', emstRemonManual);
             $('emst-tool').addEventListener('input', function () { _emst.touched.tool = true; });
             $('emst-wc').addEventListener('input', function () { _emst.touched.wc = true; });
             $('emst-followup').addEventListener('input', function () { _emst.touched.followup = true; });
@@ -3216,7 +3198,6 @@
         <div class="emst-actions">
           <button type="button" id="emst-save">儲存</button>
           <button type="button" class="ghost" id="emst-copy">複製公版文字</button>
-          <button type="button" class="ghost" id="emst-remon" title="把重測 Map 那些點的值填到 Follow up 的 5-1">帶入重測 data</button>
           <span class="status" id="emst-status"></span>
         </div>
       </div>
