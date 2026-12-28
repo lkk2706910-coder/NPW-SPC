@@ -1407,18 +1407,12 @@ public partial class NPW_Alarm : Page
         // would lose one of the ticks. Only saves wait here, reading does not.
         lock (_schedLock)
         {
-            Dictionary<string, object> map;
-            try
-            {
-                if (File.Exists(path))
-                {
-                    string t = File.ReadAllText(path, Encoding.UTF8);
-                    map = string.IsNullOrWhiteSpace(t) ? new Dictionary<string, object>()
-                        : (ser.Deserialize<Dictionary<string, object>>(t) ?? new Dictionary<string, object>());
-                }
-                else map = new Dictionary<string, object>();
-            }
-            catch { map = new Dictionary<string, object>(); }
+            // a read error is reported and nothing is saved: starting over from an empty map would wipe everybody's ticks
+            string t = ReadTextShared(path);
+            Dictionary<string, object> map = null;
+            try { if (!string.IsNullOrWhiteSpace(t)) map = ser.Deserialize<Dictionary<string, object>>(t); }
+            catch { map = null; }
+            if (map == null) map = new Dictionary<string, object>();
 
             if (isChecked) map[key] = new Dictionary<string, object> { { "by", by }, { "at", at } };
             else map.Remove(key);
