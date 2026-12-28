@@ -198,6 +198,49 @@ public partial class NPW_Alarm : Page
         // Otherwise fall through to render the page.
     }
 
+    // Whole-file reads and writes shared by every user (sched_checks.json, emst_data\*, cache\*) take no lock:
+    // the new content goes to a private temp file first and is then swapped in, so a reader sees either the old or
+    // the new file and nobody waits for somebody else's disk I/O.
+    private const int FileSwapTries = 8;
+    private static void WriteFileSwap(string path, byte[] data)
+    {
+        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(tmp, data);
+            for (int i = 1; ; i++)
+            {
+                try
+                {
+                    if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+                    return;
+                }
+                catch (IOException) { if (i >= FileSwapTries) throw; }                   // another request is swapping or reading it
+                catch (UnauthorizedAccessException) { if (i >= FileSwapTries) throw; }   // reported while the old file is going away
+                Thread.Sleep(20);
+            }
+        }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+    }
+    private static void WriteTextSwap(string path, string text) { WriteFileSwap(path, new UTF8Encoding(false).GetBytes(text ?? "")); }
+    // null when the file does not exist
+    private static string ReadTextShared(string path)
+    {
+        for (int i = 1; ; i++)
+        {
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var sr = new StreamReader(fs, Encoding.UTF8)) return sr.ReadToEnd();
+            }
+            catch (DirectoryNotFoundException) { return null; }
+            catch (FileNotFoundException) { if (i >= 2) return null; }   // look twice: it may be in the middle of a swap
+            catch (IOException) { if (i >= FileSwapTries) throw; }
+            catch (UnauthorizedAccessException) { if (i >= FileSwapTries) throw; }
+            Thread.Sleep(20);
+        }
+    }
+
     // Shared schedule checkbox state, stored in a JSON file next to this page
     // so all users see the same checks. File: sched_checks.json in the page folder.
     private static readonly object _schedLock = new object();
@@ -206,16 +249,9 @@ public partial class NPW_Alarm : Page
     private void HandleGetChecks()
     {
         string path = SchedFile();
-        string json = "{}";
-        lock (_schedLock)
-        {
-            if (File.Exists(path))
-            {
-                try { json = File.ReadAllText(path, Encoding.UTF8); }
-                catch { json = "{}"; }
-                if (string.IsNullOrWhiteSpace(json)) json = "{}";
-            }
-        }
+        string json;
+        try { json = ReadTextShared(path); } catch { json = null; }
+        if (string.IsNullOrWhiteSpace(json)) json = "{}";
         Response.Write("{\"ok\":true,\"checks\":" + json + "}");
     }
 
@@ -244,24 +280,20 @@ public partial class NPW_Alarm : Page
 
         string path = SchedFile();
         string at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        // This lock has to stay: read, change one key, write back. Without it two people ticking at the same time
+        // would lose one of the ticks. Only saves wait here, reading does not.
         lock (_schedLock)
         {
-            Dictionary<string, object> map;
-            try
-            {
-                if (File.Exists(path))
-                {
-                    string t = File.ReadAllText(path, Encoding.UTF8);
-                    map = string.IsNullOrWhiteSpace(t) ? new Dictionary<string, object>()
-                        : (ser.Deserialize<Dictionary<string, object>>(t) ?? new Dictionary<string, object>());
-                }
-                else map = new Dictionary<string, object>();
-            }
-            catch { map = new Dictionary<string, object>(); }
+            // a read error is reported and nothing is saved: starting over from an empty map would wipe everybody's ticks
+            string t = ReadTextShared(path);
+            Dictionary<string, object> map = null;
+            try { if (!string.IsNullOrWhiteSpace(t)) map = ser.Deserialize<Dictionary<string, object>>(t); }
+            catch { map = null; }
+            if (map == null) map = new Dictionary<string, object>();
 
             if (isChecked) map[key] = new Dictionary<string, object> { { "by", by }, { "at", at } };
             else map.Remove(key);
-            File.WriteAllText(path, ser.Serialize(map), Encoding.UTF8);
+            WriteTextSwap(path, ser.Serialize(map));   // swapped in, so readers need no lock
         }
         Response.Write("{\"ok\":true,\"at\":\"" + at + "\"}");
     }
@@ -413,8 +445,7 @@ public partial class NPW_Alarm : Page
         try
         {
             string path = Path.Combine(Path.Combine(folder, kind), CacheSafeKey(key) + ".json");
-            if (!File.Exists(path)) return null;
-            string json = File.ReadAllText(path, Encoding.UTF8);
+            string json = ReadTextShared(path);
             if (string.IsNullOrEmpty(json)) return null;
             hit = new CacheHit { Json = json, At = File.GetLastWriteTime(path) };
             HttpRuntime.Cache.Insert(id, hit, null, DateTime.Now.AddHours(12), System.Web.Caching.Cache.NoSlidingExpiration);
@@ -432,10 +463,7 @@ public partial class NPW_Alarm : Page
             string dir = Path.Combine(folder, kind);
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, CacheSafeKey(key) + ".json");
-            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(tmp, json, new UTF8Encoding(false));
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(tmp, path);
+            WriteTextSwap(path, json);
         }
         catch { /* memory copy still serves this process */ }
         return hit;
@@ -456,6 +484,8 @@ public partial class NPW_Alarm : Page
             if (stale) CacheRefreshInBackground(folder, kind, key, id, produce);
             return CacheDecorate(hit, true, stale);
         }
+        // Per-key lock on purpose: only callers asking for the SAME uncached item wait, and they then share one
+        // DB / SPC query instead of each sending their own. Cached and stale answers were returned above, no lock.
         lock (CacheLockFor(id))
         {
             if (!bypass)
@@ -480,7 +510,8 @@ public partial class NPW_Alarm : Page
         {
             try
             {
-                lock (CacheLockFor(id)) CacheWrite(folder, kind, key, produce());
+                // no lock: _cacheRefreshing already allows one refresh per key, and the file is swapped in whole
+                CacheWrite(folder, kind, key, produce());
             }
             catch { /* keep serving the stale copy */ }
             finally { lock (_cacheRefreshing) _cacheRefreshing.Remove(id); }
@@ -659,7 +690,6 @@ public partial class NPW_Alarm : Page
     private const string MeterTargetTable = "[GPTPoCDB].[dbo].[_MeterTarget_DB09]";
     private const string EmstFolder = "emst_data";
     private const int EmstMaxText = 4000;
-    private static readonly object _emstLock = new object();
 
     private static string DigitsOnly(string v)
     {
@@ -813,8 +843,7 @@ public partial class NPW_Alarm : Page
 
     private static Dictionary<string, object> EmstReadJson(string path)
     {
-        if (!File.Exists(path)) return null;
-        string json = File.ReadAllText(path, Encoding.UTF8);
+        string json = ReadTextShared(path);
         if (string.IsNullOrEmpty(json)) return null;
         try { return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Dictionary<string, object>>(json); }
         catch { return null; }
@@ -876,42 +905,39 @@ public partial class NPW_Alarm : Page
         catch { incoming = new Dictionary<string, object>(); }
         string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
 
-        lock (_emstLock)
+        Directory.CreateDirectory(folder);
+        var saved = new Dictionary<string, object>();
+        // One lock per day file, and it has to stay: the file holds every note of that day, so a save is read, change
+        // one note, write back. Without it two people saving at the same time would lose one note. Reading takes no lock.
+        lock (CacheLockFor("emst|" + fileName))
         {
-            Directory.CreateDirectory(folder);
             Dictionary<string, object> notes = EmstReadDayNotes(path);
             object prev;
             Dictionary<string, object> existing = notes.TryGetValue(key, out prev) ? prev as Dictionary<string, object> : null;
             if (existing == null) existing = EmstReadJson(legacyPath);
 
-            var note = new Dictionary<string, object>();
-            note["uchart_id"] = uid;
-            note["chart_seq"] = seq;
-            note["date"] = dateKey;
-            note["chart_name"] = TextField(incoming, "chart_name", 300);
-            note["block"] = TextField(incoming, "block", 10);
-            note["tool"] = TextField(incoming, "tool", 100);
-            note["waferCount"] = TextField(incoming, "waferCount", 500);
-            note["item"] = TextField(incoming, "item", EmstMaxText);
-            note["action"] = TextField(incoming, "action", EmstMaxText);
-            note["followUp"] = TextField(incoming, "followUp", EmstMaxText);
-            note["createdAt"] = (existing != null && existing.ContainsKey("createdAt")) ? existing["createdAt"] : now;
-            note["updatedAt"] = now;
-            notes[key] = note;
+            saved["uchart_id"] = uid;
+            saved["chart_seq"] = seq;
+            saved["date"] = dateKey;
+            saved["chart_name"] = TextField(incoming, "chart_name", 300);
+            saved["block"] = TextField(incoming, "block", 10);
+            saved["tool"] = TextField(incoming, "tool", 100);
+            saved["waferCount"] = TextField(incoming, "waferCount", 500);
+            saved["item"] = TextField(incoming, "item", EmstMaxText);
+            saved["action"] = TextField(incoming, "action", EmstMaxText);
+            saved["followUp"] = TextField(incoming, "followUp", EmstMaxText);
+            saved["createdAt"] = (existing != null && existing.ContainsKey("createdAt")) ? existing["createdAt"] : now;
+            saved["updatedAt"] = now;
+            notes[key] = saved;
 
             var day = new Dictionary<string, object>();
             day["date"] = dateKey;
             day["updatedAt"] = now;
             day["notes"] = notes;
 
-            // Write to a temp file then rename so a reader never sees a half file.
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, ser.Serialize(day), new UTF8Encoding(false));
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(tmp, path);
-
-            Response.Write(ser.Serialize(new Dictionary<string, object> { { "ok", true }, { "note", note }, { "file", fileName } }));
+            WriteTextSwap(path, ser.Serialize(day));   // swapped in whole, a reader never sees a half file
         }
+        Response.Write(ser.Serialize(new Dictionary<string, object> { { "ok", true }, { "note", saved }, { "file", fileName } }));
     }
 
     // SPC trend series for the inline chart thumbnails. ?cids=ID1,ID2,...
