@@ -226,7 +226,48 @@ public partial class NPW_Alarm : Page
     //   POST     ?op=iautodelete  body JSON    { user, id }  (own finished job: record, image and log removed)
     //   GET      ?op=iautoportstatus&tool=        load-port states from GPTDB_EAS vw_eqstatus (XFER adhoc port choice)
     private const string IautoMapFile = "iauto_map.json";
-    private static readonly object _iautoLock = new object();   // shared files (iauto_map.json, shared\*)
+    // Whole-file reads and writes shared by every user (iauto_map.json, shared\*, sched_checks.json) take no lock:
+    // the new content goes to a private temp file first and is then swapped in, so a reader sees either the old or
+    // the new file and nobody waits for somebody else's disk I/O.
+    private const int FileSwapTries = 8;
+    private static void WriteFileSwap(string path, byte[] data)
+    {
+        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(tmp, data);
+            for (int i = 1; ; i++)
+            {
+                try
+                {
+                    if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+                    return;
+                }
+                catch (IOException) { if (i >= FileSwapTries) throw; }                   // another request is swapping or reading it
+                catch (UnauthorizedAccessException) { if (i >= FileSwapTries) throw; }   // reported while the old file is going away
+                System.Threading.Thread.Sleep(20);
+            }
+        }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+    }
+    private static void WriteTextSwap(string path, string text) { WriteFileSwap(path, new UTF8Encoding(false).GetBytes(text ?? "")); }
+    // null when the file does not exist
+    private static string ReadTextShared(string path)
+    {
+        for (int i = 1; ; i++)
+        {
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var sr = new StreamReader(fs, Encoding.UTF8)) return sr.ReadToEnd();
+            }
+            catch (DirectoryNotFoundException) { return null; }
+            catch (FileNotFoundException) { if (i >= 2) return null; }   // look twice: it may be in the middle of a swap
+            catch (IOException) { if (i >= FileSwapTries) throw; }
+            catch (UnauthorizedAccessException) { if (i >= FileSwapTries) throw; }
+            System.Threading.Thread.Sleep(20);
+        }
+    }
     // One lock per user queue folder: users no longer wait on each other's file operations.
     private static readonly Dictionary<string, object> _iautoUserLocks = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
     private static object IautoLock(string root)
@@ -393,18 +434,12 @@ public partial class NPW_Alarm : Page
             try { parsed = ser.Deserialize<Dictionary<string, object>>(body); }
             catch (Exception ex) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"invalid JSON: " + JsonEscape(ex.Message) + "\"}"); return; }
             if (parsed == null) { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"invalid JSON\"}"); return; }
-            lock (_iautoLock)
-            {
-                string tmp = path + ".tmp";
-                File.WriteAllText(tmp, body, new UTF8Encoding(false));
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(tmp, path);
-            }
+            WriteTextSwap(path, body);
             Response.Write("{\"ok\":true}");
             return;
         }
-        string json = "{}";
-        lock (_iautoLock) { if (File.Exists(path)) { json = File.ReadAllText(path, Encoding.UTF8); if (string.IsNullOrWhiteSpace(json)) json = "{}"; } }
+        string json = ReadTextShared(path);
+        if (string.IsNullOrWhiteSpace(json)) json = "{}";
         Response.Write("{\"ok\":true,\"map\":" + json + "}");
     }
 
@@ -911,11 +946,12 @@ public partial class NPW_Alarm : Page
             var r2 = doc2.DocumentElement;
             string state = r2.SelectSingleNode("state") != null ? r2.SelectSingleNode("state").InnerText : "";
             if (state != "running" && state != "queued") { Response.StatusCode = 409; Response.Write("{\"ok\":false,\"error\":\"job already finished (" + state + ")\"}"); return; }
-            // Only the flag file is written: the worker owns jobs\<id>.xml while running and rewrites it on every step.
-            string cdir = Path.Combine(root, "cancel");
-            if (!Directory.Exists(cdir)) Directory.CreateDirectory(cdir);
-            File.WriteAllText(Path.Combine(cdir, id + ".cancel"), DateTime.UtcNow.ToString("o"));
         }
+        // Only the flag file is written: the worker owns jobs\<id>.xml while running and rewrites it on every step.
+        // Outside the lock: the flag belongs to this job id alone and nothing else has to stay in step with it.
+        string cdir = Path.Combine(root, "cancel");
+        Directory.CreateDirectory(cdir);
+        File.WriteAllText(Path.Combine(cdir, id + ".cancel"), DateTime.UtcNow.ToString("o"));
         Response.Write("{\"ok\":true,\"stopping\":true}");
     }
 
@@ -1283,14 +1319,8 @@ public partial class NPW_Alarm : Page
         { Response.StatusCode = 400; Response.Write("{\"ok\":false,\"error\":\"PNG expected\"}"); return; }
         string dir = Path.Combine(root, "images"); Directory.CreateDirectory(dir);
         string path = Path.Combine(dir, id + ".png");
-        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         IautoJobsChanged();
-        lock (IautoLock(root))
-        {
-            File.WriteAllBytes(tmp, data);
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(tmp, path);
-        }
+        WriteFileSwap(path, data);
         Response.Write("{\"ok\":true,\"bytes\":" + data.Length.ToString() + "}");
     }
 
@@ -1307,18 +1337,11 @@ public partial class NPW_Alarm : Page
         if (post)
         {
             string text = IautoBodyText(req, "text", 2000000);
-            lock (_iautoLock)
-            {
-                string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                File.WriteAllText(tmp, text, new UTF8Encoding(false));
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(tmp, path);
-            }
+            WriteTextSwap(path, text);
             Response.Write("{\"ok\":true}");
             return;
         }
-        string current = "";
-        lock (_iautoLock) { if (File.Exists(path)) current = File.ReadAllText(path, Encoding.UTF8); }
+        string current = ReadTextShared(path) ?? "";
         Response.Write(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new Dictionary<string, object> { { "ok", true }, { "name", name }, { "text", current } }));
     }
 
@@ -1349,16 +1372,9 @@ public partial class NPW_Alarm : Page
     private void HandleGetChecks()
     {
         string path = SchedFile();
-        string json = "{}";
-        lock (_schedLock)
-        {
-            if (File.Exists(path))
-            {
-                try { json = File.ReadAllText(path, Encoding.UTF8); }
-                catch { json = "{}"; }
-                if (string.IsNullOrWhiteSpace(json)) json = "{}";
-            }
-        }
+        string json;
+        try { json = ReadTextShared(path); } catch { json = null; }
+        if (string.IsNullOrWhiteSpace(json)) json = "{}";
         Response.Write("{\"ok\":true,\"checks\":" + json + "}");
     }
 
@@ -1387,6 +1403,8 @@ public partial class NPW_Alarm : Page
 
         string path = SchedFile();
         string at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        // This lock has to stay: read, change one key, write back. Without it two people ticking at the same time
+        // would lose one of the ticks. Only saves wait here, reading does not.
         lock (_schedLock)
         {
             Dictionary<string, object> map;
@@ -1404,7 +1422,7 @@ public partial class NPW_Alarm : Page
 
             if (isChecked) map[key] = new Dictionary<string, object> { { "by", by }, { "at", at } };
             else map.Remove(key);
-            File.WriteAllText(path, ser.Serialize(map), Encoding.UTF8);
+            WriteTextSwap(path, ser.Serialize(map));   // swapped in, so readers need no lock
         }
         Response.Write("{\"ok\":true,\"at\":\"" + at + "\"}");
     }
