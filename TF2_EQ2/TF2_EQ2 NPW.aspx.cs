@@ -612,6 +612,8 @@ WHERE (EQPID LIKE 'APF-%' OR EQPID LIKE 'BLOKCVD-%' OR EQPID LIKE 'TEOSPE-%' OR 
     // process killed, PC off or asleep) is marked failed here, when the page lists the jobs, instead of waiting for the
     // worker's next start. Never re-run: the NC may already have been submitted. Texts are ASCII; the page translates them.
     private const int IautoStaleRunningSeconds = 120;
+    // no heartbeat for this long = offline; an idle worker (2.14+) reports every 30 s
+    private const int IautoOnlineSeconds = 90;
     private static bool IautoFailIfOrphaned(string root, string jobPath, Dictionary<string, object> job, string hbState, double hbAge)
     {
         if (Convert.ToString(job["state"]) != "running") return false;
@@ -651,7 +653,7 @@ WHERE (EQPID LIKE 'APF-%' OR EQPID LIKE 'BLOKCVD-%' OR EQPID LIKE 'TEOSPE-%' OR 
             using (var fs = new FileStream(hb, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) doc.Load(fs);
             DateTime t = DateTime.Parse(XmlText(doc.DocumentElement, "updatedUtc"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
             TimeSpan age = DateTime.UtcNow - t.ToUniversalTime();
-            return XmlText(doc.DocumentElement, "state") != "stopped" && age.TotalSeconds < 30;
+            return XmlText(doc.DocumentElement, "state") != "stopped" && age.TotalSeconds < IautoOnlineSeconds;
         }
         catch { return false; }
     }
@@ -793,7 +795,7 @@ WHERE (EQPID LIKE 'APF-%' OR EQPID LIKE 'BLOKCVD-%' OR EQPID LIKE 'TEOSPE-%' OR 
                     }
                     catch { }
                     w["ageSeconds"] = age;
-                    w["online"] = XmlText(r, "state") != "stopped" && age >= 0 && age < 30;
+                    w["online"] = XmlText(r, "state") != "stopped" && age >= 0 && age < IautoOnlineSeconds;
                     // tickets waiting right now (the count inside the heartbeat can be a few seconds old)
                     try { string pd = Path.Combine(dir, "pending"); w["pending"] = Directory.Exists(pd) ? Directory.GetFiles(pd, "*.ticket").Length : 0; } catch { w["pending"] = -1; }
                     list.Add(w);
