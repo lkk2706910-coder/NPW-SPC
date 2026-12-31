@@ -25,7 +25,7 @@ if (-not $ScriptDir -and $MyInvocation.MyCommand.Path) { $ScriptDir = Split-Path
 if (-not $ScriptDir) { $ScriptDir = (Get-Location).Path }
 if (-not $ConfigPath) { $ConfigPath = Join-Path $ScriptDir 'iauto.config.xml' }
 if (-not (Test-Path $ConfigPath)) { Write-Host "找不到設定檔 $ConfigPath" -ForegroundColor Red; exit 2 }
-$ToolVersion = '2.10'
+$ToolVersion = '2.11'
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     Write-Host 'UI Automation 需要 STA，請用：powershell -STA -ExecutionPolicy Bypass -File NpwIautoWorker.ps1' -ForegroundColor Red
     exit 2
@@ -92,7 +92,17 @@ $UserName  = $Cfg.config.userName.Trim()
 if (-not $UserName) { $UserName = $env:USERNAME }
 $PollSeconds = [int]$Cfg.config.pollSeconds
 $HeartbeatSeconds = [int]$Cfg.config.heartbeatSeconds
-if ($PollSeconds -le 0) { $PollSeconds = 2 }
+# 向網頁領工作的間隔：剛啟動或剛做完工作的 5 分鐘內用 pollSeconds（最少 5 秒，舊設定檔寫 3 也當 5），
+# 之後閒置用 idlePollSeconds（預設 30 秒，最多 60 秒：網頁超過 90 秒沒有心跳就當離線）
+if ($PollSeconds -lt 5) { $PollSeconds = 5 }
+if ($PollSeconds -gt 60) { $PollSeconds = 60 }
+$IdlePollSeconds = 30
+if ($null -ne $Cfg.config.idlePollSeconds -and [string]$Cfg.config.idlePollSeconds -ne '') { $IdlePollSeconds = [int]$Cfg.config.idlePollSeconds }
+if ($IdlePollSeconds -gt 60) { $IdlePollSeconds = 60 }
+if ($IdlePollSeconds -lt $PollSeconds) { $IdlePollSeconds = $PollSeconds }
+$ActiveSeconds = 300
+$script:LastActive = Get-Date
+function Get-PollDelay { if (((Get-Date) - $script:LastActive).TotalSeconds -lt $ActiveSeconds) { return $PollSeconds } else { return $IdlePollSeconds } }
 if ($HeartbeatSeconds -le 0) { $HeartbeatSeconds = 5 }
 # 一筆工作做到 SUBMIT 之前最多幾秒（0 = 不限制）；超過就當失敗（暫時性失敗會自動重排）並把 iAUTO 畫面清回第一頁
 $JobTimeout = 300
@@ -151,7 +161,7 @@ function Web-ErrorText($err) {
     } catch { }
     return $m
 }
-# 網頁連不上時只印一次，恢復時再印一次（心跳每 5 秒、領工作每 2 秒，不然會洗版）
+# 網頁連不上時只印一次，恢復時再印一次（不然每次重試都印會洗版）
 $script:WebDown = $false
 function Note-WebFail([string]$what, $err) {
     if (-not $script:WebDown) { Write-Host ('[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + "] $what 失敗：" + (Web-ErrorText $err) + "（網頁 $WebUrl；會一直重試）") -ForegroundColor Yellow; $script:WebDown = $true }
@@ -183,7 +193,7 @@ New-Item -ItemType Directory -Force -Path $ShotDir | Out-Null
 function Get-ShotPath([string]$id) { return (Join-Path $ShotDir "$id.png") }
 
 # ---------- 佇列（經由網頁 API）----------
-# 心跳：網頁以「30 秒內有心跳且 state 不是 stopped」當在線。執行工作時也要持續送（每個步驟 / Check-Cancel 都會 Touch），
+# 心跳：網頁以「90 秒內有心跳且 state 不是 stopped」當在線。執行工作時也要持續送（每個步驟 / Check-Cancel 都會 Touch），
 # 不然一筆 3 分鐘的工作做到一半網頁就顯示未連線。附帶目前工作（id / 說明 / 開始時間）給「所有背景工具」總覽看。
 # 網頁回應裡的 cancel = 使用者按了「中止」，順便記下來，不用另外查
 $script:LastHb = [DateTime]::MinValue
@@ -288,7 +298,7 @@ function Get-SchedTime([string]$eqp, [string]$name) {
         return [DateTime]::ParseExact(([string]$v.d) + ([string]$v.t).PadLeft(6, '0'), 'yyyyMMddHHmmss', $null)
     } catch { return $null }
 }
-# 網頁「中止」執行中的工作：網站記一個旗標；每個步驟開始前檢查（最多每秒問網頁一次，心跳回應也會帶），看到就丟出固定訊息，
+# 網頁「中止」執行中的工作：網站記一個旗標；每個步驟開始前檢查（最多每 5 秒問網頁一次，心跳回應也會帶），看到就丟出固定訊息，
 # 主迴圈接到後把 iAUTO 畫面清掉（第二頁 CANCEL、第一頁 RESET）並把工作標成「已由使用者中止」。旗標由網站在 Release-Job 時清掉
 $script:CancelMsg = '使用者從網頁中止這筆工作'
 $script:CurrentJobId = ''
@@ -296,7 +306,7 @@ $script:LastCancelCheck = [DateTime]::MinValue
 function Test-CancelRequested([string]$id) {
     if (-not $id) { return $false }
     if ($script:CancelSeen) { return $true }
-    if (((Get-Date) - $script:LastCancelCheck).TotalMilliseconds -lt 1000) { return $false }
+    if (((Get-Date) - $script:LastCancelCheck).TotalSeconds -lt 5) { return $false }
     $script:LastCancelCheck = Get-Date
     try { $r = Web-Get 'iautocancelled' @{ id = $id }; if ($r.cancel) { $script:CancelSeen = $true; return $true } } catch { }
     return $false
@@ -2594,7 +2604,7 @@ function Run-Job($claim) {
 
 # ---------- 主迴圈 ----------
 Log "NPW iAUTO 背景工具 $ToolVersion 啟動：使用者 $UserName；網頁 $WebUrl" 'Green'
-Log ("逾時 " + $(if ($JobTimeout -gt 0) { "$JobTimeout 秒" } else { '不限' }) + "；暫時性失敗最多做 $RetryMax 次（間隔 $RetryDelay 秒）；iAUTO 沒有回應" + $(if ($HungWait -gt 0) { "最多等 $HungWait 秒" } else { '不偵測' }) + "；保留 $KeepDays 天") 'Gray'
+Log ("逾時 " + $(if ($JobTimeout -gt 0) { "$JobTimeout 秒" } else { '不限' }) + "；暫時性失敗最多做 $RetryMax 次（間隔 $RetryDelay 秒）；iAUTO 沒有回應" + $(if ($HungWait -gt 0) { "最多等 $HungWait 秒" } else { '不偵測' }) + "；保留 $KeepDays 天；領工作間隔 $PollSeconds 秒，閒置 5 分鐘後 $IdlePollSeconds 秒") 'Gray'
 Log ("輸入方式：" + $(if ($Background) { 'background（視窗訊息，不搶前景、不動滑鼠鍵盤）' } else { 'foreground（真實滑鼠鍵盤，執行中請勿操作電腦）' })) $(if ($Background) { 'Green' } else { 'Yellow' })
 if ($DryRun) { Log 'DryRun 模式：只找控制項與填表，不按 SUBMIT' 'Yellow' }
 # 向網站報到：建自己的佇列資料夾；上次中斷留下的 running ticket 由網站標記失敗
@@ -2685,11 +2695,12 @@ try {
             Release-Job $claim.Id
             Flush-Log; $script:LogJobId = ''
             Write-Heartbeat 'idle'
+            $script:LastActive = Get-Date
             if ($Once) { break }
         } else {
             Watch-IautoIdle
             Remove-OldFiles
-            Start-Sleep -Seconds $PollSeconds
+            Start-Sleep -Seconds (Get-PollDelay)
         }
     }
 } finally {

@@ -472,7 +472,7 @@
                     <summary>所有背景工具 <span id="iautoWorkersSum" class="hint" style="font-weight:400;"></span></summary>
                     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px;">
                         <button type="button" id="iautoWorkersRefresh" class="iauto-sbtn">重新整理</button>
-                        <span class="hint">每個使用者自己電腦上的背景工具（30 秒內有心跳算在線；打開這個窗格時每 15 秒自動更新）。</span>
+                        <span class="hint">每個使用者自己電腦上的背景工具（90 秒內有心跳算在線；打開這個窗格時每 15 秒自動更新）。</span>
                     </div>
                     <div id="iautoWorkers" style="margin-top:6px;overflow:auto;"></div>
                 </details>
@@ -1039,7 +1039,7 @@
 
         // ===== iAUTO 自動執行（作業區勾選 → 確認視窗 → 工作佇列 → 使用者電腦上的背景工具）=====
         // 後端：?op=iautocreate / iautostatus / iautojobs（&all=1 = 所有人）/ iautohealth / iautolog / iautoimage / iautomap / iautocancel；看別人的工作帶 &owner=
-        // 工作以「機台|日期|測項」對應回格子，格內顯示狀態徽章；queued/running 會每 3 秒輪詢。
+        // 工作以「機台|日期|測項」對應回格子，格內顯示狀態徽章；queued/running 會每 5 秒輪詢；分頁在背景時一律不打伺服器。
         let _iautoMap={};            // 對照設定（iauto_map.json）
         let _iautoJobs={};           // 'machine|date|item' -> 該格的 job 清單（加測一個 chamber 一筆，item 形如 'HTSIN130_11#A'；同一 sub 只留最新）
         const iautoBaseItem=it=>String(it||'').replace(/#[^#]*$/,'');
@@ -1177,7 +1177,7 @@
         }
         function iautoWorkersAuto(){
             const det=document.getElementById('iautoWorkersBox');if(!det)return;
-            if(det.open){iautoLoadWorkers();if(!_iautoWorkersTimer)_iautoWorkersTimer=setInterval(iautoLoadWorkers,15000);}
+            if(det.open){iautoLoadWorkers();if(!_iautoWorkersTimer)_iautoWorkersTimer=setInterval(()=>{if(!document.hidden)iautoLoadWorkers();},15000);}
             else if(_iautoWorkersTimer){clearInterval(_iautoWorkersTimer);_iautoWorkersTimer=null;}
         }
         // 內建預設（延測固定值）：儲存的對照設定只需要寫例外，沒寫的 key 一律用這裡的
@@ -1529,7 +1529,7 @@
                     label=(action==='extend'?'延測':'加測備控片')+(sent>1?('，'+sent+' 張 NC'):'');
                 }
                 iautoApplyBadges();iautoStartPolling();
-                setSaveStatus('已送出 iAUTO 工作（'+label+'）'+(workerOnline?'':'，背景工具未連線，先排隊'),'#15803d',true);
+                setSaveStatus('已送出 iAUTO 工作（'+label+'）'+(workerOnline?'，背景工具空閒時最多 30 秒內開始':'，背景工具未連線，先排隊'),'#15803d',true);
                 iautoCloseConfirm();
             }catch(e){err.textContent='送出失敗：'+e.message+(sent?('（已送出 '+sent+' 筆）'):'');iautoApplyBadges();}
             finally{btn.disabled=false;}
@@ -1640,17 +1640,23 @@
                 const hung=!!d.workerOnline&&!!d.workerIautoHung;
                 if(dot){dot.classList.toggle('on',!!d.workerOnline);dot.classList.toggle('hung',hung);}
                 if(h)h.innerHTML='iAUTO 背景工具：'+(d.workerOnline?('在線'+(hung?'<span class="iauto-hung" title="你的背景工具偵測到 iAUTO 視窗沒有回應，送出的工作會失敗。請到電腦確認 iAUTO，必要時重開">，iAUTO 沒有回應</span>':'')):'未連線');
-                if(iautoAllJobs().some(j=>j.state==='queued'||j.state==='running'))iautoStartPolling();
+                if(iautoAllJobs().some(iautoIsActive))iautoStartPolling();
             }catch(e){}
+        }
+        function iautoIsActive(j){
+            if(j.state==='running')return true;if(j.state!=='queued')return false;
+            const t=new Date(j.updatedUtc||j.createdUtc).getTime();return isNaN(t)||Date.now()-t<30*60000;
         }
         function iautoStartPolling(){
             if(_iautoPoll)return;
             _iautoPoll=setInterval(async()=>{
-                const active=iautoAllJobs().filter(j=>j.state==='queued'||j.state==='running');
+                if(document.hidden)return;
+                // 排隊超過 30 分鐘還沒被領走（背景工具沒開）的不算，不然每個開著的網頁會一直快速輪詢；它們由 30 秒的定時更新處理
+                const active=iautoAllJobs().filter(iautoIsActive);
                 if(!active.length){clearInterval(_iautoPoll);_iautoPoll=null;return;}
                 await iautoLoadJobs();
                 const open=document.getElementById('iautoJobModal');if(open&&!open.hidden&&open.dataset.job)iautoOpenJob(open.dataset.job,true);
-            },3000);
+            },5000);
         }
         async function iautoOpenJob(id,silent){
             const m=document.getElementById('iautoJobModal'),body=document.getElementById('iautoJobBody');
@@ -1754,7 +1760,10 @@
             (function(){const qb=document.getElementById('iautoQueueBox');if(qb)qb.addEventListener('toggle',()=>{if(qb.open)iautoRenderQueue();});})();
             document.getElementById('iautoMapSave').addEventListener('click',iautoSaveMap);
             document.getElementById('iautoMapExample').addEventListener('click',()=>{document.getElementById('iautoMapText').value=JSON.stringify(IAUTO_EXAMPLE,null,2);});
-            iautoLoadMap();iautoLoadJobs();setInterval(iautoLoadJobs,15000);
+            iautoLoadMap();iautoLoadJobs();
+            // 有工作在跑時由 iautoStartPolling 每 5 秒更新，這裡只負責平常的更新；切回這個分頁時立刻更新一次
+            setInterval(()=>{if(!document.hidden&&!_iautoPoll)iautoLoadJobs();},30000);
+            document.addEventListener('visibilitychange',()=>{if(!document.hidden)iautoLoadJobs();});
         })();
 
         // down chart 作業區上方：各 entity 的 ADDER Target vs 本週 alarm 數
@@ -2245,11 +2254,11 @@
             reload(today);
             loadTargetCfg();
             loadSchedChecksServer(); // 載入共用勾選狀態，完成後會重繪排程
-            // 多人即時同步：作業區開著時每 12 秒重抓一次別人的勾選
+            // 多人即時同步：作業區開著時每 30 秒重抓一次別人的勾選（分頁在背景時不抓）
             setInterval(()=>{
                 const sec=document.getElementById('sec-downchart');
-                if(sec&&!sec.hidden)loadSchedChecksServer();
-            },12000);
+                if(!document.hidden&&sec&&!sec.hidden)loadSchedChecksServer();
+            },30000);
         })();
     })();
     </script>
